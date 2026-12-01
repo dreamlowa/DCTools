@@ -387,9 +387,22 @@ class ConverterGui:
         self._last_generated_pages: int = 0
         self._generating = False
 
+        # --- Вкладка «Этикетка» (EAN-13, дата производства, срок годности) ---
+        self.et_gtin_var = tk.StringVar()
+        self.et_name_var = tk.StringVar()
+        self.et_date_var = tk.StringVar()
+        self.et_expiry_var = tk.StringVar()
+        self.et_date_format_var = tk.StringVar(value="ДД.ММ.ГГГГ")
+        self.et_expiry_format_var = tk.StringVar(value="ДД.ММ.ГГГГ")
+        self.et_size_var = tk.StringVar(value="20 × 30")
+        self.et_status_var = tk.StringVar(value="Заполните данные этикетки и нажмите «Печать»")
+        self.et_show_gtin_var = tk.BooleanVar(value=True)
+        self.et_heading_var = tk.StringVar()
+        self._et_preview_image: object | None = None
+
         # видимость вкладок (галочки в меню «Вид»)
         self._tab_order = ["PDF → CSV", "CSV → DataMatrix",
-                           "Быстрый DataMatrix", "Сканер", "Журнал"]
+                           "Быстрый DataMatrix", "Сканер", "Конвертер", "Этикетка", "Журнал"]
         self._tab_visible = {name: tk.BooleanVar(value=True)
                              for name in self._tab_order}
         # рамки-держатели подписей ошибок дат — фон обновляется вместе с темой
@@ -478,6 +491,12 @@ class ConverterGui:
         view_menu.add_checkbutton(
             label="Журнал", variable=self._tab_visible["Журнал"],
             command=lambda: self._toggle_tab("Журнал"))
+        view_menu.add_checkbutton(
+            label="Конвертер", variable=self._tab_visible["Конвертер"],
+            command=lambda: self._toggle_tab("Конвертер"))
+        view_menu.add_checkbutton(
+            label="Этикетка", variable=self._tab_visible["Этикетка"],
+            command=lambda: self._toggle_tab("Этикетка"))
         menubar.add_cascade(label="Вид", menu=view_menu)
 
         scanner_menu = tk.Menu(menubar, tearoff=0)
@@ -1874,7 +1893,7 @@ class ConverterGui:
             style="Neutral", padding=(10, 5),
         ).grid(row=3, column=2, padx=(8, 0), pady=(6, 0))
 
-        # --- Блок: пакетная конвертация папки (все файлы исходного формата) ---
+# --- Блок: пакетная конвертация папки (все файлы исходного формата) ---
         ttk.Separator(conv_frame).grid(row=4, column=0, columnspan=3,
                                        sticky="ew", pady=(8, 6))
         self.conv_folder_var = tk.StringVar()
@@ -1901,6 +1920,101 @@ class ConverterGui:
                  "конвертированы в целевой формат (результат — рядом с каждым файлом).",
             foreground="#666",
         ).grid(row=8, column=0, columnspan=3, sticky="w", pady=(4, 0))
+
+        # --- Вкладка Этикетка (EAN-13 + дата производства + срок годности) ---
+        # Вставляется перед Журналом, который всегда должен оставаться последним.
+        et_tab = ttk.Frame(self.notebook, padding=10)
+        self.notebook.add(et_tab, text="Этикетка")
+        et_tab.columnconfigure(0, weight=1)
+        et_tab.rowconfigure(0, weight=1)
+
+        et_body = ttk.Frame(et_tab)
+        et_body.grid(row=0, column=0, sticky="nsew")
+        et_tab.rowconfigure(0, weight=1)
+        et_body.columnconfigure(0, weight=1)
+        et_body.columnconfigure(1, weight=0)
+
+        # Левая часть — поля ввода
+        et_left = ttk.Frame(et_body, padding=(0, 0, 12, 0))
+        et_left.grid(row=0, column=0, sticky="nsew")
+        et_left.columnconfigure(0, weight=1)
+
+        form = ttk.LabelFrame(et_left, text="Данные этикетки", padding=(10, 6))
+        form.grid(row=0, column=0, sticky="ew", pady=(0, 10))
+        form.columnconfigure(1, weight=1)
+
+        # GTIN (EAN-13) — необязательный
+        ttk.Label(form, text="GTIN (EAN-13):").grid(
+            row=0, column=0, sticky="e", padx=(0, 8), pady=(0, 8))
+        self.et_gtin_entry = ttk.Entry(form, textvariable=self.et_gtin_var, width=22)
+        self.et_gtin_entry.grid(row=0, column=1, sticky="w", pady=(0, 8))
+        ttk.Checkbutton(
+            form, text="Штрих-код", variable=self.et_show_gtin_var,
+        ).grid(row=0, column=2, padx=(8, 0), pady=(0, 8))
+
+        # Наименование
+        ttk.Label(form, text="Наименование:").grid(
+            row=1, column=0, sticky="e", padx=(0, 8), pady=(0, 8))
+        self.et_name_entry = ttk.Entry(form, textvariable=self.et_name_var)
+        self.et_name_entry.grid(row=1, column=1, sticky="ew", pady=(0, 8))
+
+        # Дата производства + формат
+        ttk.Label(form, text="Дата производства:").grid(
+            row=2, column=0, sticky="e", padx=(0, 8), pady=(0, 8))
+        self.et_date_entry = ttk.Entry(form, textvariable=self.et_date_var, width=14)
+        self.et_date_entry.grid(row=2, column=1, sticky="w", pady=(0, 8))
+        self.et_date_format_combo = ttk.Combobox(
+            form, textvariable=self.et_date_format_var,
+            values=("ДД.ММ.ГГГГ", "ММ.ГГГГ"), state="readonly", width=12)
+        self.et_date_format_combo.grid(row=2, column=2, padx=(8, 0), pady=(0, 8))
+
+        # Срок годности + формат
+        ttk.Label(form, text="Срок годности:").grid(
+            row=3, column=0, sticky="e", padx=(0, 8), pady=(0, 8))
+        self.et_expiry_entry = ttk.Entry(form, textvariable=self.et_expiry_var, width=14)
+        self.et_expiry_entry.grid(row=3, column=1, sticky="w", pady=(0, 8))
+        self.et_expiry_format_combo = ttk.Combobox(
+            form, textvariable=self.et_expiry_format_var,
+            values=("ДД.ММ.ГГГГ", "ММ.ГГГГ"), state="readonly", width=12)
+        self.et_expiry_format_combo.grid(row=3, column=2, padx=(8, 0), pady=(0, 8))
+
+        # Размер этикетки (пока только 20×30)
+        ttk.Label(form, text="Размер этикетки (мм):").grid(
+            row=4, column=0, sticky="e", padx=(0, 8), pady=(0, 8))
+        self.et_size_combo = ttk.Combobox(
+            form, textvariable=self.et_size_var,
+            values=("20 × 30",), state="readonly", width=14)
+        self.et_size_combo.grid(row=4, column=1, sticky="w", pady=(0, 8))
+
+        ttk.Label(
+            et_left,
+            text="GTIN необязателен. Дата и срок — в формате ДД.ММ.ГГГГ или ММ.ГГГГ.\n"
+                 "Этикетка 20×30 мм, содержимое по центру.",
+            justify="left",
+        ).grid(row=1, column=0, sticky="w", pady=(0, 10))
+
+        # Кнопки
+        btn_row = ttk.Frame(et_left)
+        btn_row.grid(row=2, column=0, sticky="w")
+        self.et_preview_btn = ttk.Button(
+            btn_row, text="Предпросмотр", command=self._et_preview,
+            style="Neutral.TButton")
+        self.et_preview_btn.grid(row=0, column=0, padx=(0, 8))
+        self.et_print_btn = ttk.Button(
+            btn_row, text="Печать", command=self._et_print, style="Accent.TButton")
+        self.et_print_btn.grid(row=0, column=1, padx=(0, 8))
+        ttk.Label(
+            et_left, textvariable=self.et_status_var, foreground="#555555",
+        ).grid(row=3, column=0, sticky="w", pady=(8, 0))
+
+        # Правая часть — предпросмотр
+        et_right = ttk.Frame(et_body)
+        et_right.grid(row=0, column=1, sticky="nsew", padx=(12, 0))
+        ttk.Label(et_right, text="Предпросмотр:").grid(row=0, column=0, sticky="w", pady=(0, 6))
+        self.et_preview_canvas = tk.Canvas(
+            et_right, bg="#ffffff", highlightthickness=1,
+            highlightbackground="#cccccc", width=320, height=480)
+        self.et_preview_canvas.grid(row=1, column=0, sticky="nsew")
 
         # --- Вкладка Журнал: всегда добавляется ПОСЛЕДНЕЙ, чтобы она была
         #     самой правой в ленте независимо от количества вкладок. ---
@@ -4724,6 +4838,186 @@ class ConverterGui:
             parts.append(best[1])
         return "\n".join(parts)
 
+    def _et_collect(self) -> dict | None:
+        """Собирает данные этикетки из полей и валидирует даты.
+
+        Возвращает словарь с параметрами или None, если есть ошибка (показывает
+        сообщение). Даты приводятся к выбранному формату (ДД.ММ.ГГГГ / ММ.ГГГГ).
+        """
+        import re as _re
+        gtin = self.et_gtin_var.get().strip().replace(" ", "")
+        name = self.et_name_var.get().strip()
+        date_raw = self.et_date_var.get().strip()
+        expiry_raw = self.et_expiry_var.get().strip()
+        date_fmt = self.et_date_format_var.get()
+        expiry_fmt = self.et_expiry_format_var.get()
+
+        if gtin:
+            if not gtin.isdigit() or len(gtin) != 13:
+                messagebox.showerror(
+                    "Этикетка", "GTIN должен содержать ровно 13 цифр (EAN-13).")
+                return None
+            from converter import ean13_is_valid
+            if not ean13_is_valid(gtin):
+                messagebox.showerror(
+                    "Этикетка", "Неверная контрольная цифра GTIN (EAN-13).")
+                return None
+
+        def _norm_date(raw: str, fmt: str) -> str:
+            raw = raw.strip()
+            if not raw:
+                return ""
+            full = _re.fullmatch(r"(\d{1,2})\.(\d{1,2})\.(\d{4})", raw)
+            short = _re.fullmatch(r"(\d{1,2})\.(\d{4})", raw)
+            if fmt == "ДД.ММ.ГГГГ":
+                if full:
+                    return f"{int(full.group(1)):02d}.{int(full.group(2)):02d}.{full.group(3)}"
+                if short:
+                    return f"01.{int(short.group(1)):02d}.{short.group(2)}"
+                raise ValueError("Ожидается дата в формате ДД.ММ.ГГГГ или ММ.ГГГГ")
+            else:  # ММ.ГГГГ
+                if short:
+                    return f"{int(short.group(1)):02d}.{short.group(2)}"
+                if full:
+                    return f"{int(full.group(2)):02d}.{full.group(3)}"
+                raise ValueError("Ожидается дата в формате ММ.ГГГГ или ДД.ММ.ГГГГ")
+
+        try:
+            date = _norm_date(date_raw, date_fmt) if date_raw else ""
+            expiry = _norm_date(expiry_raw, expiry_fmt) if expiry_raw else ""
+        except ValueError as exc:
+            messagebox.showerror("Этикетка", str(exc))
+            return None
+
+        if not (gtin or name or date or expiry):
+            messagebox.showwarning(
+                "Этикетка", "Заполните хотя бы одно поле: GTIN, наименование, "
+                            "дату производства или срок годности.")
+            return None
+
+        return {
+            "gtin": gtin,
+            "name": name,
+            "production_date": date,
+            "expiry": expiry,
+            "heading": self.et_heading_var.get().strip(),
+        }
+
+    def _et_render_to_png(self, target_png: Path, dpi: int = 170) -> str:
+        """Генерирует этикетку во временный PDF и рендерит её в PNG.
+
+        Возвращает пустую строку при успехе или текст ошибки."""
+        import tempfile
+        from converter import generate_ean_label_pdf
+        params = self._et_collect()
+        if params is None:
+            return "Данные не заполнены"
+        try:
+            size_w, size_h = self._parse_label_size(self.et_size_var.get())
+        except ValueError:
+            return "Выберите корректный размер этикетки"
+        tmp_pdf = Path(tempfile.gettempdir()) / "dmtools_ean_label.pdf"
+        if tmp_pdf.exists():
+            tmp_pdf.unlink()
+        pages, err, _sp = generate_ean_label_pdf(
+            tmp_pdf,
+            label_w_mm=size_w,
+            label_h_mm=size_h,
+            gtin=params["gtin"],
+            name=params["name"],
+            production_date=params["production_date"],
+            expiry=params["expiry"],
+            heading=params["heading"],
+        )
+        if err:
+            return err
+        if pages == 0 or not tmp_pdf.is_file():
+            return "Этикетка не создана"
+        import fitz
+        with fitz.open(str(tmp_pdf)) as doc:
+            pix = doc[0].get_pixmap(dpi=dpi)
+            pix.save(str(target_png))
+        return ""
+
+    def _et_preview(self) -> None:
+        """Показывает предпросмотр этикетки на канвасе (в фоновом потоке)."""
+        # защита от повторного запуска
+        if getattr(self, "_et_preview_busy", False):
+            return
+        params = self._et_collect()
+        if params is None:
+            return
+        self.et_status_var.set("Генерация предпросмотра...")
+        self.et_preview_btn.configure(state="disabled")
+        self._et_preview_busy = True
+
+        # замер канваса в главном потоке
+        canvas_w = max(self.et_preview_canvas.winfo_width(), 200)
+        canvas_h = max(self.et_preview_canvas.winfo_height(), 300)
+
+        def work() -> None:
+            png = Path(__import__("tempfile").gettempdir()) / "gigatool" / "et_preview.png"
+            try:
+                png.parent.mkdir(parents=True, exist_ok=True)
+                err = self._et_render_to_png(png)
+                if err:
+                    self.events.put(("et_preview_done", {"error": err}))
+                    return
+                if not png.is_file():
+                    self.events.put(("et_preview_done", {"error": "Не удалось создать предпросмотр"}))
+                    return
+                from PIL import Image
+                img = Image.open(str(png))
+                # уменьшаем до размеров канваса с сохранением пропорций
+                scale = min(canvas_w / img.width, canvas_h / img.height)
+                scale = min(scale, 1.0)
+                nw = max(int(img.width * scale), 40)
+                nh = max(int(img.height * scale), 40)
+                img = img.resize((nw, nh), Image.LANCZOS)
+                self.events.put(("et_preview_done", {"png": str(png), "sized": (nw, nh)}))
+            except Exception as exc:
+                self.events.put(("et_preview_done", {"error": f"Ошибка: {exc}"}))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _et_print(self) -> None:
+        """Генерирует этикетку в PDF и отправляет на печать штатным диалогом."""
+        import tempfile
+        from converter import generate_ean_label_pdf, print_pdf_windows
+        params = self._et_collect()
+        if params is None:
+            return
+        try:
+            size_w, size_h = self._parse_label_size(self.et_size_var.get())
+        except ValueError:
+            messagebox.showerror("Этикетка", "Выберите корректный размер этикетки")
+            return
+        self.et_status_var.set("Подготовка к печати...")
+        self.et_print_btn.configure(state="disabled")
+
+        tmp_pdf = Path(tempfile.gettempdir()) / "dmtools_ean_print.pdf"
+        if tmp_pdf.exists():
+            tmp_pdf.unlink()
+        pages, err, _sp = generate_ean_label_pdf(
+            tmp_pdf,
+            label_w_mm=size_w, label_h_mm=size_h,
+            gtin=params["gtin"], name=params["name"],
+            production_date=params["production_date"], expiry=params["expiry"],
+            heading=params["heading"],
+        )
+        self.et_print_btn.configure(state="normal")
+        if err or pages == 0:
+            messagebox.showerror("Этикетка", err or "Этикетка не создана")
+            self.et_status_var.set(err or "Ошибка печати")
+            return
+        p_err = print_pdf_windows(tmp_pdf)
+        if p_err:
+            messagebox.showerror("Печать", p_err)
+            self.et_status_var.set("Ошибка печати")
+            return
+        self.et_status_var.set("Этикетка отправлена на печать")
+        self._append_log(f"Печать этикетки EAN-13: {tmp_pdf.name}\n")
+
     def _select_output_file(self) -> None:
         current_text = self.combined_output_var.get().strip()
         current_path = Path(current_text) if current_text else None
@@ -5138,6 +5432,30 @@ class ConverterGui:
                     self._global_log(f"Ошибка предпросмотра: {payload}")
                     messagebox.showerror("Ошибка", str(payload))
                     self.dm_status_var.set("Ошибка")
+                elif event_type == "et_preview_done":
+                    # предпросмотр этикетки EAN-13
+                    self._et_preview_busy = False
+                    self.et_preview_btn.configure(state="normal")
+                    if payload.get("error"):
+                        self.et_status_var.set(payload["error"])
+                        return
+                    png_path = payload.get("png", "")
+                    nw, nh = payload.get("sized", (0, 0))
+                    try:
+                        from PIL import ImageTk
+                        img = ImageTk.PhotoImage(file=png_path)
+                        self._et_preview_image = img
+                        self.et_preview_canvas.delete("all")
+                        # центрируем изображение на канвасе
+                        cw = self.et_preview_canvas.winfo_width()
+                        ch = self.et_preview_canvas.winfo_height()
+                        x = max((cw - nw) // 2, 0)
+                        y = max((ch - nh) // 2, 0)
+                        self.et_preview_canvas.create_image(
+                            x, y, image=img, anchor="nw")
+                        self.et_status_var.set("Предпросмотр готов")
+                    except Exception as exc:  # pragma: no cover
+                        self.et_status_var.set(f"Ошибка предпросмотра: {exc}")
                 elif event_type == "dm_generated":
                     self._handle_dm_generated(payload)  # type: ignore[arg-type]
                 elif event_type == "dm_printed":

@@ -86,6 +86,29 @@ def gtin_check_digit_is_valid(gtin: str) -> bool:
     return (-weighted_sum) % 10 == int(gtin[-1])
 
 
+def ean13_check_digit(body: str) -> int:
+    """Считает контрольную цифру EAN-13 по первым 12 знакам."""
+    body = body.strip()
+    if len(body) != 12 or not body.isdigit():
+        raise ValueError("EAN-13 должен содержать ровно 12 цифр без контрольной")
+    weighted = 0
+    for i, ch in enumerate(body):
+        weight = 3 if i % 2 == 1 else 1
+        weighted += int(ch) * weight
+    return (-weighted) % 10
+
+
+def ean13_is_valid(value: str) -> bool:
+    """Проверяет корректность 13-значного EAN-13 (включая контрольную цифру)."""
+    value = value.strip()
+    if len(value) != 13 or not value.isdigit():
+        return False
+    try:
+        return ean13_check_digit(value[:12]) == int(value[-1])
+    except ValueError:
+        return False
+
+
 def _validate_gs1_text(ai: str, value: str, minimum: int, maximum: int) -> None:
     if not minimum <= len(value) <= maximum:
         raise ValueError(
@@ -1357,6 +1380,237 @@ def export_labels_png(
             except OSError:
                 pass
     return saved, ""
+
+
+def generate_ean_label_pdf(
+    output_pdf: Path,
+    *,
+    label_w_mm: float = 30.0,
+    label_h_mm: float = 20.0,
+    gtin: str = "",
+    name: str = "",
+    production_date: str = "",
+    expiry: str = "",
+    heading: str = "",
+) -> tuple[int, str, Path]:
+    """Генерирует PDF с одной этикеткой EAN-13 размером label_w×label_h мм.
+
+    На этикетке по центру размещаются:
+      - штрих-код EAN-13 (если передан gtin);
+      - текстовый GTIN под штрих-кодом (опционально);
+      - наименование (опционально);
+      - «Дата производства: <дата>» (если задана);
+      - «Срок годности: <дата>» (если задан).
+    Все элементы центрируются по горизонтали и сбалансированы по вертикали.
+
+    Возвращает (page_count, error, save_path), save_path учитывает копии с номером.
+    """
+    import tempfile
+    import subprocess
+
+    if not (production_date or expiry or gtin or name):
+        return 0, "Заполните хотя бы одно поле (GTIN, дату или срок).", output_pdf
+
+    zint_exe = find_zint_exe()
+    if zint_exe is None:
+        return 0, "Не найден zint.exe. Поместите его рядом с программой.", output_pdf
+
+    import pymupdf
+
+    doc = pymupdf.open()
+    try:
+        page = doc.new_page(width=label_w_mm * MM_PT, height=label_h_mm * MM_PT)
+        w_pt = label_w_mm * MM_PT
+        h_pt = label_h_mm * MM_PT
+
+        # пунктирная обводка границы этикетки
+        try:
+            page.draw_rect(
+                pymupdf.Rect(0.2, 0.2, w_pt - 0.2, h_pt - 0.2),
+                color=(0.6, 0.6, 0.6), width=0.4, dashes="[2 2] 0", fill=None,
+            )
+        except Exception:
+            pass
+
+        # шрифт с кириллицей
+        fontfile = ""
+        bold_font = "helv"
+        use_font = "helv"
+        for candidate in (r"C:/Windows/Fonts/arial.ttf", r"C:/Windows/Fonts/times.ttf"):
+            if os.path.exists(candidate):
+                fontfile = candidate
+                break
+        if os.path.exists(r"C:/Windows/Fonts/arialbd.ttf"):
+            arialbd = r"C:/Windows/Fonts/arialbd.ttf"
+        else:
+            arialbd = ""
+        if fontfile:
+            page.insert_font(fontname="F0", fontfile=fontfile)
+            use_font = "F0"
+        if arialbd:
+            try:
+                page.insert_font(fontname="F1", fontfile=arialbd)
+                bold_font = "F1"
+            except Exception:
+                bold_font = use_font
+
+        metric = None
+        if fontfile:
+            metric = pymupdf.Font(fontfile=fontfile)
+
+        def _tw(text, fs):
+            if metric is not None:
+                return metric.text_length(text, fontsize=fs)
+            return pymupdf.get_text_length(text, fontname="helv", fontsize=fs)
+
+        margin = 3
+        box_w = max(w_pt - 2 * margin, 8)
+
+        # --- собираем элементы сверху вниз ---
+        image_rect = None
+        code_h = 0
+        if gtin:
+            gtin_norm = gtin.strip().replace(" ", "")
+            if gtin_norm and len(gtin_norm) == 13 and gtin_norm.isdigit():
+                with tempfile.TemporaryDirectory() as td:
+                    png_path = Path(td) / "ean.png"
+                    proc = subprocess.run(
+                        [str(zint_exe), "-b", "EANX", "--scale=2",
+                         "-d", gtin_norm, "-o", str(png_path)],
+                        capture_output=True, text=True,
+                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                    )
+                    if proc.returncode == 0 and png_path.exists():
+                        try:
+                            png_bytes = png_path.read_bytes()
+                        except OSError:
+                            png_bytes = None
+                        # читаем размеры через PIL (уже в зависимостях)
+                        import io as _io
+                        from PIL import Image as _PIL
+                        try:
+                            with _PIL.open(_io.BytesIO(png_bytes)) as _p:
+                                _w, _h = _p.size
+                        except Exception:
+                            _w = _h = 1
+                        aspect = _w / _h if _h else 1
+                        code_w = int(box_w * 0.72)
+                        code_h = int(code_w / aspect)
+                        image_rect = (png_bytes, code_w, code_h)
+
+        # текстовые строки (сверху вниз)
+        rows: list[tuple[str, float, str]] = []
+        # заголовок (наименование категории) — сверху, жирный
+        if heading:
+            fs = 6.0
+            rows.append((heading, fs, bold_font if arialbd else use_font))
+        if name:
+            fs = 6.0
+            # перенос по ширине
+            for chunk in _wrap_text(name, fs, _tw, box_w):
+                rows.append((chunk, fs, use_font))
+        def _fit_fs(texts, start_fs, max_fs):
+            """Подбирает максимальный размер шрифта, чтобы все строки влезли в box_w."""
+            fs = max_fs
+            while fs > 3.0:
+                if all(_tw(t, fs) <= box_w for t in texts):
+                    return fs
+                fs -= 0.5
+            return fs
+
+        date_texts = [f"Дата производства: {production_date}"] if production_date else []
+        expiry_texts = [f"Срок годности: {expiry}"] if expiry else []
+        # подпись даты и срока на этихкетке могут быть длинными — подбираем шрифт
+        date_fs = _fit_fs(date_texts, 6.0, 6.0)
+        expiry_fs = _fit_fs(expiry_texts, 6.0, 6.0)
+        for t in date_texts:
+            rows.append((t, date_fs, use_font))
+        for t in expiry_texts:
+            rows.append((t, expiry_fs, use_font))
+        if gtin:
+            gtin_texts = [f"GTIN: {gtin_norm}"]
+            gtin_fs = _fit_fs(gtin_texts, 5.0, 5.0)
+            for t in gtin_texts:
+                rows.append((t, gtin_fs, use_font))
+
+        # расчёт вертикальной компоновки: текст под штрих-кодом
+        line_h = 8.0
+        all_text_h = len(rows) * line_h
+        if image_rect:
+            img_data, code_w, code_h = image_rect
+            # код в верхней части, текст под ним
+            top_group = code_h + 4 + all_text_h
+            bottom_limit = h_pt - margin
+            # если содержимое не влезает по высоте — уменьшаем межстрочный интервал
+            while top_group > (h_pt - 2 * margin) and line_h > 4.5:
+                line_h -= 0.5
+                all_text_h = len(rows) * line_h
+                top_group = code_h + 4 + all_text_h
+            start_y = (h_pt - top_group) / 2 if top_group < h_pt else margin
+            code_top = start_y
+            code_height = min(code_h, h_pt - code_top - all_text_h - 4 - margin)
+            code_height = max(code_height, 0)
+            if code_height >= 4 and code_w >= 4:
+                code_w2 = code_w  # оставляем ширину (EAN: важна ширина, высота вторична)
+                code_left = (w_pt - code_w2) / 2
+                page.insert_image(
+                    pymupdf.Rect(code_left, code_top, code_left + code_w2, code_top + code_height),
+                    stream=img_data,
+                )
+                code_h = code_height
+            else:
+                code_h = 0
+                code_top = margin
+            text_top = code_top + code_h + 4
+            if text_top + all_text_h > h_pt - margin:
+                text_top = max(margin, h_pt - margin - all_text_h)
+        else:
+            # нет кода — текст по центру
+            while all_text_h > (h_pt - 2 * margin) and line_h > 4.5:
+                line_h -= 0.5
+                all_text_h = len(rows) * line_h
+            total_h = all_text_h
+            text_top = (h_pt - total_h) / 2
+
+        for i, (txt, fs, fname) in enumerate(rows):
+            y = text_top + i * line_h
+            tw = _tw(txt, fs)
+            x = (w_pt - tw) / 2
+            page.insert_text((x, y), txt, fontsize=fs, fontname=fname)
+    except Exception as exc:
+        return 0, f"Ошибка: {exc}", output_pdf
+
+    # сохранение с копиями с номером вместо перезаписи
+    output_pdf.parent.mkdir(parents=True, exist_ok=True)
+    save_path = output_pdf
+    n = 1
+    while save_path.exists():
+        save_path = output_pdf.with_stem(f"{output_pdf.stem}_{n}")
+        n += 1
+    try:
+        doc.save(str(save_path))
+    except Exception as exc:
+        return 0, f"Не удалось сохранить PDF: {exc}", output_pdf
+    return 1, "", save_path
+
+
+def _wrap_text(text, fs, _tw_func, box_w):
+    """Переносит строку по словам, чтобы она влезала в box_w."""
+    if _tw_func(text, fs) <= box_w:
+        return [text]
+    words = text.split(" ")
+    lines = []
+    cur = ""
+    for w in words:
+        trial = (cur + " " + w).strip()
+        if _tw_func(trial, fs) > box_w and cur:
+            lines.append(cur)
+            cur = w
+        else:
+            cur = trial
+    if cur:
+        lines.append(cur)
+    return lines
 
 
 def print_pdf_windows(pdf_path: Path) -> str:
