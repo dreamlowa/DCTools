@@ -89,7 +89,10 @@ class RoundedButton(tk.Frame):
         self._width = width
         shr = str(master.winfo_class())  # noqa
         self.canvas = tk.Canvas(self, highlightthickness=0, bd=0)
-        self.canvas.pack(fill="both", expand=True)
+        # expand=False: канвас занимает ровно заданную ширину/высоту (configure
+        # в _redraw), не растягиваясь — иначе правый/нижний закруглённый край
+        # выходит за видимую область и обрезается.
+        self.canvas.pack(fill="both", expand=False)
         self.canvas.bind("<Configure>", lambda _e: self._redraw())
         self._bind_events()
         self.set_theme(False)
@@ -121,7 +124,10 @@ class RoundedButton(tk.Frame):
         c = self.canvas
         c.delete("all")
         cw = c.winfo_width()
-        w = max(cw, self._min_w()) if cw > 1 else self._min_w()
+        # Рисуем строго в фактический размер канваса (задаётся pack fill=both).
+        # НЕ задаём canvas.configure(width=w) — иначе канвас принудительно
+        # уменьшается и правый/нижний закруглённый край обрезается.
+        w = max(cw, self._min_w())
         base = self._cfg["base"] if self._enabled else "#aaaaaa"
         if state == "active" and self._enabled:
             base = self._cfg["active"]
@@ -139,9 +145,9 @@ class RoundedButton(tk.Frame):
         c.create_rectangle(0, r, w, h - r, fill=base, outline="")
         c.create_text(w / 2, h / 2, text=self._text, fill=self._cfg["fg"],
                       font=("Segoe UI", 9, "bold"))
-        # диагностическая тонкая чёрная рамка по периметру кнопки
-        c.create_rectangle(0.5, 0.5, w - 0.5, h - 0.5, outline="#000000", width=1)
-        c.configure(width=w, height=h)
+        # Задаём точный размер канваса (pack expand=False не растянет его,
+        # значит правый/нижний край закругления не будет обрезан).
+        c.configure(width=max(w, cw), height=h)
 
     def _min_w(self) -> int:
         from tkinter import font as tkfont
