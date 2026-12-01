@@ -55,6 +55,63 @@ def wait_for_app_exit(exe_path: Path, timeout: float = 120.0) -> None:
         time.sleep(1.0)
 
 
+
+def _fix_shortcuts(exe: Path) -> None:
+    """Renames app shortcuts (Start Menu / Desktop) created under the old name.
+
+    After an update the executable stays at the same path but the shipped
+    filename/name is now 'DC Tools'. Old shortcuts pointing at 'DMTools' or
+    'delfin' are removed and a fresh 'DC Tools' shortcut is created. Failures
+    here are non-fatal: a failed shortcut fix must not break the update."""
+    try:
+        import os
+        import subprocess
+        target = str(exe.resolve())
+        new_name = "DC Tools"
+        home = Path(os.path.expanduser("~"))
+        candidates = [
+            home / "Desktop",
+            Path(os.environ.get("USERPROFILE", str(home))) / "Desktop",
+            Path(os.environ.get("APPDATA", "")) / "Microsoft" / "Windows" / "Start Menu" / "Programs",
+        ]
+        found_old = False
+        for folder in candidates:
+            if not folder.is_dir():
+                continue
+            try:
+                lnks = list(folder.glob("*.lnk"))
+            except Exception:
+                continue
+            for lnk in lnks:
+                lname = lnk.stem.lower()
+                if "dmtools" in lname or "delfin" in lname:
+                    found_old = True
+                    try:
+                        lnk.unlink()
+                    except Exception:
+                        pass
+        if found_old or "DMTools" in exe.name:
+            script = (
+                "try{$sh=New-Object -ComObject WScript.Shell;$s=$sh.CreateShortcut($args[0]);"
+                "$s.TargetPath=$args[1];$s.WorkingDirectory=Split-Path $args[1];"
+                "$s.IconLocation=$args[1]+',0';$s.Save();exit 0}catch{exit 1}"
+            )
+            for folder in candidates:
+                if not folder.is_dir():
+                    continue
+                try:
+                    lnk_path = str(folder / (new_name + ".lnk"))
+                    subprocess.run(
+                        ["powershell", "-NoProfile", "-NonInteractive",
+                         "-Command", script, lnk_path, target],
+                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                        timeout=30,
+                    )
+                except Exception:
+                    continue
+    except Exception:
+        pass
+
 def main() -> int:
     if len(sys.argv) < 3:
         return 1
@@ -77,6 +134,8 @@ def main() -> int:
         new_exe.replace(exe)
     except Exception:
         return 3
+
+    _fix_shortcuts(exe)
 
     # РїРµСЂРµР·Р°РїСѓСЃРєР°РµРј РїСЂРёР»РѕР¶РµРЅРёРµ
     try:

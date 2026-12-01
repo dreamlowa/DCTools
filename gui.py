@@ -139,6 +139,8 @@ class RoundedButton(tk.Frame):
         c.create_rectangle(0, r, w, h - r, fill=base, outline="")
         c.create_text(w / 2, h / 2, text=self._text, fill=self._cfg["fg"],
                       font=("Segoe UI", 9, "bold"))
+        # диагностическая тонкая чёрная рамка по периметру кнопки
+        c.create_rectangle(0.5, 0.5, w - 0.5, h - 0.5, outline="#000000", width=1)
         c.configure(width=w, height=h)
 
     def _min_w(self) -> int:
@@ -387,16 +389,25 @@ class ConverterGui:
         self._last_generated_pages: int = 0
         self._generating = False
 
-        # --- Вкладка «Этикетка» (EAN-13, дата производства, срок годности) ---
+        # --- Вкладка «Этикетка» (EAN-13, дата производства, срок годности, партия) ---
         self.et_gtin_var = tk.StringVar()
         self.et_name_var = tk.StringVar()
         self.et_date_var = tk.StringVar()
         self.et_expiry_var = tk.StringVar()
+        self.et_batch_var = tk.StringVar()
         self.et_date_format_var = tk.StringVar(value="ДД.ММ.ГГГГ")
         self.et_expiry_format_var = tk.StringVar(value="ДД.ММ.ГГГГ")
         self.et_size_var = tk.StringVar(value="30 × 20")
         self.et_status_var = tk.StringVar(value="Заполните данные этикетки и нажмите «Печать»")
         self.et_show_gtin_var = tk.BooleanVar(value=True)
+        self.et_bold_name_var = tk.BooleanVar(value=False)
+        self.et_bold_date_var = tk.BooleanVar(value=False)
+        self.et_bold_expiry_var = tk.BooleanVar(value=False)
+        self.et_bold_batch_var = tk.BooleanVar(value=False)
+        self.et_size_name_var = tk.StringVar(value="")
+        self.et_size_date_var = tk.StringVar(value="")
+        self.et_size_expiry_var = tk.StringVar(value="")
+        self.et_size_batch_var = tk.StringVar(value="")
         self.et_heading_var = tk.StringVar()
         self._et_preview_image: object | None = None
 
@@ -864,15 +875,15 @@ class ConverterGui:
                 indicatorcolor=[("selected", "#2CA847"), ("active", field), ("!selected", field)],
             )
             style.configure(
-                "TButton", background=sel, foreground=fg, bordercolor=border,
-                focuscolor=bg, lightcolor=bg, darkcolor=bg, relief="flat",
+                "TButton", background=sel, foreground=fg, bordercolor="#000000",
+                focuscolor=bg, lightcolor=bg, darkcolor=bg, relief="solid",
                 padding=(8, 3),
             )
             style.map("TButton", background=[("active", "#444444"), ("pressed", "#2a2a2a")])
             # акцентная (зелёная) кнопка главного действия
             style.configure(
                 "Accent.TButton", background="#2CA847", foreground="#ffffff",
-                bordercolor="#2CA847", focuscolor=bg, relief="flat",
+                bordercolor="#000000", focuscolor=bg, relief="solid",
                 lightcolor="#2CA847", darkcolor="#2CA847", padding=(12, 4),
                 font=("Segoe UI", 9, "bold"),
             )
@@ -884,7 +895,7 @@ class ConverterGui:
             # синяя — действие с дополнительной настройкой (инструменты)
             style.configure(
                 "Info.TButton", background="#2b6cb0", foreground="#ffffff",
-                bordercolor="#2b6cb0", focuscolor=bg, relief="flat",
+                bordercolor="#000000", focuscolor=bg, relief="solid",
                 lightcolor="#2b6cb0", darkcolor="#2b6cb0", padding=(10, 4),
                 font=("Segoe UI", 9, "bold"),
             )
@@ -896,7 +907,7 @@ class ConverterGui:
             # оранжевая — предупреждающее действие
             style.configure(
                 "Warn.TButton", background="#d97706", foreground="#ffffff",
-                bordercolor="#d97706", focuscolor=bg, relief="flat",
+                bordercolor="#000000", focuscolor=bg, relief="solid",
                 lightcolor="#d97706", darkcolor="#d97706", padding=(10, 4),
                 font=("Segoe UI", 9, "bold"),
             )
@@ -908,7 +919,7 @@ class ConverterGui:
             # красная — отмена / опасное действие / стоп
             style.configure(
                 "Danger.TButton", background="#c0392b", foreground="#ffffff",
-                bordercolor="#c0392b", focuscolor=bg, relief="flat",
+                bordercolor="#000000", focuscolor=bg, relief="solid",
                 lightcolor="#c0392b", darkcolor="#c0392b", padding=(10, 4),
                 font=("Segoe UI", 9, "bold"),
             )
@@ -920,7 +931,7 @@ class ConverterGui:
             # нейтральная — второстепенное действие
             style.configure(
                 "Neutral.TButton", background="#6c757d", foreground="#ffffff",
-                bordercolor="#6c757d", focuscolor=bg, relief="flat",
+                bordercolor="#000000", focuscolor=bg, relief="solid",
                 lightcolor="#6c757d", darkcolor="#6c757d", padding=(8, 3),
             )
             style.map(
@@ -973,7 +984,7 @@ class ConverterGui:
             style.configure("TCheckbutton", background=bg, foreground=fg)
             style.configure(
                 "TButton", background="#ffffff", foreground="#000000",
-                bordercolor="#c0c0c0", focuscolor=bg, relief="flat",
+                bordercolor="#000000", focuscolor=bg, relief="solid",
                 lightcolor="#ffffff", darkcolor="#ffffff", padding=(8, 3),
             )
             style.map("TButton", background=[("active", "#e6e6e6"), ("pressed", "#d9d9d9")])
@@ -982,7 +993,7 @@ class ConverterGui:
             # акцентная (зелёная) кнопка главного действия
             style.configure(
                 "Accent.TButton", background="#2CA847", foreground="#ffffff",
-                bordercolor="#2CA847", focuscolor=bg, relief="flat",
+                bordercolor="#000000", focuscolor=bg, relief="solid",
                 lightcolor="#2CA847", darkcolor="#2CA847", padding=(12, 4),
                 font=("Segoe UI", 9, "bold"),
             )
@@ -994,7 +1005,7 @@ class ConverterGui:
             # синяя — действие с дополнительной настройкой (инструменты)
             style.configure(
                 "Info.TButton", background="#2b6cb0", foreground="#ffffff",
-                bordercolor="#2b6cb0", focuscolor=bg, relief="flat",
+                bordercolor="#000000", focuscolor=bg, relief="solid",
                 lightcolor="#2b6cb0", darkcolor="#2b6cb0", padding=(10, 4),
                 font=("Segoe UI", 9, "bold"),
             )
@@ -1006,7 +1017,7 @@ class ConverterGui:
             # оранжевая — предупреждающее действие
             style.configure(
                 "Warn.TButton", background="#d97706", foreground="#ffffff",
-                bordercolor="#d97706", focuscolor=bg, relief="flat",
+                bordercolor="#000000", focuscolor=bg, relief="solid",
                 lightcolor="#d97706", darkcolor="#d97706", padding=(10, 4),
                 font=("Segoe UI", 9, "bold"),
             )
@@ -1018,7 +1029,7 @@ class ConverterGui:
             # красная — отмена / опасное действие / стоп
             style.configure(
                 "Danger.TButton", background="#c0392b", foreground="#ffffff",
-                bordercolor="#c0392b", focuscolor=bg, relief="flat",
+                bordercolor="#000000", focuscolor=bg, relief="solid",
                 lightcolor="#c0392b", darkcolor="#c0392b", padding=(10, 4),
                 font=("Segoe UI", 9, "bold"),
             )
@@ -1030,7 +1041,7 @@ class ConverterGui:
             # нейтральная — второстепенное действие
             style.configure(
                 "Neutral.TButton", background="#6c757d", foreground="#ffffff",
-                bordercolor="#6c757d", focuscolor=bg, relief="flat",
+                bordercolor="#6c757d", focuscolor=bg, relief="solid",
                 lightcolor="#6c757d", darkcolor="#6c757d", padding=(8, 3),
             )
             style.map(
@@ -1955,36 +1966,78 @@ class ConverterGui:
         # Наименование
         ttk.Label(form, text="Наименование:").grid(
             row=1, column=0, sticky="e", padx=(0, 8), pady=(0, 8))
-        self.et_name_entry = ttk.Entry(form, textvariable=self.et_name_var)
-        self.et_name_entry.grid(row=1, column=1, sticky="ew", pady=(0, 8))
+        self.et_name_row = ttk.Frame(form)
+        self.et_name_row.grid(row=1, column=1, columnspan=2, sticky="ew", pady=(0, 8))
+        self.et_name_entry = ttk.Entry(self.et_name_row, textvariable=self.et_name_var)
+        self.et_name_entry.pack(side="left", fill="x", expand=True)
+        ttk.Checkbutton(
+            self.et_name_row, text="Жирн.", variable=self.et_bold_name_var,
+        ).pack(side="left", padx=(12, 0))
+        ttk.Spinbox(
+            self.et_name_row, from_=2, to=20, increment=0.5, width=4,
+            textvariable=self.et_size_name_var,
+        ).pack(side="left", padx=(8, 0))
 
-        # Дата производства + формат
+        # Дата производства + формат + жирн + размер
         ttk.Label(form, text="Дата производства:").grid(
             row=2, column=0, sticky="e", padx=(0, 8), pady=(0, 8))
-        self.et_date_entry = ttk.Entry(form, textvariable=self.et_date_var, width=14)
-        self.et_date_entry.grid(row=2, column=1, sticky="w", pady=(0, 8))
+        self.et_date_row = ttk.Frame(form)
+        self.et_date_row.grid(row=2, column=1, columnspan=2, sticky="ew", pady=(0, 8))
+        self.et_date_entry = ttk.Entry(self.et_date_row, textvariable=self.et_date_var, width=14)
+        self.et_date_entry.pack(side="left")
         self.et_date_format_combo = ttk.Combobox(
-            form, textvariable=self.et_date_format_var,
+            self.et_date_row, textvariable=self.et_date_format_var,
             values=("ДД.ММ.ГГГГ", "ММ.ГГГГ"), state="readonly", width=12)
-        self.et_date_format_combo.grid(row=2, column=2, padx=(8, 0), pady=(0, 8))
+        self.et_date_format_combo.pack(side="left", padx=(8, 0))
+        ttk.Checkbutton(
+            self.et_date_row, text="Жирн.", variable=self.et_bold_date_var,
+        ).pack(side="left", padx=(12, 0))
+        ttk.Spinbox(
+            self.et_date_row, from_=2, to=20, increment=0.5, width=4,
+            textvariable=self.et_size_date_var,
+        ).pack(side="left", padx=(8, 0))
 
-        # Срок годности + формат
+        # Срок годности + формат + жирн + размер
         ttk.Label(form, text="Срок годности:").grid(
             row=3, column=0, sticky="e", padx=(0, 8), pady=(0, 8))
-        self.et_expiry_entry = ttk.Entry(form, textvariable=self.et_expiry_var, width=14)
-        self.et_expiry_entry.grid(row=3, column=1, sticky="w", pady=(0, 8))
+        self.et_expiry_row = ttk.Frame(form)
+        self.et_expiry_row.grid(row=3, column=1, columnspan=2, sticky="ew", pady=(0, 8))
+        self.et_expiry_entry = ttk.Entry(self.et_expiry_row, textvariable=self.et_expiry_var, width=14)
+        self.et_expiry_entry.pack(side="left")
         self.et_expiry_format_combo = ttk.Combobox(
-            form, textvariable=self.et_expiry_format_var,
+            self.et_expiry_row, textvariable=self.et_expiry_format_var,
             values=("ДД.ММ.ГГГГ", "ММ.ГГГГ"), state="readonly", width=12)
-        self.et_expiry_format_combo.grid(row=3, column=2, padx=(8, 0), pady=(0, 8))
+        self.et_expiry_format_combo.pack(side="left", padx=(8, 0))
+        ttk.Checkbutton(
+            self.et_expiry_row, text="Жирн.", variable=self.et_bold_expiry_var,
+        ).pack(side="left", padx=(12, 0))
+        ttk.Spinbox(
+            self.et_expiry_row, from_=2, to=20, increment=0.5, width=4,
+            textvariable=self.et_size_expiry_var,
+        ).pack(side="left", padx=(8, 0))
+
+        # Партия + жирн + размер
+        ttk.Label(form, text="Партия:").grid(
+            row=4, column=0, sticky="e", padx=(0, 8), pady=(0, 8))
+        self.et_batch_row = ttk.Frame(form)
+        self.et_batch_row.grid(row=4, column=1, columnspan=2, sticky="ew", pady=(0, 8))
+        self.et_batch_entry = ttk.Entry(self.et_batch_row, textvariable=self.et_batch_var, width=24)
+        self.et_batch_entry.pack(side="left")
+        ttk.Checkbutton(
+            self.et_batch_row, text="Жирн.", variable=self.et_bold_batch_var,
+        ).pack(side="left", padx=(12, 0))
+        ttk.Spinbox(
+            self.et_batch_row, from_=2, to=20, increment=0.5, width=4,
+            textvariable=self.et_size_batch_var,
+        ).pack(side="left", padx=(8, 0))
 
         # Размер этикетки (пока только 30×20)
         ttk.Label(form, text="Размер этикетки (мм):").grid(
-            row=4, column=0, sticky="e", padx=(0, 8), pady=(0, 8))
+            row=5, column=0, sticky="e", padx=(0, 8), pady=(0, 8))
         self.et_size_combo = ttk.Combobox(
             form, textvariable=self.et_size_var,
             values=("30 × 20",), state="readonly", width=14)
-        self.et_size_combo.grid(row=4, column=1, sticky="w", pady=(0, 8))
+        self.et_size_combo.grid(row=5, column=1, sticky="w", pady=(0, 8))
 
         ttk.Label(
             et_left,
@@ -4889,18 +4942,34 @@ class ConverterGui:
             messagebox.showerror("Этикетка", str(exc))
             return None
 
-        if not (gtin or name or date or expiry):
+        if not (gtin or name or date or expiry or batch):
             messagebox.showwarning(
                 "Этикетка", "Заполните хотя бы одно поле: GTIN, наименование, "
-                            "дату производства или срок годности.")
+                            "дату производства, срок годности или партию.")
             return None
+
+        def _fstr(v: str) -> float | None:
+            try:
+                x = float(v)
+                return x if x > 0 else None
+            except (ValueError, TypeError):
+                return None
 
         return {
             "gtin": gtin,
             "name": name,
             "production_date": date,
             "expiry": expiry,
+            "batch": self.et_batch_var.get().strip(),
             "heading": self.et_heading_var.get().strip(),
+            "bold_name": bool(self.et_bold_name_var.get()),
+            "bold_date": bool(self.et_bold_date_var.get()),
+            "bold_expiry": bool(self.et_bold_expiry_var.get()),
+            "bold_batch": bool(self.et_bold_batch_var.get()),
+            "size_name": _fstr(self.et_size_name_var.get()),
+            "size_date": _fstr(self.et_size_date_var.get()),
+            "size_expiry": _fstr(self.et_size_expiry_var.get()),
+            "size_batch": _fstr(self.et_size_batch_var.get()),
         }
 
     def _et_render_to_png(self, target_png: Path, dpi: int = 170) -> str:
@@ -4927,7 +4996,16 @@ class ConverterGui:
             name=params["name"],
             production_date=params["production_date"],
             expiry=params["expiry"],
+            batch=params["batch"],
             heading=params["heading"],
+            bold_name=params["bold_name"],
+            bold_date=params["bold_date"],
+            bold_expiry=params["bold_expiry"],
+            bold_batch=params["bold_batch"],
+            size_name=params["size_name"],
+            size_date=params["size_date"],
+            size_expiry=params["size_expiry"],
+            size_batch=params["size_batch"],
         )
         if err:
             return err
@@ -5003,7 +5081,16 @@ class ConverterGui:
             label_w_mm=size_w, label_h_mm=size_h,
             gtin=params["gtin"], name=params["name"],
             production_date=params["production_date"], expiry=params["expiry"],
+            batch=params["batch"],
             heading=params["heading"],
+            bold_name=params["bold_name"],
+            bold_date=params["bold_date"],
+            bold_expiry=params["bold_expiry"],
+            bold_batch=params["bold_batch"],
+            size_name=params["size_name"],
+            size_date=params["size_date"],
+            size_expiry=params["size_expiry"],
+            size_batch=params["size_batch"],
         )
         self.et_print_btn.configure(state="normal")
         if err or pages == 0:

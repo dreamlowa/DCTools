@@ -1391,7 +1391,16 @@ def generate_ean_label_pdf(
     name: str = "",
     production_date: str = "",
     expiry: str = "",
+    batch: str = "",
     heading: str = "",
+    bold_name: bool = False,
+    bold_date: bool = False,
+    bold_expiry: bool = False,
+    bold_batch: bool = False,
+    size_name: float | None = None,
+    size_date: float | None = None,
+    size_expiry: float | None = None,
+    size_batch: float | None = None,
 ) -> tuple[int, str, Path]:
     """Генерирует PDF с одной этикеткой EAN-13 размером label_w×label_h мм.
 
@@ -1400,7 +1409,9 @@ def generate_ean_label_pdf(
       - текстовый GTIN под штрих-кодом (опционально);
       - наименование (опционально);
       - «Дата производства: <дата>» (если задана);
-      - «Срок годности: <дата>» (если задан).
+      - «Срок годности: <дата>» (если задан);
+      - «Партия: <партия>» (если задана).
+    Поддерживаются начертание (жирное) и размер шрифта для полей.
     Все элементы центрируются по горизонтали и сбалансированы по вертикали.
 
     Возвращает (page_count, error, save_path), save_path учитывает копии с номером.
@@ -1501,17 +1512,21 @@ def generate_ean_label_pdf(
         # текстовые строки (сверху вниз)
         rows: list[tuple[str, float, str]] = []
         # заголовок (наименование категории) — сверху, жирный
+        def _row_font(plain_bold: bool) -> str:
+            return bold_font if (arialbd and plain_bold) else use_font
+
         if heading:
             fs = 6.0
             rows.append((heading, fs, bold_font if arialbd else use_font))
         if name:
-            fs = 6.0
+            fs = size_name or 6.0
+            nbold = bold_font if (arialbd and bold_name) else use_font
             # перенос по ширине
             for chunk in _wrap_text(name, fs, _tw, box_w):
-                rows.append((chunk, fs, use_font))
-        def _fit_fs(texts, start_fs, max_fs):
+                rows.append((chunk, fs, nbold))
+        def _fit_fs(texts, up_to: float):
             """Подбирает максимальный размер шрифта, чтобы все строки влезли в box_w."""
-            fs = max_fs
+            fs = up_to
             while fs > 3.0:
                 if all(_tw(t, fs) <= box_w for t in texts):
                     return fs
@@ -1520,16 +1535,20 @@ def generate_ean_label_pdf(
 
         date_texts = [f"Дата производства: {production_date}"] if production_date else []
         expiry_texts = [f"Срок годности: {expiry}"] if expiry else []
-        # подпись даты и срока на этихкетке могут быть длинными — подбираем шрифт
-        date_fs = _fit_fs(date_texts, 6.0, 6.0)
-        expiry_fs = _fit_fs(expiry_texts, 6.0, 6.0)
+        batch_texts = [f"Партия: {batch}"] if batch else []
+        # подпись даты и срока на этойкетке могут быть длинными — подбираем шрифт
+        date_fs = size_date or _fit_fs(date_texts, 6.0)
+        expiry_fs = size_expiry or _fit_fs(expiry_texts, 6.0)
+        batch_fs = size_batch or _fit_fs(batch_texts, 6.0)
         for t in date_texts:
-            rows.append((t, date_fs, use_font))
+            rows.append((t, date_fs, _row_font(bold_date)))
         for t in expiry_texts:
-            rows.append((t, expiry_fs, use_font))
+            rows.append((t, expiry_fs, _row_font(bold_expiry)))
+        for t in batch_texts:
+            rows.append((t, batch_fs, _row_font(bold_batch)))
         if gtin:
             gtin_texts = [f"GTIN: {gtin_norm}"]
-            gtin_fs = _fit_fs(gtin_texts, 5.0, 5.0)
+            gtin_fs = _fit_fs(gtin_texts, 5.0)
             for t in gtin_texts:
                 rows.append((t, gtin_fs, use_font))
 
