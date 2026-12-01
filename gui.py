@@ -36,6 +36,13 @@ from converter_utils import (
     ext_from_src_label,
     ext_from_dst_label,
 )
+from label_dates import normalize_date, validate_date_text
+from label_specs import (
+    dm_scale_for,
+    float_or_none,
+    parse_label_size,
+    sizes_for_group,
+)
 
 
 def _safe_startfile(path: str) -> None:
@@ -254,14 +261,7 @@ def _make_tooltip(widget, text: str):
 
 def _float_or_none(s: str):
     """Преобразует строку в число или None, если пусто/не число."""
-    s = (s or "").strip().replace(",", ".")
-    if not s:
-        return None
-    try:
-        v = float(s)
-    except ValueError:
-        return None
-    return v if v >= 2 else None
+    return float_or_none(s)
 
 
 def find_pdf_files(source: Path) -> list[Path]:
@@ -343,7 +343,7 @@ class ConverterGui:
         self.root = root
         self.root.title(f"DC Tools v{APP_VERSION}")
         self.root.geometry("1440x820")
-        self.root.minsize(1240, 680)
+        self.root.minsize(1100, 620)
         self.root.maxsize(2000, 1200)
         self._set_window_icon()
 
@@ -602,8 +602,9 @@ class ConverterGui:
         text.insert("1.0", self._changelog_text())
         text.configure(state="disabled")
 
-        tk.Button(win, text="Закрыть", width=14,
-                  command=win.destroy).pack(pady=(0, 12))
+        self._rbtn(win, text="Закрыть", command=win.destroy,
+                   style="Neutral", padding=(14, 6)).pack(pady=(0, 12))
+        self._theme_dialog(win)
 
     @staticmethod
     def _changelog_text() -> str:
@@ -881,6 +882,31 @@ class ConverterGui:
         except Exception:
             pass
 
+    def _dialog_palette(self) -> dict:
+        """Цвета для tk-диалогов под текущую тему."""
+        if self.dark_var.get():
+            return {"bg": "#1f1f1f", "fg": "#e8e8e8", "field": "#2b2b2b"}
+        return {"bg": "#f0f0f0", "fg": "#000000", "field": "#ffffff"}
+
+    def _theme_dialog(self, win: tk.Misc) -> dict:
+        """Красит tk-виджеты диалога под текущую тему; возвращает палитру."""
+        pal = self._dialog_palette()
+        try:
+            win.configure(bg=pal["bg"])
+        except Exception:
+            pass
+        self._refresh_tk_colors(win, pal["bg"], pal["fg"], pal["field"])
+        return pal
+
+    def _rbtn(self, master, **kwargs) -> "RoundedButton":
+        """RoundedButton с применённой текущей темой (для диалогов)."""
+        btn = RoundedButton(master, **kwargs)
+        try:
+            btn.set_theme(bool(self.dark_var.get()))
+        except Exception:
+            pass
+        return btn
+
     def _apply_theme(self) -> None:
         dark = self.dark_var.get()
         style = ttk.Style(self.root)
@@ -990,6 +1016,16 @@ class ConverterGui:
                 bordercolor=border, insertcolor=fg, padding=(4, 3),
             )
             style.map("TEntry", fieldbackground=[("focus", field)], bordercolor=[("focus", "#2CA847")])
+            style.configure(
+                "Treeview", background=field, fieldbackground=field,
+                foreground=fg, bordercolor=border,
+            )
+            style.configure("Treeview.Heading", background=bg, foreground=fg)
+            style.map(
+                "Treeview",
+                background=[("selected", "#2CA847")],
+                foreground=[("selected", "#ffffff")],
+            )
             style.configure("TProgressbar", background="#2CA847", troughcolor=field)
             style.configure("Vertical.TScrollbar", background=sel, troughcolor=bg, arrowcolor=fg, bordercolor=bg)
             style.configure("Horizontal.TScrollbar", background=sel, troughcolor=bg, arrowcolor=fg, bordercolor=bg)
@@ -1058,6 +1094,16 @@ class ConverterGui:
                 "TEntry",
                 fieldbackground=[("focus", field)],
                 bordercolor=[("focus", "#2CA847")],
+            )
+            style.configure(
+                "Treeview", background=field, fieldbackground=field,
+                foreground=fg, bordercolor="#c0c0c0",
+            )
+            style.configure("Treeview.Heading", background=bg, foreground=fg)
+            style.map(
+                "Treeview",
+                background=[("selected", "#2CA847")],
+                foreground=[("selected", "#ffffff")],
             )
             style.configure("TProgressbar", background="#2CA847", troughcolor=field)
             # Скроллбары и фон Notebook тоже возвращаем к светлым цветам
@@ -2193,6 +2239,18 @@ class ConverterGui:
     def _fit_window(self) -> None:
         """Автоматически подстраивает размер окна, чтобы весь контент
         помещался без обрезания по краям."""
+        # Если размер/позицию восстановили из конфига, не трогаем окно:
+        # пользователь сам выбрал эти размеры. Применяем сохранённую
+        # геометрию ещё раз — на момент первого вызова окно могло быть
+        # ещё не показано, и Tk не применил размер.
+        if getattr(self, "_geometry_restored", False):
+            saved = getattr(self, "_saved_geometry", "")
+            if saved:
+                try:
+                    self.root.geometry(saved)
+                except Exception:
+                    pass
+            return
         try:
             self.root.update_idletasks()
             # требуемые размеры по содержимому
@@ -2604,10 +2662,13 @@ class ConverterGui:
             self.root.clipboard_append(self._detail_code_var.get())
             self.dm_status_var.set("Код скопирован")
 
-        ttk.Button(buttons, text="Копировать код", command=copy_code).pack(side="left")
-        ttk.Button(buttons, text="Закрыть", command=dialog.destroy).pack(
+        self._rbtn(buttons, text="Копировать код", command=copy_code,
+                   style="Info", padding=(12, 6)).pack(side="left")
+        self._rbtn(buttons, text="Закрыть", command=dialog.destroy,
+                   style="Neutral", padding=(12, 6)).pack(
             side="left", padx=(8, 0)
         )
+        self._theme_dialog(dialog)
         dialog.after(10, lambda: dialog.lift())
 
     def _show_details_for_line(self, line: str) -> None:
@@ -2866,10 +2927,11 @@ class ConverterGui:
         info.pack(padx=16, pady=4)
         btns = ttk.Frame(win)
         btns.pack(pady=8)
-        cancel_btn = RoundedButton(btns, text="Отмена", style="Danger",
-                                   padding=(14, 6),
-                                   command=self._cancel_and_close_progress)
+        cancel_btn = self._rbtn(btns, text="Отмена", style="Danger",
+                                padding=(14, 6),
+                                command=self._cancel_and_close_progress)
         cancel_btn.pack()
+        self._theme_dialog(win)
         self._progress_win = win
         self._progress_bar = bar
         self._progress_info = info
@@ -2916,28 +2978,11 @@ class ConverterGui:
 
     def _parse_label_size(self, label: str) -> tuple[float, float]:
         """Разбирает строку вида '58 × 40' в (ширина, высота) в мм."""
-        label = label.replace("×", "x").replace("*", "x").replace(" ", "")
-        parts = label.split("x")
-        if len(parts) != 2:
-            raise ValueError(f"Неверный размер: {label!r}")
-        w = float(parts[0])
-        h = float(parts[1])
-        if w <= 0 or h <= 0:
-            raise ValueError("Размер этикетки должен быть положительным")
-        return w, h
+        return parse_label_size(label)
 
     def _dm_scale_for(self, size_w: float) -> int:
-        """Масштаб Zint (множитель модуля) под ширину этикетки, чтобы
-        DataMatrix был достаточно крупным (не меньше 10×10 мм) для сканирования."""
-        # размер модуля 0.254 мм => при ширине этикетки подкручиваем масштаб
-        # ориентировочно: на 40 мм ширины ~ scale 4, на 58 мм ~ scale 6
-        if size_w <= 40:
-            return 4
-        if size_w <= 50:
-            return 5
-        if size_w <= 60:
-            return 6
-        return 8
+        """Масштаб Zint (множитель модуля) под ширину этикетки."""
+        return dm_scale_for(size_w)
 
     def _on_dm_group_change(self, _event=None) -> None:
         """Подсказка по требуемому размеру/элементу кода и подбор размеров."""
@@ -3569,22 +3614,24 @@ class ConverterGui:
 
         btn_row = ttk.Frame(win)
         btn_row.pack(pady=(4, 12))
-        ttk.Button(btn_row, text="Обновить", command=_refresh_devs
+        self._rbtn(btn_row, text="Обновить", command=_refresh_devs,
+                   style="Neutral", padding=(10, 5)
                    ).pack(side="left", padx=4)
-        ttk.Button(btn_row, text="Слушать COM",
-                   command=_start_watch).pack(side="left", padx=4)
-        ttk.Button(btn_row, text="Остановить",
-                   command=_stop_watch).pack(side="left", padx=4)
-        ttk.Button(btn_row, text="Применить",
-                   command=_apply_settings).pack(side="left", padx=4)
-        ttk.Button(btn_row, text="Закрыть",
-                   command=win.destroy).pack(side="left", padx=4)
+        self._rbtn(btn_row, text="Слушать COM", command=_start_watch,
+                   style="Info", padding=(10, 5)).pack(side="left", padx=4)
+        self._rbtn(btn_row, text="Остановить", command=_stop_watch,
+                   style="Danger", padding=(10, 5)).pack(side="left", padx=4)
+        self._rbtn(btn_row, text="Применить", command=_apply_settings,
+                   style="Accent", padding=(10, 5)).pack(side="left", padx=4)
+        self._rbtn(btn_row, text="Закрыть", command=win.destroy,
+                   style="Neutral", padding=(10, 5)).pack(side="left", padx=4)
 
         def _on_close() -> None:
             _stop_watch()
             win.destroy()
 
         win.protocol("WM_DELETE_WINDOW", _on_close)
+        self._theme_dialog(win)
         entry.focus_set()
 
     def _render_code128_png(self, text: str, scale: int = 8) -> str | None:
@@ -3657,8 +3704,9 @@ class ConverterGui:
                       wraplength=480, justify="left", fg="#555"
                       ).pack(anchor="w")
 
-        ttk.Button(win, text="Закрыть", command=win.destroy
-                   ).pack(pady=(8, 12))
+        self._rbtn(win, text="Закрыть", command=win.destroy,
+                   style="Neutral", padding=(12, 6)).pack(pady=(8, 12))
+        self._theme_dialog(win)
 
     def _show_scanner_diag(self) -> None:
         """Окно «Журнал диагностики сканера».
@@ -3757,12 +3805,15 @@ class ConverterGui:
             win.clipboard_append(txt)
             _append("[+] Журнал скопирован в буфер обмена")
 
-        ttk.Button(buttons, text="Собрать отчёт об оборудовании",
-                   command=_collect_report).pack(side="left", padx=3)
-        ttk.Button(buttons, text="Копировать журнал",
-                   command=_copy_all).pack(side="left", padx=3)
-        ttk.Button(buttons, text="Закрыть", command=win.destroy
-                   ).pack(side="left", padx=3)
+        self._rbtn(buttons, text="Собрать отчёт об оборудовании",
+                   command=_collect_report,
+                   style="Info", padding=(10, 5)).pack(side="left", padx=3)
+        self._rbtn(buttons, text="Копировать журнал",
+                   command=_copy_all,
+                   style="Neutral", padding=(10, 5)).pack(side="left", padx=3)
+        self._rbtn(buttons, text="Закрыть", command=win.destroy,
+                   style="Neutral", padding=(10, 5)).pack(side="left", padx=3)
+        self._theme_dialog(win)
 
         def _on_close() -> None:
             sc = diag_scanner.get("s")
@@ -4214,17 +4265,7 @@ class ConverterGui:
 
     def _sizes_for_group(self, group: str) -> list[str]:
         """Доступные размеры этикеток в зависимости от выбранной группы."""
-        all_sizes = ["25 × 25", "30 × 20", "40 × 30", "43 × 25", "50 × 30",
-                     "57 × 40", "58 × 40", "58 × 60", "60 × 40", "90 × 60"]
-        if group in ("Медизделия", "Косметика", "— без группы —"):
-            return all_sizes
-        if group in ("Духи/парфюмерия",):
-            return ["25 × 25", "30 × 20", "43 × 25", "58 × 40"]
-        if group == "Лёгкая промышленность":
-            return ["40 × 30", "50 × 30", "58 × 40", "58 × 60", "60 × 40", "90 × 60"]
-        if group == "Антисептики":
-            return ["30 × 20", "43 × 25", "58 × 40"]
-        return all_sizes
+        return sizes_for_group(group)
 
     def _on_show_change(self, _event=None) -> None:
         """При изменении галочек «что показывать» обновляет живой макет."""
@@ -4524,64 +4565,8 @@ class ConverterGui:
 
     def _validate_date_text(self, text: str, date_format: str = "ММ.ГГГГ",
                             allow_future: bool = False):
-        """Проверяет дату в одном из 4 форматов:
-        ММ.ГГГГ / ММ.ГГ / ДД.ММ.ГГГГ / ДД.ММ.ГГ.
-        Возвращает None, если дата валидна, или текст ошибки.
-        allow_future=False — будущее запрещено (дата производства);
-        allow_future=True — будущее допускается (срок годности).
-        Для 2-значного года (ГГ) год интерпретируется как 2000+ГГ."""
-        text = text.strip()
-        if not text:
-            return None  # поле пустое — не ошибка (дата опциональна)
-        import datetime
-        today = datetime.date.today()
-        try:
-            parts = text.split(".")
-            full_year = date_format.endswith("ГГГГ")
-            if len(parts) == 3:
-                if date_format not in ("ДД.ММ.ГГГГ", "ДД.ММ.ГГ"):
-                    return "Неверный формат даты: ожидается ММ.ГГГГ / ММ.ГГ"
-                # ДД.ММ.ГГГГ или ДД.ММ.ГГ
-                day, month, year = (int(p) for p in parts)
-                if day < 1 or day > 31:
-                    return f"Нет такого дня: {day}"
-                if month < 1 or month > 12:
-                    return f"Нет такого месяца: {month}"
-                calendar_year = year + 2000 if not full_year else year
-                if year < 0 or year > 99 and not full_year:
-                    return "Год из двух цифр: 00..99"
-                if full_year and year < 1900:
-                    return "Год не может быть раньше 1900"
-                import calendar
-                max_day = calendar.monthrange(calendar_year, month)[1]
-                if day > max_day:
-                    return f"В месяце {month:02d} только {max_day} дней"
-                try:
-                    d = datetime.date(calendar_year, month, day)
-                except ValueError:
-                    return "Неверная дата"
-                if not allow_future and d > today:
-                    return "Дата производства не может быть позже сегодняшнего дня"
-                return None
-            elif len(parts) == 2:
-                if date_format not in ("ММ.ГГГГ", "ММ.ГГ"):
-                    return "Неверный формат даты: ожидается ДД.ММ.ГГГГ / ДД.ММ.ГГ"
-                # ММ.ГГГГ или ММ.ГГ
-                month, year = (int(p) for p in parts)
-                if month < 1 or month > 12:
-                    return f"Нет такого месяца: {month}"
-                calendar_year = year + 2000 if not full_year else year
-                if not full_year and (year < 0 or year > 99):
-                    return "Год из двух цифр: 00..99"
-                if full_year and year < 1900:
-                    return "Год не может быть раньше 1900"
-                if not allow_future and (calendar_year, month) > (today.year, today.month):
-                    return "Дата производства не может быть позже текущего месяца"
-                return None
-            else:
-                return (f"Неверный формат даты ({date_format})")
-        except Exception:
-            return "Неверная дата"
+        """Проверяет дату (логика — в label_dates.validate_date_text)."""
+        return validate_date_text(text, date_format, allow_future)
 
     def _invalid_date_reason(self) -> str | None:
         """Возвращает текст ошибки даты производства, если поле заполнено
@@ -4760,24 +4745,22 @@ class ConverterGui:
         # Флаг ставим В MAIN-ПОТОКЕ до старта, иначе два быстрых нажатия
         # создадут два потока (race-condition).
         self._conv_folder_running = True
-        def _done():
-            self._conv_folder_running = False
+        self.conv_folder_status.configure(text=f"Обработано 0/{len(files)}…")
+
         def work():
             try:
-                self._work_folder(files, frm_label, to, folder, done=_done)
-            except Exception:
-                self.root.after(0, _done)
+                self._work_folder(files, frm_label, to, folder)
+            except Exception as exc:
+                # интерфейс обновляем только через очередь событий
+                self.events.put(("conv_folder_error", str(exc)))
         import threading as _th
         _th.Thread(target=work, daemon=True).start()
 
-    def _work_folder(self, files: list, frm_label: str, to: str, folder: str,
-                     done=None) -> None:
-        """Фоновая часть пакетной конвертации папки (без потокового флага).
+    def _work_folder(self, files: list, frm_label: str, to: str, folder: str) -> None:
+        """Фоновая часть пакетной конвертации папки.
 
-        Вызывается из фонового потока; возвращается на извещение через
-        self.root.after, так как Tk должен обновляться только в main-потоке.
-        done — callable (без аргументов), вызываемый по завершении в main-потоке
-        через root.after, чтобы сбросить защитный флаг.
+        Все обновления интерфейса отправляются через self.events и применяются
+        в главном потоке (_drain_events): Tk нельзя трогать из фонового потока.
         """
         import datetime
         ok_count = fail_count = 0
@@ -4791,9 +4774,7 @@ class ConverterGui:
                 fail_count += 1
                 errors.append((str(src), str(exc)))
             if i % 5 == 0:
-                self.root.after(0, lambda i=i, n=len(files):
-                                self.conv_folder_status.configure(
-                                    text=f"Обработано {i}/{n}…"))
+                self.events.put(("conv_folder_progress", (i, len(files))))
         log_path = None
         if errors:
             # сохраняем лог ошибок рядом с папкой
@@ -4809,16 +4790,14 @@ class ConverterGui:
                         fh.write(f"{src}\n  -> {err}\n")
             except Exception:
                 log_path = None
-        self.root.after(0, lambda: self.conv_folder_status.configure(
-            text=f"Готово: {ok_count} конвертировано, {fail_count} с ошибками."))
-        if done is not None:
-            self.root.after(0, done)
-        self.root.after(0, lambda: messagebox.showinfo(
-            "Конвертер",
-            (f"Пакетная конвертация завершена\n"
-             f"Готово: {ok_count}\nОшибок: {fail_count}\n"
-             + (f"Лог ошибок: {log_path}\n" if log_path else "")
-             + f"Папка: {folder}")))
+        self.events.put((
+            "conv_folder_status",
+            f"Готово: {ok_count} конвертировано, {fail_count} с ошибками.",
+        ))
+        self.events.put((
+            "conv_folder_done",
+            (ok_count, fail_count, str(log_path) if log_path else "", folder),
+        ))
 
     @staticmethod
     def _conv_unique_target(src: Path, to: str) -> Path:
@@ -4977,7 +4956,6 @@ class ConverterGui:
         Возвращает словарь с параметрами или None, если есть ошибка (показывает
         сообщение). Даты приводятся к выбранному формату (ДД.ММ.ГГГГ / ММ.ГГГГ).
         """
-        import re as _re
         gtin = self.et_gtin_var.get().strip().replace(" ", "")
         name = self.et_name_var.get().strip()
         batch = self.et_batch_var.get().strip()
@@ -4998,23 +4976,7 @@ class ConverterGui:
                 return None
 
         def _norm_date(raw: str, fmt: str) -> str:
-            raw = raw.strip()
-            if not raw:
-                return ""
-            full = _re.fullmatch(r"(\d{1,2})\.(\d{1,2})\.(\d{4})", raw)
-            short = _re.fullmatch(r"(\d{1,2})\.(\d{4})", raw)
-            if fmt == "ДД.ММ.ГГГГ":
-                if full:
-                    return f"{int(full.group(1)):02d}.{int(full.group(2)):02d}.{full.group(3)}"
-                if short:
-                    return f"01.{int(short.group(1)):02d}.{short.group(2)}"
-                raise ValueError("Ожидается дата в формате ДД.ММ.ГГГГ или ММ.ГГГГ")
-            else:  # ММ.ГГГГ
-                if short:
-                    return f"{int(short.group(1)):02d}.{short.group(2)}"
-                if full:
-                    return f"{int(full.group(2)):02d}.{full.group(3)}"
-                raise ValueError("Ожидается дата в формате ММ.ГГГГ или ДД.ММ.ГГГГ")
+            return normalize_date(raw, fmt)
 
         try:
             date = _norm_date(date_raw, date_fmt) if date_raw else ""
@@ -5273,15 +5235,6 @@ class ConverterGui:
         y = main_y + max(0, (main_h - dlg_h) // 2)
         dialog.geometry(f"+{x}+{y}")
 
-        dark = self.dark_var.get()
-        if dark:
-            dlgbg = "#1f1f1f"
-            fg = "#e8e8e8"
-        else:
-            dlgbg = "#f0f0f0"
-            fg = "#000000"
-        dialog.configure(bg=dlgbg)
-
         wrapper = ttk.Frame(dialog)
         wrapper.pack(fill="both", expand=True, padx=10, pady=(10, 4))
 
@@ -5306,53 +5259,50 @@ class ConverterGui:
         )
         ttk.Label(wrapper, text=summary_text, style="TLabel").pack(fill="x", pady=(0, 6))
 
-        canvas = tk.Canvas(wrapper, highlightthickness=0, bg=dlgbg, borderwidth=0)
-        scrollbar = ttk.Scrollbar(wrapper, orient="vertical", command=canvas.yview)
-        list_frame = ttk.Frame(canvas, style="TFrame")
-        list_window = canvas.create_window((0, 0), window=list_frame, anchor="nw")
-
-        list_frame.bind(
-            "<Configure>", lambda _e: canvas.configure(scrollregion=canvas.bbox("all"))
+        # Treeview вместо тысяч отдельных виджетов: на больших партиях
+        # (5–10 тыс. кодов) окно открывается мгновенно и не подвешивает Tk.
+        tree = ttk.Treeview(
+            wrapper, columns=("code", "qty", "status"),
+            show="headings", selectmode="extended",
         )
-        canvas.configure(yscrollcommand=scrollbar.set)
-        canvas.pack(side="left", fill="both", expand=True)
-        scrollbar.pack(side="right", fill="y")
+        tree.heading("code", text="Код маркировки")
+        tree.heading("qty", text="×")
+        tree.heading("status", text="Статус")
+        tree.column("code", width=560, anchor="w")
+        tree.column("qty", width=50, anchor="center", stretch=False)
+        tree.column("status", width=130, anchor="w", stretch=False)
+        vsb = ttk.Scrollbar(wrapper, orient="vertical", command=tree.yview)
+        tree.configure(yscrollcommand=vsb.set)
+        tree.pack(side="left", fill="both", expand=True)
+        vsb.pack(side="right", fill="y")
 
-        def copy_single(mc: MarkingCode) -> None:
-            self.root.clipboard_clear()
-            self.root.clipboard_append(display_mc(mc))
-            self.status_var.set("Код скопирован")
+        tree.tag_configure("ok", foreground="#2CA847")
+        tree.tag_configure("dup", foreground="#b8860b")
+        tree.tag_configure("bad", foreground="#d33")
 
         for mc in codes:
-            row = ttk.Frame(list_frame, style="TFrame")
-            row.pack(fill="x", pady=1)
-
             raw_str = full_code_str(mc)
             is_valid = gtin_check_digit_is_valid(mc.gtin)
             is_dup = raw_str in dup_raw
-            gtin_qty = gtin_counts.get(mc.gtin, 0)
-
-            dot_color = "#2CA847" if is_valid else "#d33"
-            dot = tk.Canvas(row, width=12, height=12, bg=dlgbg, highlightthickness=0, bd=0)
-            dot.create_oval(2, 2, 11, 11, fill=dot_color, outline="")
-            dot.pack(side="left", padx=(0, 6))
-
-            code_label = tk.Label(
-                row, text=display_mc(mc), font=("Consolas", 10),
-                bg=dlgbg, fg=fg, anchor="w",
-            )
-            code_label.pack(side="left", fill="x", expand=True)
-
-            tk.Label(row, text=f"× {gtin_qty}", font=("Segoe UI", 9),
-                     bg=dlgbg, fg="#888888", anchor="e").pack(side="left", padx=(6, 0))
-
+            qty = gtin_counts.get(mc.gtin, 0)
             status_text = "Ошибка GTIN" if not is_valid else ("Дубль" if is_dup else "OK")
-            status_color = ("#b8860b" if is_dup else ("#d33" if not is_valid else "#2CA847"))
-            tk.Label(row, text=status_text, font=("Segoe UI", 9),
-                     bg=dlgbg, fg=status_color, anchor="e").pack(side="left", padx=(8, 0))
-            ttk.Button(
-                row, text="Копировать", command=lambda m=mc: copy_single(m)
-            ).pack(side="right", padx=(10, 0))
+            tag = "bad" if not is_valid else ("dup" if is_dup else "ok")
+            tree.insert("", "end",
+                        values=(display_mc(mc), qty, status_text), tags=(tag,))
+
+        def _code_text(item: str) -> str:
+            return str(tree.item(item, "values")[0])
+
+        def copy_selected(_event=None) -> None:
+            selection = tree.selection()
+            if not selection:
+                return
+            data = "\n".join(_code_text(item) for item in selection)
+            self.root.clipboard_clear()
+            self.root.clipboard_append(data)
+            self.status_var.set("Код скопирован")
+
+        tree.bind("<Double-1>", copy_selected)
 
         buttons = ttk.Frame(dialog)
         buttons.pack(fill="x", padx=10, pady=10)
@@ -5364,8 +5314,13 @@ class ConverterGui:
             self.status_var.set("Все коды скопированы")
             messagebox.showinfo("Готово", "Все коды скопированы в буфер обмена")
 
-        ttk.Button(buttons, text="Скопировать все", command=copy_all).pack(side="left")
-        ttk.Button(buttons, text="Закрыть", command=dialog.destroy).pack(side="left", padx=(8, 0))
+        self._rbtn(buttons, text="Копировать выделенное", command=copy_selected,
+                   style="Info", padding=(12, 6)).pack(side="left")
+        self._rbtn(buttons, text="Скопировать все", command=copy_all,
+                   style="Neutral", padding=(12, 6)).pack(side="left", padx=(8, 0))
+        self._rbtn(buttons, text="Закрыть", command=dialog.destroy,
+                   style="Neutral", padding=(12, 6)).pack(side="left", padx=(8, 0))
+        self._theme_dialog(dialog)
         dialog.after(10, lambda: dialog.lift())
 
     def _update_output_controls(self) -> None:
@@ -5632,6 +5587,30 @@ class ConverterGui:
                     self._handle_dm_png_exported(payload)  # type: ignore[arg-type]
                 elif event_type == "dm_live_insert":
                     self._handle_dm_live_insert(payload)  # type: ignore[arg-type]
+                elif event_type == "conv_folder_progress":
+                    index, total = payload  # type: ignore[misc]
+                    try:
+                        self.conv_folder_status.configure(
+                            text=f"Обработано {index}/{total}…")
+                    except Exception:
+                        pass
+                elif event_type == "conv_folder_status":
+                    try:
+                        self.conv_folder_status.configure(text=str(payload))
+                    except Exception:
+                        pass
+                elif event_type == "conv_folder_done":
+                    ok_count, fail_count, log_path, folder = payload  # type: ignore[misc]
+                    self._conv_folder_running = False
+                    messagebox.showinfo(
+                        "Конвертер",
+                        ("Пакетная конвертация завершена\n"
+                         f"Готово: {ok_count}\nОшибок: {fail_count}\n"
+                         + (f"Лог ошибок: {log_path}\n" if log_path else "")
+                         + f"Папка: {folder}"))
+                elif event_type == "conv_folder_error":
+                    self._conv_folder_running = False
+                    self._global_log(f"Пакетная конвертация: {payload}")
         except queue.Empty:
             pass
 
@@ -6066,6 +6045,25 @@ class ConverterGui:
         if not isinstance(data, dict):
             return
 
+        # Восстанавливаем размер/позицию окна (и развёрнутое состояние).
+        saved_geometry = data.get("window_geometry")
+        if isinstance(saved_geometry, str) and saved_geometry:
+            try:
+                import re as _re
+                if _re.fullmatch(r"\d+x\d+[+-]-?\d+[+-]-?\d+", saved_geometry):
+                    self._saved_geometry = saved_geometry
+                    self.root.geometry(saved_geometry)
+                    # размер выбран пользователем — авто-подгонка не должна
+                    # перезаписывать его при старте
+                    self._geometry_restored = True
+            except Exception:
+                pass
+        if data.get("window_zoomed"):
+            try:
+                self.root.state("zoomed")
+            except Exception:
+                pass
+
         saved_last_dir = data.get("last_dir")
         if isinstance(saved_last_dir, str) and saved_last_dir:
             self.last_dir = saved_last_dir
@@ -6179,6 +6177,8 @@ class ConverterGui:
     def _save_config(self) -> None:
         cfg = config_path()
         data = {
+            "window_geometry": self.root.geometry(),
+            "window_zoomed": self.root.state() == "zoomed",
             "last_output_dir": self.last_output_dir or "",
             "last_dir": self.last_dir or "",
             "recent_files": list(self.recent_files),

@@ -233,5 +233,43 @@ class DateValidationTests(unittest.TestCase):
         self.assertIsNotNone(self._validate("01.01.2026", "ММ.ГГГГ"))
 
 
+class BatchFolderEventsTests(unittest.TestCase):
+    def test_progress_and_done_go_through_event_queue(self) -> None:
+        import queue
+
+        app = ConverterGui.__new__(ConverterGui)
+        app.events = queue.Queue()
+
+        files = [Path(f"file{i}.txt") for i in range(3)]
+        calls = {"ok": 0}
+
+        def fake_convert(frm, to, src, target):
+            calls["ok"] += 1
+            if src.name == "file2.txt":
+                raise RuntimeError("boom")
+
+        app._convert_impl = fake_convert
+        app._conv_unique_target = lambda src, to: src.with_suffix(".out")
+
+        with tempfile.TemporaryDirectory() as td:
+            app._work_folder([Path(td) / f.name for f in files],
+                             "TXT (.txt)", "PDF (.pdf)", td)
+
+        events = []
+        while not app.events.empty():
+            events.append(app.events.get_nowait())
+
+        kinds = [kind for kind, _ in events]
+        self.assertIn("conv_folder_progress", kinds)
+        self.assertIn("conv_folder_status", kinds)
+        self.assertIn("conv_folder_done", kinds)
+        done_payload = next(p for k, p in events if k == "conv_folder_done")
+        ok_count, fail_count, log_path, folder = done_payload
+        self.assertEqual(ok_count, 2)
+        self.assertEqual(fail_count, 1)
+        self.assertTrue(log_path)
+        self.assertEqual(folder, td)
+
+
 if __name__ == "__main__":
     unittest.main()
