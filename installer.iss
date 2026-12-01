@@ -2,7 +2,7 @@
 ; Компиляция: ISCC.exe installer.iss
 
 #define AppName "DMTools"
-#define AppVersion "1.8.48"
+#define AppVersion "1.8.64"
 #define AppExe "DMTools.exe"
 
 [Setup]
