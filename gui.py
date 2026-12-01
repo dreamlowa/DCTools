@@ -394,7 +394,7 @@ class ConverterGui:
         self.et_expiry_var = tk.StringVar()
         self.et_date_format_var = tk.StringVar(value="ДД.ММ.ГГГГ")
         self.et_expiry_format_var = tk.StringVar(value="ДД.ММ.ГГГГ")
-        self.et_size_var = tk.StringVar(value="20 × 30")
+        self.et_size_var = tk.StringVar(value="30 × 20")
         self.et_status_var = tk.StringVar(value="Заполните данные этикетки и нажмите «Печать»")
         self.et_show_gtin_var = tk.BooleanVar(value=True)
         self.et_heading_var = tk.StringVar()
@@ -1978,18 +1978,18 @@ class ConverterGui:
             values=("ДД.ММ.ГГГГ", "ММ.ГГГГ"), state="readonly", width=12)
         self.et_expiry_format_combo.grid(row=3, column=2, padx=(8, 0), pady=(0, 8))
 
-        # Размер этикетки (пока только 20×30)
+        # Размер этикетки (пока только 30×20)
         ttk.Label(form, text="Размер этикетки (мм):").grid(
             row=4, column=0, sticky="e", padx=(0, 8), pady=(0, 8))
         self.et_size_combo = ttk.Combobox(
             form, textvariable=self.et_size_var,
-            values=("20 × 30",), state="readonly", width=14)
+            values=("30 × 20",), state="readonly", width=14)
         self.et_size_combo.grid(row=4, column=1, sticky="w", pady=(0, 8))
 
         ttk.Label(
             et_left,
             text="GTIN необязателен. Дата и срок — в формате ДД.ММ.ГГГГ или ММ.ГГГГ.\n"
-                 "Этикетка 20×30 мм, содержимое по центру.",
+                 "Этикетка 30×20 мм (горизонтальная), содержимое по центру.",
             justify="left",
         ).grid(row=1, column=0, sticky="w", pady=(0, 10))
 
