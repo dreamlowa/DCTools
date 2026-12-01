@@ -124,30 +124,32 @@ class RoundedButton(tk.Frame):
         c = self.canvas
         c.delete("all")
         cw = c.winfo_width()
-        # Рисуем строго в фактический размер канваса (задаётся pack fill=both).
-        # НЕ задаём canvas.configure(width=w) — иначе канвас принудительно
-        # уменьшается и правый/нижний закруглённый край обрезается.
         w = max(cw, self._min_w())
         base = self._cfg["base"] if self._enabled else "#aaaaaa"
         if state == "active" and self._enabled:
             base = self._cfg["active"]
         h = 30
         r = self.radius
-        # 4 закруглённых угла + центральные прямоугольники, которые НЕ
-        # перекрывают угловые зоны — гарантирует равномерное скругление.
-        c.create_oval(0, 0, r * 2, r * 2, fill=base, outline="")
-        c.create_oval(w - r * 2, 0, w, r * 2, fill=base, outline="")
-        c.create_oval(0, h - r * 2, r * 2, h, fill=base, outline="")
-        c.create_oval(w - r * 2, h - r * 2, w, h, fill=base, outline="")
-        # полоса по центру по вертикали (без углов): x от r до w-r, вся высота
-        c.create_rectangle(r, 0, w - r, h, fill=base, outline="")
-        # полоса по центру по горизонтали (без углов): вся ширина, y от r до h-r
-        c.create_rectangle(0, r, w, h - r, fill=base, outline="")
-        c.create_text(w / 2, h / 2, text=self._text, fill=self._cfg["fg"],
+        # Внутренний отступ 1px от всех краёв: канвас высотой 30 "видит"
+        # пиксели 0..29, поэтому отрисовка с координатой y2=30 выходит за
+        # границу и нижний/правый край закругления обрезается. Сдвигаем
+        # всё рисование на 1px внутрь (координаты 1..w-2 / 1..h-2).
+        x0, y0 = 1, 1
+        x1, y1 = w - 2, h - 2
+        w2 = x1 - x0
+        h2 = y1 - y0
+        c.create_oval(x0, y0, x0 + r * 2, y0 + r * 2, fill=base, outline="")
+        c.create_oval(x1 - r * 2, y0, x1, y0 + r * 2, fill=base, outline="")
+        c.create_oval(x0, y1 - r * 2, x0 + r * 2, y1, fill=base, outline="")
+        c.create_oval(x1 - r * 2, y1 - r * 2, x1, y1, fill=base, outline="")
+        # полосы: вертикальная по центру (без углов) и горизонтальная
+        c.create_rectangle(x0 + r, y0, x1 - r, y1, fill=base, outline="")
+        c.create_rectangle(x0, y0 + r, x1, y1 - r, fill=base, outline="")
+        c.create_text((x0 + x1) / 2, (y0 + y1) / 2,
+                      text=self._text, fill=self._cfg["fg"],
                       font=("Segoe UI", 9, "bold"))
-        # Задаём точный размер канваса (pack expand=False не растянет его,
-        # значит правый/нижний край закругления не будет обрезан).
-        c.configure(width=max(w, cw), height=h)
+        # Канвас ровно по размеру (без растягивания — края не обрезаются).
+        c.configure(width=w, height=h)
 
     def _min_w(self) -> int:
         from tkinter import font as tkfont
