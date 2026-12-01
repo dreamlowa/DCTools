@@ -40,7 +40,7 @@ def _early_work() -> None:
                f"Хотите скачать и установить её сейчас?")
         if notes:
             msg += f"\n\nЧто нового:\n{notes}"
-        if not messagebox.askyesno("Обновление DMTools", msg):
+        if not messagebox.askyesno("Обновление DC Tools", msg):
             root.destroy()
             return
         root.destroy()

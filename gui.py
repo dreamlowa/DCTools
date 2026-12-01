@@ -317,7 +317,7 @@ class ConverterGui:
 
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
-        self.root.title(f"DMTools v{APP_VERSION}")
+        self.root.title(f"DC Tools v{APP_VERSION}")
         self.root.geometry("1440x820")
         self.root.minsize(1240, 680)
         self.root.maxsize(2000, 1200)
@@ -550,7 +550,7 @@ class ConverterGui:
         win.transient(self.root)
         win.grab_set()
 
-        title = f"DMTools\nверсия {APP_VERSION}"
+        title = f"DC Tools\nверсия {APP_VERSION}"
         desc = ("Конвертация кодов маркировки GS1 DataMatrix «Честный знак»:\n"
                 "PDF → CSV и CSV → этикетки с DataMatrix.")
 
@@ -1176,7 +1176,7 @@ class ConverterGui:
             self._refresh_style(child)
 
     def _build_header(self, parent: ttk.Frame) -> None:
-        """Компактная верхняя панель с логотипом и названием «DMTools»."""
+        """Компактная верхняя панель с логотипом и названием «DC Tools»."""
         header = ttk.Frame(parent, padding=(8, 4))
         header.grid(row=0, column=0, sticky="ew")
         header.columnconfigure(1, weight=1)
@@ -1204,7 +1204,7 @@ class ConverterGui:
         except Exception:
             pass
         self._header_title = tk.Label(
-            header, text="DMTools", font=("Segoe UI", 13, "bold"),
+            header, text="DC Tools", font=("Segoe UI", 13, "bold"),
             bg=hdr_bg, fg=hdr_fg,
         )
         self._header_title.grid(row=0, column=1, sticky="w")
@@ -3460,7 +3460,7 @@ class ConverterGui:
         zint = find_zint_exe()
         if zint is None:
             return None
-        td = tempfile.mkdtemp(prefix="dmtools_bc_")
+        td = tempfile.mkdtemp(prefix="dctools_bc_")
         png = str(Path(td) / "code.png")
         try:
             proc = subprocess.run(
@@ -4916,7 +4916,7 @@ class ConverterGui:
             size_w, size_h = self._parse_label_size(self.et_size_var.get())
         except ValueError:
             return "Выберите корректный размер этикетки"
-        tmp_pdf = Path(tempfile.gettempdir()) / "dmtools_ean_label.pdf"
+        tmp_pdf = Path(tempfile.gettempdir()) / "dctools_ean_label.pdf"
         if tmp_pdf.exists():
             tmp_pdf.unlink()
         pages, err, _sp = generate_ean_label_pdf(
@@ -4995,7 +4995,7 @@ class ConverterGui:
         self.et_status_var.set("Подготовка к печати...")
         self.et_print_btn.configure(state="disabled")
 
-        tmp_pdf = Path(tempfile.gettempdir()) / "dmtools_ean_print.pdf"
+        tmp_pdf = Path(tempfile.gettempdir()) / "dctools_ean_print.pdf"
         if tmp_pdf.exists():
             tmp_pdf.unlink()
         pages, err, _sp = generate_ean_label_pdf(
@@ -6086,7 +6086,7 @@ class ConverterGui:
         selected = filedialog.asksaveasfilename(
             title="Экспорт настроек",
             initialdir=default_dir if os.path.isdir(default_dir) else str(Path.home()),
-            initialfile="DMTools_settings.json",
+            initialfile="DCTools_settings.json",
             defaultextension=".json",
             filetypes=(("JSON files", "*.json"), ("All files", "*.*")),
             confirmoverwrite=False,

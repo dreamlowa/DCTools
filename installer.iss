@@ -1,9 +1,9 @@
 ﻿; Скрипт установки для Inno Setup
 ; Компиляция: ISCC.exe installer.iss
 
-#define AppName "DMTools"
-#define AppVersion "1.8.64"
-#define AppExe "DMTools.exe"
+#define AppName "DC Tools"
+#define AppVersion "1.8.65"
+#define AppExe "DCTools.exe"
 
 [Setup]
 AppId={{9F4E2C1A-5B31-4C8E-9A2D-7F3B2C0A6D11}
@@ -12,11 +12,11 @@ AppVersion={#AppVersion}
 AppPublisher=ООО Дельфин центр
 AppPublisherURL=
 AppVerName={#AppName} {#AppVersion}
-DefaultDirName={localappdata}\Programs\DMTools
+DefaultDirName={localappdata}\Programs\DC Tools
 DisableProgramGroupPage=yes
-DefaultGroupName=DMTools
+DefaultGroupName=DC Tools
 OutputDir=output
-OutputBaseFilename=dmtools_setup
+OutputBaseFilename=dctools_setup
 SetupIconFile=centrdelfin.ico
 UninstallDisplayIcon={app}\{#AppExe}
 Compression=lzma2

@@ -5,7 +5,7 @@
 
     {
       "version": "1.5.0",
-      "url": "https://github.com/USER/REPO/releases/download/v1.5.0/DMTools.exe",
+      "url": "https://github.com/USER/REPO/releases/download/v1.5.0/DCTools.exe",
       "notes": "Краткое описание изменений"
     }
 
@@ -117,7 +117,7 @@ def helper_exe_path() -> Path | None:
     if embedded.is_file():
         try:
             import tempfile
-            tmp_dir = Path(tempfile.gettempdir()) / "dmtools_updater"
+            tmp_dir = Path(tempfile.gettempdir()) / "dctools_updater"
             tmp_dir.mkdir(parents=True, exist_ok=True)
             dest = tmp_dir / UPDATER_HELPER
             import shutil

@@ -61,9 +61,9 @@ def main() -> int:
     exe = Path(sys.argv[1])
     url = sys.argv[2]
 
-    tmp = Path(tempfile.gettempdir()) / "delfin_update"
+    tmp = Path(tempfile.gettempdir()) / "dc_update"
     tmp.mkdir(parents=True, exist_ok=True)
-    new_exe = tmp / "DMTools_new.exe"
+    new_exe = tmp / "dctools_new.exe"
 
     if not download(url, new_exe):
         return 2

@@ -87,4 +87,4 @@ print('tcltk распакован из:', paths)
     "DMTools.spec"
 
 Write-Host ""
-Write-Host "EXE created: $ProjectDirectory\dist\DMTools.exe"
+Write-Host "EXE created: $ProjectDirectory\dist\DCTools.exe"

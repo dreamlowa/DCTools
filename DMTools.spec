@@ -44,7 +44,7 @@ exe = EXE(
     a.binaries,
     a.datas,
     [],
-    name='DMTools',
+    name='DCTools',
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
