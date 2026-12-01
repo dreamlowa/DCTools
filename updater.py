@@ -57,7 +57,7 @@ def fetch_manifest(timeout: int = 15) -> dict | None:
     """Скачивает манифест обновлений с GitHub. Возвращает dict или None."""
     try:
         req = urllib.request.Request(
-            UPDATE_MANIFEST_URL, headers={"User-Agent": "delfin-etiketki-updater"}
+            UPDATE_MANIFEST_URL, headers={"User-Agent": "dctools-updater"}
         )
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             data = json.loads(resp.read().decode("utf-8-sig"))
@@ -188,7 +188,7 @@ def helper_exe_path() -> Path | None:
 def download_file(url: str, dest: Path, timeout: int = 120) -> bool:
     """Скачивает файл по URL в dest. Возвращает True при успехе."""
     try:
-        req = urllib.request.Request(url, headers={"User-Agent": "delfin-etiketki-updater"})
+        req = urllib.request.Request(url, headers={"User-Agent": "dctools-updater"})
         with urllib.request.urlopen(req, timeout=timeout) as resp, open(
             dest, "wb"
         ) as out:
@@ -210,6 +210,9 @@ def run_self_update(url: str) -> str:
     if helper is None:
         return f"Не найден {UPDATER_HELPER} рядом с программой."
     exe = app_exe_path()
+    if exe.suffix.lower() != ".exe" or exe.stem.lower() in ("python", "pythonw"):
+        return ("Обновление через программу доступно только для установленной "
+                "версии (DCTools.exe).")
     try:
         # Сообщаем helper-у: путь к файлу, который нужно обновить,
         # и URL, откуда качать новую версию.

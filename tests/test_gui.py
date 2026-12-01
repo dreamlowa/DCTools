@@ -177,5 +177,61 @@ class CombinedCsvTests(unittest.TestCase):
             worker.assert_not_called()
 
 
+class PdfDiscoveryTests(unittest.TestCase):
+    def test_finds_pdf_files_recursively_case_insensitive(self) -> None:
+        from gui import find_pdf_files
+
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            base = Path(temporary_directory)
+            (base / "a.pdf").write_bytes(b"%PDF-1.4")
+            (base / "b.PDF").write_bytes(b"%PDF-1.4")
+            (base / "c.txt").write_text("x", encoding="utf-8")
+            sub = base / "sub"
+            sub.mkdir()
+            (sub / "d.pdf").write_bytes(b"%PDF-1.4")
+
+            found = sorted(p.name for p in find_pdf_files(base))
+
+        self.assertEqual(found, ["a.pdf", "b.PDF", "d.pdf"])
+
+    def test_returns_empty_for_non_pdf_file_and_missing_path(self) -> None:
+        from gui import find_pdf_files
+
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            base = Path(temporary_directory)
+            not_pdf = base / "x.txt"
+            not_pdf.write_text("x", encoding="utf-8")
+            self.assertEqual(find_pdf_files(not_pdf), [])
+            self.assertEqual(find_pdf_files(base / "missing"), [])
+
+
+class DateValidationTests(unittest.TestCase):
+    def _validate(self, text: str, date_format: str = "ММ.ГГГГ",
+                  allow_future: bool = False):
+        app = ConverterGui.__new__(ConverterGui)
+        return app._validate_date_text(text, date_format, allow_future)
+
+    def test_empty_date_is_allowed(self) -> None:
+        self.assertIsNone(self._validate(""))
+
+    def test_invalid_month_rejected(self) -> None:
+        self.assertIsNotNone(self._validate("13.2025"))
+
+    def test_impossible_day_rejected(self) -> None:
+        self.assertIsNotNone(
+            self._validate("31.02.2026", "ДД.ММ.ГГГГ"))
+
+    def test_future_production_date_rejected(self) -> None:
+        self.assertIsNotNone(
+            self._validate("01.01.2099", "ДД.ММ.ГГГГ", allow_future=False))
+
+    def test_future_expiry_date_allowed(self) -> None:
+        self.assertIsNone(
+            self._validate("01.01.2099", "ДД.ММ.ГГГГ", allow_future=True))
+
+    def test_wrong_format_rejected(self) -> None:
+        self.assertIsNotNone(self._validate("01.01.2026", "ММ.ГГГГ"))
+
+
 if __name__ == "__main__":
     unittest.main()

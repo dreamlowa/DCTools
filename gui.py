@@ -684,6 +684,14 @@ class ConverterGui:
 
     def _close_for_update(self) -> None:
         try:
+            self._save_config()
+        except Exception:
+            pass
+        try:
+            self._stop_com_listener()
+        except Exception:
+            pass
+        try:
             self.root.destroy()
         except Exception:
             pass
@@ -3132,7 +3140,7 @@ class ConverterGui:
                 proc = subprocess.run(
                     [str(zint_exe), "-b", "DATAMATRIX", "--gs1", "--gssep",
                      "--square", "--scale=10", "-d", zint_data, "-o", str(png_path)],
-                    capture_output=True, text=True,
+                    capture_output=True, text=True, timeout=30,
                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 )
                 if proc.returncode != 0 or not png_path.exists():
@@ -3545,8 +3553,8 @@ class ConverterGui:
             if not device_var.get():
                 messagebox.showwarning("Сканер", "Не выбрано ни одно устройство.")
                 return
-            self.scanner_mode_var = mode
-            self.scanner_port_var = port
+            self.scanner_mode_var.set(mode)
+            self.scanner_port_var.set(port)
             self._apply_scanner_enabled()
             if mode == "com":
                 messagebox.showinfo("Сканер", f"Использую COM-порт {port}.")
@@ -4115,7 +4123,7 @@ class ConverterGui:
                         [str(zint_exe), "-b", "DATAMATRIX", "--gs1", "--gssep",
                          "--square", f"--scale={scale}", "-d", zint_data,
                          "-o", str(png_path)],
-                        capture_output=True, text=True,
+                        capture_output=True, text=True, timeout=30,
                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                     )
                     if proc.returncode != 0 or not png_path.exists():
@@ -4356,7 +4364,7 @@ class ConverterGui:
                     proc = subprocess.run(
                         [str(zint_exe), "-b", "DATAMATRIX", "--gs1", "--gssep",
                          "--square", f"--scale=8", "-d", data, "-o", str(png_path)],
-                        capture_output=True, text=True,
+                        capture_output=True, text=True, timeout=30,
                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                     )
                     if proc.returncode != 0 or not png_path.exists():
@@ -4390,12 +4398,6 @@ class ConverterGui:
             return self._dm_cached_first_code or ""
         except Exception:
             return ""
-
-        canvas.create_text(
-            x0 + lbl_w / 2, y0 + lbl_h + 8,
-            text=f"{size_w} × {size_h} мм",
-            fill="#888888", font=("Arial", 9),
-        )
 
     @staticmethod
     def _draw_dm_mock(canvas, x, y, nx, ny, cell) -> None:
@@ -4978,6 +4980,7 @@ class ConverterGui:
         import re as _re
         gtin = self.et_gtin_var.get().strip().replace(" ", "")
         name = self.et_name_var.get().strip()
+        batch = self.et_batch_var.get().strip()
         date_raw = self.et_date_var.get().strip()
         expiry_raw = self.et_expiry_var.get().strip()
         date_fmt = self.et_date_format_var.get()
@@ -5038,7 +5041,7 @@ class ConverterGui:
             "name": name,
             "production_date": date,
             "expiry": expiry,
-            "batch": self.et_batch_var.get().strip(),
+            "batch": batch,
             "heading": self.et_heading_var.get().strip(),
             "bold_name": bool(self.et_bold_name_var.get()),
             "bold_date": bool(self.et_bold_date_var.get()),
@@ -6763,8 +6766,11 @@ class ConverterGui:
             stop.wait(3)
 
     def _on_close(self) -> None:
-        if self.running and not messagebox.askyesno(
-            "Выход", "Конвертация выполняется. Остановить её и закрыть программу?"
+        busy = (self.running
+                or getattr(self, "_generating", False)
+                or getattr(self, "_conv_folder_running", False))
+        if busy and not messagebox.askyesno(
+            "Выход", "Выполняется операция. Остановить её и закрыть программу?"
         ):
             return
         self._save_config()

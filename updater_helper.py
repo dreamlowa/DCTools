@@ -23,7 +23,7 @@ from pathlib import Path
 
 def download(url: str, dest: Path) -> bool:
     try:
-        req = urllib.request.Request(url, headers={"User-Agent": "delfin-etiketki-updater"})
+        req = urllib.request.Request(url, headers={"User-Agent": "dctools-updater"})
         with urllib.request.urlopen(req, timeout=180) as resp, open(dest, "wb") as out:
             while True:
                 chunk = resp.read(65536)
@@ -35,24 +35,70 @@ def download(url: str, dest: Path) -> bool:
         return False
 
 
-def wait_for_app_exit(exe_path: Path, timeout: float = 120.0) -> None:
-    """Р–РґС‘С‚, РїРѕРєР° РїСЂРѕС†РµСЃСЃ РїСЂРёР»РѕР¶РµРЅРёСЏ Р·Р°РІРµСЂС€РёС‚СЃСЏ. Р¤Р°Р№Р» РјРѕР¶РЅРѕ Р±СѓРґРµС‚ РїРµСЂРµР·Р°РїРёСЃР°С‚СЊ."""
+def wait_for_app_exit(exe_path: Path, timeout: float = 120.0) -> bool:
+    """Ждёт, пока процесс приложения завершится.
+
+    Возвращает True, если процесс гарантированно не запущен и файл можно
+    подменять. При неопределённости (tasklist завис) — False, чтобы не
+    перезаписывать работающий EXE.
+    """
+    name = exe_path.name.lower()
     deadline = time.time() + timeout
     while time.time() < deadline:
         try:
-            for proc in subprocess.check_output(
-                ["tasklist", "/FI", f"IMAGENAME eq {exe_path.name}", "/FO", "CSV"],
+            out = subprocess.check_output(
+                ["tasklist", "/FI", f"IMAGENAME eq {exe_path.name}",
+                 "/NH", "/FO", "CSV"],
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 text=True,
-            ).splitlines()[1:]:
-                # РёРјСЏ, pid, СЃРµСЃСЃРёСЏ ...
-                if exe_path.name.lower() in proc.lower():
-                    break
-            else:
-                return  # РїСЂРѕС†РµСЃСЃ РЅРµ РЅР°Р№РґРµРЅ вЂ” РјРѕР¶РЅРѕ РѕР±РЅРѕРІР»СЏС‚СЊ
+                timeout=10,
+            )
+            # /NH — без заголовка; если процесса нет, tasklist пишет INFO-строку,
+            # в которой имени файла нет.
+            if name not in out.lower():
+                return True
+        except subprocess.TimeoutExpired:
+            return False
         except Exception:
             pass
         time.sleep(1.0)
+    return False
+
+
+def replace_exe(exe: Path, new_exe: Path) -> bool:
+    """Подменяет EXE атомарно: старый файл переименовывается в .old,
+    затем на его место ставится новый. При любой ошибке старый файл
+    возвращается на место — приложение не остаётся удалённым."""
+    backup = exe.with_name(exe.name + ".old")
+    try:
+        if backup.exists():
+            backup.unlink()
+    except Exception:
+        pass
+    have_backup = False
+    try:
+        if exe.exists():
+            os.replace(exe, backup)
+            have_backup = True
+        try:
+            os.replace(new_exe, exe)
+        except OSError:
+            # разные тома — переносим копированием
+            import shutil
+            shutil.move(str(new_exe), str(exe))
+        try:
+            backup.unlink()
+        except Exception:
+            pass
+        return True
+    except Exception:
+        if have_backup and not exe.exists():
+            try:
+                os.replace(backup, exe)
+            except Exception:
+                pass
+        return False
+
 
 
 
@@ -112,32 +158,53 @@ def _fix_shortcuts(exe: Path) -> None:
     except Exception:
         pass
 
+def _tmp_dir_for(exe: Path) -> Path:
+    """Папка для скачивания: рядом с EXE (тот же том — быстрая атомарная
+    подмена), иначе системная временная папка."""
+    try:
+        probe = exe.parent / ".dctools_write_probe"
+        probe.write_bytes(b"")
+        probe.unlink()
+        return exe.parent
+    except Exception:
+        tmp = Path(tempfile.gettempdir()) / "dc_update"
+        tmp.mkdir(parents=True, exist_ok=True)
+        return tmp
+
+
 def main() -> int:
     if len(sys.argv) < 3:
         return 1
     exe = Path(sys.argv[1])
     url = sys.argv[2]
+    if exe.suffix.lower() != ".exe":
+        return 1
 
-    tmp = Path(tempfile.gettempdir()) / "dc_update"
-    tmp.mkdir(parents=True, exist_ok=True)
-    new_exe = tmp / "dctools_new.exe"
+    new_exe = _tmp_dir_for(exe) / "dctools_new.exe"
+    try:
+        if new_exe.exists():
+            new_exe.unlink()
+    except Exception:
+        pass
 
     if not download(url, new_exe):
         return 2
-
-    wait_for_app_exit(exe)
-
-    # РїРѕРґРјРµРЅСЏРµРј С„Р°Р№Р» РїСЂРёР»РѕР¶РµРЅРёСЏ
+    # защита от «скачался HTML/обрывок»: EXE приложения заметно больше 1 МБ
     try:
-        if exe.exists():
-            exe.unlink()
-        new_exe.replace(exe)
-    except Exception:
+        if new_exe.stat().st_size < 1_000_000:
+            return 2
+    except OSError:
+        return 2
+
+    if not wait_for_app_exit(exe):
+        return 4
+
+    if not replace_exe(exe, new_exe):
         return 3
 
     _fix_shortcuts(exe)
 
-    # РїРµСЂРµР·Р°РїСѓСЃРєР°РµРј РїСЂРёР»РѕР¶РµРЅРёРµ
+    # перезапускаем приложение
     try:
         creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         subprocess.Popen([str(exe)], creationflags=creationflags, close_fds=True)

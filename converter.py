@@ -864,6 +864,7 @@ def build_label_page(
             ],
             capture_output=True,
             text=True,
+            timeout=30,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         if proc.returncode != 0 or not png_path.exists():
@@ -1253,6 +1254,7 @@ def generate_codes_pdf(
                     ],
                     capture_output=True,
                     text=True,
+                    timeout=30,
                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 )
                 if proc.returncode != 0 or not png_path.exists():
@@ -1485,13 +1487,16 @@ def generate_ean_label_pdf(
             if gtin_norm and len(gtin_norm) == 13 and gtin_norm.isdigit():
                 with tempfile.TemporaryDirectory() as td:
                     png_path = Path(td) / "ean.png"
-                    proc = subprocess.run(
-                        [str(zint_exe), "-b", "EANX", "--scale=2",
-                         "-d", gtin_norm, "-o", str(png_path)],
-                        capture_output=True, text=True,
-                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                    )
-                    if proc.returncode == 0 and png_path.exists():
+                    try:
+                        proc = subprocess.run(
+                            [str(zint_exe), "-b", "EANX", "--scale=2",
+                             "-d", gtin_norm, "-o", str(png_path)],
+                            capture_output=True, text=True, timeout=15,
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                        )
+                    except subprocess.TimeoutExpired:
+                        proc = None
+                    if proc is not None and proc.returncode == 0 and png_path.exists():
                         try:
                             png_bytes = png_path.read_bytes()
                         except OSError:
