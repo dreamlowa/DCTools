@@ -1,5 +1,5 @@
 {
-  "version": "1.8.73",
-  "url": "https://github.com/dreamlowa/DMTools/releases/download/v1.8.73/DCTools.exe",
-  "notes": "Исправлен баг темы: после тёмной темы на светлой больше не остаются чёрные поля, радиокнопки, чекбоксы и рамки групп."
+  "version": "1.8.74",
+  "url": "https://github.com/dreamlowa/DMTools/releases/download/v1.8.74/DCTools.exe",
+  "notes": "Вкладка «Этикетка», «Журнал» и окно предпросмотра: кнопки теперь закруглённые, как во всём приложении."
 }

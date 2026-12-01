@@ -2123,12 +2123,13 @@ class ConverterGui:
         # Кнопки
         btn_row = ttk.Frame(et_left)
         btn_row.grid(row=2, column=0, sticky="w")
-        self.et_preview_btn = ttk.Button(
+        self.et_preview_btn = RoundedButton(
             btn_row, text="Предпросмотр", command=self._et_preview,
-            style="Neutral.TButton")
+            style="Neutral", padding=(12, 6))
         self.et_preview_btn.grid(row=0, column=0, padx=(0, 8))
-        self.et_print_btn = ttk.Button(
-            btn_row, text="Печать", command=self._et_print, style="Accent.TButton")
+        self.et_print_btn = RoundedButton(
+            btn_row, text="Печать", command=self._et_print,
+            style="Accent", padding=(12, 6))
         self.et_print_btn.grid(row=0, column=1, padx=(0, 8))
         ttk.Label(
             et_left, textvariable=self.et_status_var, foreground="#555555",
@@ -2164,9 +2165,9 @@ class ConverterGui:
 
         log_btns = ttk.Frame(tab5)
         log_btns.grid(row=2, column=0, sticky="ew", pady=(8, 0))
-        ttk.Button(
+        RoundedButton(
             log_btns, text="Очистить журнал",
-            command=self._clear_global_log,
+            command=self._clear_global_log, style="Neutral", padding=(10, 5),
         ).pack(side="left")
         ttk.Label(
             log_btns, text="Двойной клик по строке — подробности кода (если это код маркировки)."
@@ -2857,8 +2858,9 @@ class ConverterGui:
         info.pack(padx=16, pady=4)
         btns = ttk.Frame(win)
         btns.pack(pady=8)
-        cancel_btn = ttk.Button(btns, text="Отмена", style="Danger.TButton",
-                                command=self._cancel_and_close_progress)
+        cancel_btn = RoundedButton(btns, text="Отмена", style="Danger",
+                                   padding=(14, 6),
+                                   command=self._cancel_and_close_progress)
         cancel_btn.pack()
         self._progress_win = win
         self._progress_bar = bar
@@ -3984,12 +3986,14 @@ class ConverterGui:
 
         btn_row = ttk.Frame(win)
         btn_row.grid(row=2, column=0, columnspan=2, sticky="ew", padx=10, pady=8)
-        ttk.Button(
+        RoundedButton(
             btn_row, text="Обновить предпросмотр",
             command=lambda: self._render_full_preview(),
+            style="Info", padding=(12, 6),
         ).pack(side="left")
-        ttk.Button(
-            btn_row, text="Закрыть", command=lambda: self._close_preview()
+        RoundedButton(
+            btn_row, text="Закрыть", command=lambda: self._close_preview(),
+            style="Neutral", padding=(12, 6),
         ).pack(side="right")
 
         self._preview_win = win
