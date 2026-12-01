@@ -1,5 +1,5 @@
 {
-  "version": "1.8.72",
-  "url": "https://github.com/dreamlowa/DMTools/releases/download/v1.8.72/DCTools.exe",
-  "notes": "Закруглённые кнопки: гладкие углы через Pillow (суперсэмплинг 4x + LANCZOS) — без пиксельной «лесенки»."
+  "version": "1.8.73",
+  "url": "https://github.com/dreamlowa/DMTools/releases/download/v1.8.73/DCTools.exe",
+  "notes": "Исправлен баг темы: после тёмной темы на светлой больше не остаются чёрные поля, радиокнопки, чекбоксы и рамки групп."
 }

@@ -1014,18 +1014,56 @@ class ConverterGui:
                 pass
             style.configure(".", background=bg, foreground=fg)
             style.configure("TFrame", background=bg)
-            style.configure("Labelframe", background=bg, foreground=fg)
-            style.configure("Labelframe.Label", background=bg, foreground=fg)
+            # ВАЖНО: имена стилей с префиксом T (TLabelframe), иначе тёмные
+            # настройки рамок групп из предыдущей темы не сбрасываются.
+            style.configure("TLabelframe", background=bg, foreground=fg)
+            style.configure("TLabelframe.Label", background=bg, foreground=fg)
             style.configure("TLabel", background=bg, foreground=fg)
             style.configure("TCheckbutton", background=bg, foreground=fg)
+            # Сбрасываем «тёмные» карты состояний: стили clam сохраняются при
+            # переключении темы, и без явного сброса чекбоксы/радиокнопки
+            # остаются чёрными плашками на светлой теме.
+            style.map(
+                "TCheckbutton",
+                background=[("active", bg), ("pressed", bg)],
+                indicatorcolor=[("selected", "#2CA847"), ("active", field), ("!selected", field)],
+            )
+            style.configure("TRadiobutton", background=bg, foreground=fg)
+            style.map(
+                "TRadiobutton",
+                background=[("active", bg), ("pressed", bg)],
+                indicatorcolor=[("selected", "#2CA847"), ("active", field), ("!selected", field)],
+            )
             style.configure(
                 "TButton", background="#ffffff", foreground="#000000",
                 bordercolor="#000000", focuscolor=bg, relief="solid",
                 lightcolor="#ffffff", darkcolor="#ffffff", padding=(8, 3),
             )
             style.map("TButton", background=[("active", "#e6e6e6"), ("pressed", "#d9d9d9")])
-            style.configure("TEntry", fieldbackground=field, foreground=fg, insertcolor=fg)
+            # TEntry: сбрасываем фон поля и карту фокуса от тёмной темы —
+            # иначе после переключения поле при клике становится чёрным.
+            style.configure(
+                "TEntry", fieldbackground=field, foreground=fg,
+                bordercolor="#c0c0c0", insertcolor=fg, padding=(4, 3),
+            )
+            style.map(
+                "TEntry",
+                fieldbackground=[("focus", field)],
+                bordercolor=[("focus", "#2CA847")],
+            )
             style.configure("TProgressbar", background="#2CA847", troughcolor=field)
+            # Скроллбары и фон Notebook тоже возвращаем к светлым цветам
+            style.configure(
+                "Vertical.TScrollbar", background="#d9d9d9", troughcolor=bg,
+                arrowcolor=fg, bordercolor=bg,
+            )
+            style.configure(
+                "Horizontal.TScrollbar", background="#d9d9d9", troughcolor=bg,
+                arrowcolor=fg, bordercolor=bg,
+            )
+            style.configure(
+                "TNotebook", background=bg, borderwidth=0, tabmargins=(2, 2, 2, 0),
+            )
             # акцентная (зелёная) кнопка главного действия
             style.configure(
                 "Accent.TButton", background="#2CA847", foreground="#ffffff",
