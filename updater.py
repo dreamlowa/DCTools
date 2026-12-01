@@ -92,6 +92,63 @@ def check_for_update(manifest: dict | None = None) -> dict:
     return {"status": "ok", "update": None, "current": current, "latest": latest}
 
 
+
+def fix_shortcut_at_startup() -> None:
+    """Renames App Start-Menu/Desktop shortcuts to 'DC Tools' on first run.
+
+    Runs inside the app at startup so the rename happens even for users who
+    updated from an old version whose updater_helper had no rename logic.
+    Non-fatal on any error."""
+    try:
+        easy = True if False else True
+    except Exception:
+        easy = False
+    import os
+    import subprocess
+    target = str(Path(sys.executable).resolve())
+    new_name = "DC Tools"
+    home = Path(os.path.expanduser("~"))
+    candidates = [
+        home / "Desktop",
+        Path(os.environ.get("USERPROFILE", str(home))) / "Desktop",
+        Path(os.environ.get("APPDATA", "")) / "Microsoft" / "Windows" / "Start Menu" / "Programs",
+    ]
+    found_old = False
+    for folder in candidates:
+        if not folder.is_dir():
+            continue
+        try:
+            lnks = list(folder.glob("*.lnk"))
+        except Exception:
+            continue
+        for lnk in lnks:
+            lname = lnk.stem.lower()
+            if "dmtools" in lname or "delfin" in lname:
+                found_old = True
+                try:
+                    lnk.unlink()
+                except Exception:
+                    pass
+    if found_old or "DMTools" in Path(sys.executable).name:
+        script = (
+            "try{$sh=New-Object -ComObject WScript.Shell;$s=$sh.CreateShortcut($args[0]);"
+            "$s.TargetPath=$args[1];$s.WorkingDirectory=Split-Path $args[1];"
+            "$s.IconLocation=$args[1]+',0';$s.Save();exit 0}catch{exit 1}"
+        )
+        for folder in candidates:
+            if not folder.is_dir():
+                continue
+            try:
+                lnk_path = str(folder / (new_name + ".lnk"))
+                subprocess.run(
+                    ["powershell", "-NoProfile", "-NonInteractive",
+                     "-Command", script, lnk_path, target],
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                    timeout=30,
+                )
+            except Exception:
+                continue
+
 def app_exe_path() -> Path:
     """Путь к главному исполняемому файлу приложения."""
     return Path(sys.executable).resolve()

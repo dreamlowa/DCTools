@@ -59,4 +59,9 @@ if __name__ == "__main__":
     # чтобы не было двух одинаковых окон обновления. Ранняя проверка в
     # отдельном потоке отключена намеренно.
     from gui import run_gui
+    try:
+        from updater import fix_shortcut_at_startup
+        fix_shortcut_at_startup()
+    except Exception:
+        pass
     run_gui()
