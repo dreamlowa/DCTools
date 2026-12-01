@@ -6,6 +6,7 @@ from PyInstaller.utils.hooks import collect_all
 # они распакованы в ./tcltk и здесь кладутся под ожидаемые rthook имена.
 datas = [
     ('centrdelfin.ico', '.'),
+    ('CHANGELOG.md', '.'),
     ('tcltk/tcl_library', '_tcl_data'),
     ('tcltk/tk_library', '_tk_data'),
 ]

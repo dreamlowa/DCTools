@@ -585,7 +585,21 @@ class ConverterGui:
 
     @staticmethod
     def _changelog_text() -> str:
-        """Текст журнала изменений для окна «О программе»."""
+        """Текст журнала изменений для окна «О программе».
+
+        Читает актуальный журнал из CHANGELOG.md (упаковывается в EXE рядом
+        с программой). Если файл недоступен — возвращает встроенный текст.
+        """
+        import sys as _sys
+        base = Path(getattr(_sys, "_MEIPASS", Path(__file__).resolve().parent))
+        for cand in (base / "CHANGELOG.md", Path(__file__).resolve().parent / "CHANGELOG.md"):
+            try:
+                if cand.is_file():
+                    txt = cand.read_text(encoding="utf-8").strip()
+                    if txt:
+                        return txt
+            except Exception:
+                continue
         return (
             "Текущая версия — см. «Обновления» (поддержка сканера штрихкодов\n"
             "в клавиатурном режиме: код из любого поля + Enter → проверка).\n"
