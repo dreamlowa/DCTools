@@ -131,25 +131,39 @@ class RoundedButton(tk.Frame):
         h = 30
         r = self.radius
         # Внутренний отступ 1px от всех краёв: канвас высотой 30 "видит"
-        # пиксели 0..29, поэтому отрисовка с координатой y2=30 выходит за
-        # границу и нижний/правый край закругления обрезается. Сдвигаем
-        # всё рисование на 1px внутрь (координаты 1..w-2 / 1..h-2).
+        # пиксели 0..29, поэтому отрисовка за пределами 0..29 обрезается.
+        # Сдвигаем всё рисование на 1px внутрь (координаты 1..w-2 / 1..h-2).
         x0, y0 = 1, 1
         x1, y1 = w - 2, h - 2
-        w2 = x1 - x0
-        h2 = y1 - y0
-        c.create_oval(x0, y0, x0 + r * 2, y0 + r * 2, fill=base, outline="")
-        c.create_oval(x1 - r * 2, y0, x1, y0 + r * 2, fill=base, outline="")
-        c.create_oval(x0, y1 - r * 2, x0 + r * 2, y1, fill=base, outline="")
-        c.create_oval(x1 - r * 2, y1 - r * 2, x1, y1, fill=base, outline="")
-        # полосы: вертикальная по центру (без углов) и горизонтальная
-        c.create_rectangle(x0 + r, y0, x1 - r, y1, fill=base, outline="")
-        c.create_rectangle(x0, y0 + r, x1, y1 - r, fill=base, outline="")
+        w2 = x1 - x0 + 1
+        h2 = y1 - y0 + 1
+        # Рисуем закруглённый фон через Pillow с суперсэмплингом 4x и
+        # сглаживанием LANCZOS — углы получаются гладкими, без «лесенки»
+        # (tk.Canvas рисует овалы без антиалиасинга).
+        self._photo = self._render_rounded_rect(w2, h2, r, base)
+        c.create_image(x0, y0, anchor="nw", image=self._photo)
         c.create_text((x0 + x1) / 2, (y0 + y1) / 2,
                       text=self._text, fill=self._cfg["fg"],
                       font=("Segoe UI", 9, "bold"))
         # Канвас ровно по размеру (без растягивания — края не обрезаются).
         c.configure(width=w, height=h)
+
+    @staticmethod
+    def _render_rounded_rect(w: int, h: int, r: int, color: str):
+        """Гладкий закруглённый прямоугольник через Pillow.
+
+        Рисует фигуру в 4 раза крупнее и уменьшает с фильтром LANCZOS —
+        так края получаются сглаженными (антиалиасинг), в отличие от
+        примитивов tk.Canvas.
+        """
+        from PIL import Image, ImageDraw, ImageTk
+        scale = 4
+        ww, hh = w * scale, h * scale
+        img = Image.new("RGBA", (ww, hh), (0, 0, 0, 0))
+        d = ImageDraw.Draw(img)
+        d.rounded_rectangle([0, 0, ww - 1, hh - 1], radius=r * scale, fill=color)
+        img = img.resize((w, h), Image.LANCZOS)
+        return ImageTk.PhotoImage(img)
 
     def _min_w(self) -> int:
         from tkinter import font as tkfont
