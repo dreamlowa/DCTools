@@ -426,11 +426,12 @@ class ConverterGui:
         self.et_bold_date_var = tk.BooleanVar(value=False)
         self.et_bold_expiry_var = tk.BooleanVar(value=False)
         self.et_bold_batch_var = tk.BooleanVar(value=False)
-        self.et_size_name_var = tk.StringVar(value="10")
-        self.et_size_date_var = tk.StringVar(value="10")
-        self.et_size_expiry_var = tk.StringVar(value="10")
-        self.et_size_batch_var = tk.StringVar(value="10")
+        self.et_size_name_var = tk.StringVar(value="5")
+        self.et_size_date_var = tk.StringVar(value="5")
+        self.et_size_expiry_var = tk.StringVar(value="5")
+        self.et_size_batch_var = tk.StringVar(value="5")
         self.et_heading_var = tk.StringVar()
+        self.et_zoom_var = tk.BooleanVar(value=True)
         self._et_preview_image: object | None = None
 
         # видимость вкладок (галочки в меню «Вид»)
@@ -741,18 +742,58 @@ class ConverterGui:
         """Возвращает все редактируемые виджеты (Entry/Text/ScrolledText)."""
         found: list = []
         for child in widget.winfo_children():
-            if isinstance(child, (ttk.Entry, ttk.Spinbox)):
+            if isinstance(child, (ttk.Entry, ttk.Spinbox, tk.Entry)):
                 found.append(child)
             elif isinstance(child, (tk.Text, scrolledtext.ScrolledText)):
                 found.append(child)
             found.extend(self._iter_entry_widgets(child))
         return found
 
+    @staticmethod
+    def _paste_into(entry) -> bool:
+        """Вставляет текст из буфера обмена в поле. True — если вставка удалась.
+
+        Используем clipboard_get + insert вместо Tcl-команд
+        (ttk::entry::Paste / tk_textPaste): этих команд может не быть в
+        конкретной сборке Tk, и тогда Ctrl+V молча терялся, потому что событие
+        к этому моменту уже перехвачено обработчиком."""
+        try:
+            text = entry.clipboard_get()
+        except Exception:
+            return False
+        if not text:
+            return False
+        # readonly/disabled поля нельзя менять — уважаем состояние виджета
+        try:
+            state = str(entry.cget("state"))
+        except Exception:
+            state = "normal"
+        if state in ("readonly", "disabled"):
+            return False
+        try:
+            if isinstance(entry, (tk.Text, scrolledtext.ScrolledText)):
+                try:
+                    entry.delete("sel.first", "sel.last")
+                except tk.TclError:
+                    pass
+                entry.insert("insert", text)
+            else:
+                try:
+                    if entry.selection_present():
+                        entry.delete("sel.first", "sel.last")
+                except tk.TclError:
+                    pass
+                entry.insert("insert", text)
+        except Exception:
+            return False
+        return True
+
     def _wire_edit_bindings(self, entry) -> None:
         """Вешает на конкретный edited-виджет: контекстное меню, Ctrl+C, Ctrl+V.
 
-        Ctrl+V перехватывается и генерирует штатное <<Paste>> (supported для
-        Entry и Text), затем "break", чтобы не было двойной вставки."""
+        Ctrl+V вставляет текст из буфера обмена напрямую; "break" возвращается
+        только при успешной вставке, иначе событие уходит нативному механизму
+        Tk, чтобы вставка не терялась."""
         menu = tk.Menu(entry, tearoff=0)
 
         def do_copy():
@@ -766,15 +807,9 @@ class ConverterGui:
                 except Exception:
                     pass
 
-        def do_paste():
-            # Прямой вызов нативной команды вставки Tk (ttk::entry::Paste для
-            # Entry, tk_textPaste для Text). Надёжно работает и из пункта меню,
-            # и из обработчика Ctrl+V — в отличие от event_generate("<<Paste>>"),
-            # который внутри обработчика клавиши не срабатывает.
-            if isinstance(entry, (tk.Text, scrolledtext.ScrolledText)):
-                entry.tk.call("tk_textPaste", entry._w)
-            else:
-                entry.tk.call("ttk::entry::Paste", entry._w)
+        def do_paste() -> bool:
+            """Вставляет текст из буфера обмена в поле. True — если вставка удалась."""
+            return self._paste_into(entry)
 
         def do_select_all():
             if isinstance(entry, (tk.Text, scrolledtext.ScrolledText)):
@@ -799,12 +834,15 @@ class ConverterGui:
         entry.bind("<Control-c>", lambda e: (do_copy(), "break")[1])
         entry.bind("<Control-C>", lambda e: (do_copy(), "break")[1])
         entry.bind("<Control-Insert>", lambda e: (do_copy(), "break")[1])
-        # Явная привязка вставки: не все темы/системы транслируют Ctrl+V в
-        # <<Paste>> автоматически, поэтому привязываем напрямую. Возврат "break"
-        # не нужен — мы уже вставили, а повторного события нет.
-        entry.bind("<Control-v>", lambda e: do_paste() or "break")
-        entry.bind("<Control-V>", lambda e: do_paste() or "break")
-        entry.bind("<Shift-Insert>", lambda e: do_paste() or "break")
+
+        def _on_paste_event(_e=None):
+            # "break" только если вставка реально удалась; иначе не гасим
+            # событие — пусть сработает нативный механизм Tk
+            return "break" if do_paste() else None
+
+        entry.bind("<Control-v>", _on_paste_event)
+        entry.bind("<Control-V>", _on_paste_event)
+        entry.bind("<Shift-Insert>", _on_paste_event)
         entry.bind("<Control-a>", lambda e: do_select_all() or "break")
         entry.bind("<Control-A>", lambda e: do_select_all() or "break")
 
@@ -2199,11 +2237,21 @@ class ConverterGui:
             et_right, bg="#ffffff", highlightthickness=1,
             highlightbackground="#cccccc", width=360, height=320)
         self.et_preview_canvas.grid(row=1, column=0, sticky="nsew")
+        # при изменении размера окна заново центрируем изображение этикетки
+        self.et_preview_canvas.bind(
+            "<Configure>", self._et_recenter_preview)
         # пометка реального размера и масштаба под канвасом
         self.et_scale_var = tk.StringVar(value="")
+        scale_row = ttk.Frame(et_right)
+        scale_row.grid(row=2, column=0, sticky="w", pady=(4, 0))
+        ttk.Checkbutton(
+            scale_row, text="1:1 (реальный размер)",
+            variable=self.et_zoom_var,
+            command=self._schedule_et_preview,
+        ).pack(side="left")
         ttk.Label(
-            et_right, textvariable=self.et_scale_var, foreground="#666666",
-        ).grid(row=2, column=0, sticky="w", pady=(4, 0))
+            scale_row, textvariable=self.et_scale_var, foreground="#666666",
+        ).pack(side="left", padx=(10, 0))
 
         # --- Живой предпросмотр: перерисовка при изменении любых полей ---
         def _ref(_e=None) -> None:
@@ -2227,6 +2275,9 @@ class ConverterGui:
         for _v in (self.et_show_gtin_var, self.et_bold_name_var, self.et_bold_date_var,
                    self.et_bold_expiry_var, self.et_bold_batch_var):
             _v.trace_add("write", lambda *a: self._schedule_et_preview())
+        # срабатывает и при вставке из буфера, и при программном изменении
+        for _tv in (self.et_gtin_var, self.et_name_var, self.et_batch_var):
+            _tv.trace_add("write", lambda *a: self._schedule_et_preview())
         for _s in (self.et_size_name_var, self.et_size_date_var,
                    self.et_size_expiry_var, self.et_size_batch_var):
             _s.trace_add("write", lambda *a: self._schedule_et_preview())
@@ -5134,30 +5185,32 @@ class ConverterGui:
     def _et_build_size_stepper(self, parent, var) -> ttk.Frame:
         """Строит компактный степпер размера шрифта: поле + видимые стрелки.
 
-        Возвращает фрейм. Значение (высота шрифта в пунктах) показывается в
-        поле, а кнопки «▲»/«▼» увеличивают/уменьшают его на 0.5 в пределах
-        2–20. Любое изменение запускает живой предпросмотр."""
-        # убираем поле из степпера родителя (var без родительского entry)
+        Значение (высота шрифта в пунктах) показывается в поле, кнопки «▲»/«▼»
+        увеличивают/уменьшают его на 1 в пределах 5–10. Любое изменение
+        запускает живой предпросмотр."""
         st = ttk.Frame(parent)
-        field = ttk.Entry(st, textvariable=var, width=4, justify="center")
-        field.pack(side="left", ipady=1)
+        field = ttk.Entry(st, textvariable=var, width=3, justify="center")
+        field.pack(side="left")
         arrows = ttk.Frame(st)
-        arrows.pack(side="left", padx=(2, 0))
+        arrows.pack(side="left", padx=(1, 0))
 
         def _step(delta: float) -> None:
             try:
                 cur = float(var.get())
             except (ValueError, TypeError):
-                cur = 10.0
-            new = round((cur + delta) * 2) / 2  # шаг 0.5
-            new = max(2.0, min(20.0, new))
-            var.set(str(new))
+                cur = 5.0
+            new = round(cur + delta)  # шаг 1
+            new = max(5.0, min(10.0, new))
+            var.set(str(int(new)))
             self._schedule_et_preview()
 
-        tk.Button(arrows, text="▲", command=lambda: _step(0.5),
-                  width=2, relief="flat", bd=1, padx=0, pady=0).pack(side="top")
-        tk.Button(arrows, text="▼", command=lambda: _step(-0.5),
-                  width=2, relief="flat", bd=1, padx=0, pady=0).pack(side="top")
+        small = ("TkDefaultFont", 6)
+        tk.Button(arrows, text="▲", command=lambda: _step(1),
+                  font=small, width=1, relief="flat", bd=0, padx=0, pady=0,
+                  highlightthickness=0).pack(side="top")
+        tk.Button(arrows, text="▼", command=lambda: _step(-1),
+                  font=small, width=1, relief="flat", bd=0, padx=0, pady=0,
+                  highlightthickness=0).pack(side="top")
         return st
 
     def _et_format_date(self, entry: "ttk.Entry", fmt_var: object) -> None:
@@ -5206,6 +5259,43 @@ class ConverterGui:
             return 6, 7, [2]
         return 8, 10, [2, 4]
 
+    @staticmethod
+    def _et_normalize_gtin(raw: str) -> tuple[str, str]:
+        """Приводит ввод GTIN к валидному EAN-13 (13 цифр).
+
+        Понимает: код маркировки «Честного знака» (01 + GTIN-14 + 21 + серийный),
+        GTIN-14 (14 цифр, начинается с 0), EAN-13 (13 цифр) и 12 цифр.
+        Возвращает (gtin13, status), где status:
+          ""      — пусто или успешно;
+          "fixed" — контрольная цифра была неверной и исправлена;
+          "bad"   — распознать GTIN не удалось.
+        """
+        s = (raw or "").strip()
+        if not s:
+            return "", ""
+        digits = "".join(ch for ch in s if ch.isdigit())
+        if not digits:
+            return "", "bad"
+        # код маркировки: 01 + 14 цифр GTIN + 21 + серийный номер
+        if len(digits) >= 16 and digits.startswith("01"):
+            digits = digits[2:16]
+        if len(digits) == 14:
+            if not digits.startswith("0"):
+                return "", "bad"
+            digits = digits[1:]  # индикатор упаковки 0 отбрасываем
+        from converter import ean13_check_digit, ean13_is_valid
+        if len(digits) == 12:
+            return digits + str(ean13_check_digit(digits)), ""
+        if len(digits) == 13:
+            if ean13_is_valid(digits):
+                return digits, ""
+            correct = str(ean13_check_digit(digits[:12]))
+            if len(digits) >= 2 and all(ch.isdigit() for ch in digits):
+                # исправляем только контрольную цифру, остальное не трогаем
+                return digits[:12] + correct, "fixed"
+            return "", "bad"
+        return "", "bad"
+
     def _et_collect(self, silent: bool = False) -> dict | None:
         """Собирает данные этикетки из полей и валидирует даты.
 
@@ -5214,7 +5304,8 @@ class ConverterGui:
         выбранному формату (ДД.ММ.ГГГГ / ММ.ГГГГ). В silent-режиме (живой
         предпросмотр) ошибки не всплывают окнами, а просто возвращают None.
         """
-        gtin = self.et_gtin_var.get().strip().replace(" ", "")
+        gtin_raw = self.et_gtin_var.get()
+        gtin, gtin_status = self._et_normalize_gtin(gtin_raw)
         name = self.et_name_var.get().strip()
         batch = self.et_batch_var.get().strip()
         date_raw = self.et_date_var.get().strip()
@@ -5222,28 +5313,22 @@ class ConverterGui:
         date_fmt = self.et_date_format_var.get()
         expiry_fmt = self.et_expiry_format_var.get()
 
-        if gtin:
-            if not gtin.isdigit() or len(gtin) not in (12, 13):
-                if silent:
-                    # в live-режиме неполный GTIN не блокирует предпросмотр
-                    gtin = ""
-                else:
-                    messagebox.showerror(
-                        "Этикетка", "GTIN должен содержать 12 или 13 цифр (EAN-13).\n"
-                                    "Если 12 — контрольная цифра рассчитается автоматически.")
-                    return None
-            elif len(gtin) == 12:
-                from converter import ean13_check_digit, ean13_is_valid
-                gtin = gtin + str(ean13_check_digit(gtin))
-            elif not ean13_is_valid(gtin):
-                from converter import ean13_check_digit, ean13_is_valid
-                # неверная контрольная цифра у 13-значного — пересчитываем
-                correct = str(ean13_check_digit(gtin[:12]))
-                if not silent:
-                    messagebox.showwarning(
-                        "Этикетка", f"Неверная контрольная цифра GTIN.\n"
-                                    f"Исправлено на: {gtin[:12]}{correct}")
-                gtin = gtin[:12] + correct
+        if gtin_raw.strip() and not gtin:
+            if silent:
+                # в live-режиме некорректный GTIN не блокирует предпросмотр
+                pass
+            else:
+                messagebox.showerror(
+                    "Этикетка",
+                    "GTIN должен быть:\n"
+                    "• 12 или 13 цифр (EAN-13),\n"
+                    "• 14 цифр (GTIN-14, начинается с 0),\n"
+                    "• либо код маркировки «Честного знака» (начинается с 01).")
+                return None
+        elif gtin_status == "fixed" and not silent:
+            messagebox.showwarning(
+                "Этикетка", f"Контрольная цифра GTIN была неверной — исправлена.",
+            )
 
         def _norm_date(raw: str, fmt: str) -> str:
             return normalize_date(raw, fmt)
@@ -5294,6 +5379,7 @@ class ConverterGui:
             "size_date": _fstr(self.et_size_date_var.get()),
             "size_expiry": _fstr(self.et_size_expiry_var.get()),
             "size_batch": _fstr(self.et_size_batch_var.get()),
+            "show_barcode": bool(self.et_show_gtin_var.get()),
         }
 
     def _et_render_to_png(self, target_png: Path, dpi: int = 170, silent: bool = False) -> str:
@@ -5331,6 +5417,7 @@ class ConverterGui:
             size_date=params["size_date"],
             size_expiry=params["size_expiry"],
             size_batch=params["size_batch"],
+            show_barcode=params["show_barcode"],
         )
         if err:
             return err
@@ -5342,6 +5429,19 @@ class ConverterGui:
             pix.save(str(target_png))
         return ""
 
+    def _et_recenter_preview(self, _event=None) -> None:
+        """Держит изображение этикетки по центру канваса предпросмотра.
+
+        Вызывается при изменении размера канваса."""
+        try:
+            if not self.et_preview_canvas.find_withtag("et_label_img"):
+                return
+            cw = max(self.et_preview_canvas.winfo_width(), 1)
+            ch = max(self.et_preview_canvas.winfo_height(), 1)
+            self.et_preview_canvas.coords("et_label_img", cw / 2, ch / 2)
+        except Exception:
+            pass
+
     def _et_preview(self, silent: bool = False) -> None:
         """Показывает предпросмотр этикетки на канвасе (в фоновом потоке).
 
@@ -5352,6 +5452,9 @@ class ConverterGui:
             return
         params = self._et_collect(silent=silent)
         if params is None:
+            if silent:
+                self.et_status_var.set(
+                    "Предпросмотр не обновлён: проверьте GTIN и заполненные поля")
             return
         self.et_status_var.set("Генерация предпросмотра...")
         self.et_preview_btn.configure(state="disabled")
@@ -5368,9 +5471,36 @@ class ConverterGui:
         except Exception:
             dpi = 96.0
         mm_to_px = dpi / 25.4
-        # фактический отрисовываемый размер в пикселях = реальный размер этикетки
+        # 1:1 — реальный физический размер; иначе увеличиваем для читаемости
+        try:
+            zoom_1to1 = bool(self.et_zoom_var.get())
+        except Exception:
+            zoom_1to1 = True
         real_w = max(int(round(size_w * mm_to_px)), 40)
         real_h = max(int(round(size_h * mm_to_px)), 40)
+        if zoom_1to1:
+            target_w, target_h = real_w, real_h
+        else:
+            # размеры канваса: winfo_* может вернуть 1 до применения геометрии,
+            # поэтому подстраховываемся настроенными width/height
+            try:
+                canvas_w = self.et_preview_canvas.winfo_width()
+                if canvas_w <= 1:
+                    canvas_w = int(self.et_preview_canvas.cget("width"))
+            except Exception:
+                canvas_w = 360
+            try:
+                canvas_h = self.et_preview_canvas.winfo_height()
+                if canvas_h <= 1:
+                    canvas_h = int(self.et_preview_canvas.cget("height"))
+            except Exception:
+                canvas_h = 320
+            canvas_w = max(canvas_w, 120)
+            canvas_h = max(canvas_h, 120)
+            scale = min(canvas_w / real_w, canvas_h / real_h)
+            scale = max(1.0, min(scale, 4.0))
+            target_w = max(int(round(real_w * scale)), 40)
+            target_h = max(int(round(real_h * scale)), 40)
 
         def work() -> None:
             png = Path(__import__("tempfile").gettempdir()) / "gigatool" / "et_preview.png"
@@ -5385,13 +5515,22 @@ class ConverterGui:
                     return
                 from PIL import Image
                 img = Image.open(str(png))
-                # 1:1: показываем в реальном физическом размере (30×20мм и т.п.)
-                # вместо вписывания в канвас — этикетка будет как после печати
-                nw, nh = real_w, real_h
+                # 1:1 — реальный физический размер; иначе увеличение для
+                # читаемости; этикетка выглядит как после печати
+                nw, nh = target_w, target_h
                 if (nw, nh) != img.size:
                     img = img.resize((nw, nh), Image.LANCZOS)
+                # сохраняем ИМЕННО масштабированное изображение: обработчик
+                # читает файл заново, поэтому исходный PNG давал бы всегда
+                # один и тот же размер
+                scaled_png = png.with_name("et_preview_scaled.png")
+                try:
+                    img.save(str(scaled_png))
+                    out_png = scaled_png
+                except Exception:
+                    out_png = png
                 self.events.put(("et_preview_done",
-                                 {"png": str(png), "sized": (nw, nh),
+                                 {"png": str(out_png), "sized": (nw, nh),
                                   "real_mm": (size_w, size_h),
                                   "mm_per_px": 1.0 / mm_to_px}))
             except Exception as exc:
@@ -5440,6 +5579,7 @@ class ConverterGui:
             size_date=params["size_date"],
             size_expiry=params["size_expiry"],
             size_batch=params["size_batch"],
+            show_barcode=params["show_barcode"],
         )
         self.et_print_btn.configure(state="normal")
         if err or pages == 0:
@@ -5875,13 +6015,14 @@ class ConverterGui:
                         img = ImageTk.PhotoImage(file=png_path)
                         self._et_preview_image = img
                         self.et_preview_canvas.delete("all")
-                        # центрируем изображение на канвасе
-                        cw = self.et_preview_canvas.winfo_width()
-                        ch = self.et_preview_canvas.winfo_height()
-                        x = max((cw - nw) // 2, 0)
-                        y = max((ch - nh) // 2, 0)
+                        # центрируем этикетку по центру канваса (anchor=center),
+                        # чтобы она не прилипала к левому верхнему углу
+                        self.et_preview_canvas.update_idletasks()
+                        cw = max(self.et_preview_canvas.winfo_width(), 1)
+                        ch = max(self.et_preview_canvas.winfo_height(), 1)
                         self.et_preview_canvas.create_image(
-                            x, y, image=img, anchor="nw")
+                            cw / 2, ch / 2, image=img, anchor="center",
+                            tags="et_label_img")
                         # реальный размер этикетки на экране (1:1 печатный размер)
                         rmw, rmh = payload.get("real_mm", (None, None))
                         if rmw is not None and rmh is not None:

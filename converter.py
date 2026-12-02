@@ -1403,6 +1403,7 @@ def generate_ean_label_pdf(
     size_date: float | None = None,
     size_expiry: float | None = None,
     size_batch: float | None = None,
+    show_barcode: bool = True,
 ) -> tuple[int, str, Path]:
     """Генерирует PDF с одной этикеткой EAN-13 размером label_w×label_h мм.
 
@@ -1507,8 +1508,8 @@ def generate_ean_label_pdf(
         # --- собираем элементы сверху вниз ---
         image_rect = None
         code_h = 0
-        if gtin:
-            gtin_norm = gtin.strip().replace(" ", "")
+        gtin_norm = gtin.strip().replace(" ", "")
+        if gtin and show_barcode:
             if gtin_norm and len(gtin_norm) == 13 and gtin_norm.isdigit():
                 with tempfile.TemporaryDirectory() as td:
                     png_path = Path(td) / "ean.png"

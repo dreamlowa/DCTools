@@ -271,5 +271,77 @@ class BatchFolderEventsTests(unittest.TestCase):
         self.assertEqual(folder, td)
 
 
+class PasteIntoWidgetTests(unittest.TestCase):
+    """Регрессия: Ctrl+V должен вставлять текст во все редактируемые поля.
+
+    Ранее вставка шла через Tcl-команды ttk::entry::Paste / tk_textPaste и
+    всегда гасила событие ("break"), поэтому при отсутствии команды в сборке
+    Tk вставка молча не работала ни в одной вкладке."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        try:
+            import tkinter as tk
+        except Exception as exc:  # pragma: no cover
+            raise unittest.SkipTest(f"Tk недоступен: {exc}")
+        cls.tk = tk
+        try:
+            cls.root = tk.Tk()
+        except Exception as exc:  # pragma: no cover
+            raise unittest.SkipTest(f"Не удалось создать Tk-окно: {exc}")
+        cls.root.withdraw()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        try:
+            cls.root.destroy()
+        except Exception:  # pragma: no cover
+            pass
+
+    def _set_clipboard(self, text: str) -> None:
+        self.root.clipboard_clear()
+        self.root.clipboard_append(text)
+        self.root.update()
+
+    def test_paste_into_entry(self) -> None:
+        from tkinter import ttk
+
+        entry = ttk.Entry(self.root)
+        self._set_clipboard("PASTE-ENTRY")
+        ok = ConverterGui._paste_into(entry)
+        self.assertTrue(ok)
+        self.assertEqual(entry.get(), "PASTE-ENTRY")
+        entry.destroy()
+
+    def test_paste_into_text(self) -> None:
+        text = self.tk.Text(self.root)
+        self._set_clipboard("PASTE-TEXT")
+        ok = ConverterGui._paste_into(text)
+        self.assertTrue(ok)
+        self.assertEqual(text.get("1.0", "end").strip(), "PASTE-TEXT")
+        text.destroy()
+
+    def test_paste_replaces_selection_in_entry(self) -> None:
+        from tkinter import ttk
+
+        entry = ttk.Entry(self.root)
+        entry.insert(0, "OLD")
+        entry.selection_range(0, "end")
+        self._set_clipboard("NEW")
+        self.assertTrue(ConverterGui._paste_into(entry))
+        self.assertEqual(entry.get(), "NEW")
+        entry.destroy()
+
+    def test_paste_into_readonly_returns_false(self) -> None:
+        from tkinter import ttk
+
+        combo = ttk.Combobox(self.root, state="readonly", values=("a", "b"))
+        self._set_clipboard("NOPE")
+        ok = ConverterGui._paste_into(combo)
+        self.assertFalse(ok)
+        self.assertNotEqual(combo.get(), "NOPE")
+        combo.destroy()
+
+
 if __name__ == "__main__":
     unittest.main()
