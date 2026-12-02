@@ -1,5 +1,5 @@
 {
-  "version": "1.8.76",
-  "url": "https://github.com/dreamlowa/DMTools/releases/download/v1.8.76/DCTools.exe",
-  "notes": "Крупное обновление: пакетная конвертация без обращений к Tk из потока, сохранение размера окна, тёмная тема во всех диалогах, быстрый список кодов (Treeview), вынос логики дат и размеров в модули + 40 новых тестов."
+  "version": "1.8.77",
+  "url": "https://github.com/dreamlowa/DMTools/releases/download/v1.8.77/DCTools.exe",
+  "notes": "Во вкладку CSV→DataMatrix добавлена кнопка «Этикетка без DataMatrix»: одна этикетка только из текстовых полей (дата производства, срок годности, партия, наименование) без DataMatrix."
 }

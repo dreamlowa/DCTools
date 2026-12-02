@@ -1791,6 +1791,16 @@ class ConverterGui:
             style="Warn", padding=(12, 6),
         )
         self.dm_print_button.grid(row=0, column=3, padx=(0, 6), pady=2)
+        self.dm_textlabel_button = RoundedButton(
+            dm_actions, text="Этикетка без DataMatrix", command=self._dm_generate_text_label,
+            style="Neutral", padding=(12, 6),
+        )
+        self.dm_textlabel_button.grid(row=0, column=4, padx=(0, 6), pady=2)
+        self.dm_textlabel_tooltip = _make_tooltip(
+            self.dm_textlabel_button,
+            "Создать одну этикетку только из текстовых полей (дата производства, "
+            "срок годности, партия, наименование) без DataMatrix."
+        )
         self.dm_exportpng_button = RoundedButton(
             dm_actions, text="Экспорт PNG", command=self._export_dm_png,
             style="Warn", padding=(12, 6),
@@ -2901,6 +2911,133 @@ class ConverterGui:
         """Обновляет состояние прогресса (безопасно вызывается из потока)."""
         self._dm_progress_state[0] = done
         self._dm_progress_state[1] = total
+
+    def _dm_generate_text_label(self) -> None:
+        """Генерирует одну этикетку только из текстовых полей (без DataMatrix).
+
+        Использует тот же набор полей, что и обычная генерация (дата
+        производства, срок годности, партия, наименование), но без кода:
+        на этикетку выводится только текст. Сохраняет PDF рядом с указанным
+        путём или во временную папку, если путь не задан.
+        """
+        from converter import parse_csv_codes
+        _docstr = None
+
+        out_path = self.dm_pdf_var.get().strip()
+
+        # валидация дат через общий механизм вкладки
+        bad_date = self._check_bad_date()
+        if bad_date:
+            messagebox.showerror("Ошибка", f"Неверная дата: {bad_date}")
+            return
+
+        # размер этикетки
+        try:
+            size_w, size_h = self._parse_label_size(self.dm_label_size_var.get())
+        except ValueError:
+            messagebox.showerror("Ошибка", "Выберите корректный размер этикетки")
+            return
+
+        def _f(v: str) -> float | None:
+            try:
+                x = float(v)
+                return x if x > 0 else None
+            except (ValueError, TypeError):
+                return None
+
+        settings = {
+            "size_w": size_w,
+            "size_h": size_h,
+            "heading": self.dm_name_var.get().strip(),
+            "production_date": self.dm_date_var.get().strip(),
+            "expiry": self.dm_expiry_var.get().strip(),
+            "batch": self.dm_batch_var.get().strip(),
+            "show_date": bool(self.dm_show_date_var.get()),
+            "show_expiry": bool(self.dm_show_expiry_var.get()),
+            "show_batch": bool(self.dm_show_batch_var.get()),
+            "bold_name": bool(self.dm_bold_name_var.get()),
+            "bold_date": bool(self.dm_bold_date_var.get()),
+            "bold_expiry": bool(self.dm_bold_expiry_var.get()),
+            "bold_batch": bool(self.dm_bold_batch_var.get()),
+            "size_name": _f(self.dm_size_name_var.get()),
+            "size_date": _f(self.dm_size_date_var.get()),
+            "size_expiry": _f(self.dm_size_expiry_var.get()),
+            "size_batch": _f(self.dm_size_batch_var.get()),
+        }
+
+        # путь: если не указан — временная папка
+        save_path = Path(out_path) if out_path.strip() else None
+        if save_path is None:
+            import tempfile
+            save_path = Path(tempfile.gettempdir()) / "dctools_label_without_dm.pdf"
+        save_path.parent.mkdir(parents=True, exist_ok=True)
+
+        self.dm_status_var.set("Генерация этикетки без DataMatrix...")
+        self.dm_textlabel_button.configure(state="disabled")
+
+        def work() -> None:
+            from converter import generate_ean_label_pdf
+            try:
+                pages, err, sp = generate_ean_label_pdf(
+                    save_path,
+                    label_w_mm=settings["size_w"],
+                    label_h_mm=settings["size_h"],
+                    gtin="",
+                    name=settings["heading"],
+                    production_date=settings["production_date"] if settings["show_date"] else "",
+                    expiry=settings["expiry"] if settings["show_expiry"] else "",
+                    batch=settings["batch"] if settings["show_batch"] else "",
+                    heading="",
+                    bold_name=settings["bold_name"],
+                    bold_date=settings["bold_date"],
+                    bold_expiry=settings["bold_expiry"],
+                    bold_batch=settings["bold_batch"],
+                    size_name=settings["size_name"],
+                    size_date=settings["size_date"],
+                    size_expiry=settings["size_expiry"],
+                    size_batch=settings["size_batch"],
+                )
+                self.events.put(("dm_textlabel_done", {
+                    "pages": pages,
+                    "err": err or "",
+                    "save_path": str(sp or save_path),
+                }))
+            except Exception as exc:
+                self.events.put(("dm_textlabel_done", {
+                    "pages": 0,
+                    "err": str(exc) or "Ошибка генерации этикетки",
+                    "save_path": str(save_path),
+                }))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _handle_dm_textlabel_done(self, payload: dict) -> None:
+        """Обработчик завершения генерации текстовой этикетки (без DataMatrix)."""
+        self.dm_textlabel_button.configure(state="normal")
+        pages = payload["pages"]
+        err = payload["err"]
+        save_path = payload["save_path"]
+        if err:
+            self.dm_status_var.set(err)
+            messagebox.showerror("Ошибка", err)
+            return
+        if pages == 0:
+            self.dm_status_var.set("Этикетка не создана.")
+            return
+        self.dm_status_var.set(f"Этикетка создана: {save_path}")
+        messagebox.showinfo(
+            "Этикетка без DataMatrix",
+            f"Этикетка создана:\n{save_path}\n\n"
+            "Открыть сейчас?",
+        )
+        self._dm_open_if_confirmed(save_path)
+
+    def _dm_open_if_confirmed(self, path: str) -> None:
+        """Открывает созданный PDF штатной программой просмотра."""
+        try:
+            os.startfile(str(Path(path)))  # type: ignore[attr-defined]
+        except Exception:
+            pass
 
     def _open_progress_dialog(self, title: str, total: int) -> None:
         """Показывает модальное окно прогресса генерации с кнопкой «Отмена».
@@ -5585,6 +5722,8 @@ class ConverterGui:
                     self._handle_dm_printed(payload)  # type: ignore[arg-type]
                 elif event_type == "dm_png_exported":
                     self._handle_dm_png_exported(payload)  # type: ignore[arg-type]
+                elif event_type == "dm_textlabel_done":
+                    self._handle_dm_textlabel_done(payload)  # type: ignore[arg-type]
                 elif event_type == "dm_live_insert":
                     self._handle_dm_live_insert(payload)  # type: ignore[arg-type]
                 elif event_type == "conv_folder_progress":
