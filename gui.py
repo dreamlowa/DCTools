@@ -788,6 +788,23 @@ class ConverterGui:
             return False
         return True
 
+    @staticmethod
+    def _ctrl_key_action(keycode: int, keysym: str) -> str:
+        """Определяет действие для Ctrl+<клавиша> независимо от раскладки.
+
+        Возвращает "paste", "copy", "select_all" или "" (нет действия).
+        Ориентируемся на физический код клавиши (V=86, C=67, A=65) — он на
+        Windows не зависит от раскладки, — и дополнительно на keysym, включая
+        кириллические имена (русская раскладка даёт «Cyrillic_em» и т.п.)."""
+        ks = (keysym or "").lower()
+        if keycode == 86 or ks in ("v", "cyrillic_em"):
+            return "paste"
+        if keycode == 67 or ks in ("c", "cyrillic_es"):
+            return "copy"
+        if keycode == 65 or ks in ("a", "cyrillic_ef"):
+            return "select_all"
+        return ""
+
     def _wire_edit_bindings(self, entry) -> None:
         """Вешает на конкретный edited-виджет: контекстное меню, Ctrl+C, Ctrl+V.
 
@@ -846,23 +863,24 @@ class ConverterGui:
         entry.bind("<Control-a>", lambda e: do_select_all() or "break")
         entry.bind("<Control-A>", lambda e: do_select_all() or "break")
 
-        # Русская раскладка даёт другие keysym (Cyrillic_em и т.п.), поэтому
-        # Ctrl+V/C/A не срабатывали. Физический код клавиши (keycode) на
-        # Windows не зависит от раскладки: V=86, C=67, A=65.
+        # Раскладка меняет keysym (русская: «м» вместо «v»), но физический код
+        # клавиши на Windows от раскладки не зависит: V=86, C=67, A=65.
         def _layout_aware(event):
-            if event.keycode == 86:
+            action = self._ctrl_key_action(
+                getattr(event, "keycode", 0),
+                str(getattr(event, "keysym", "")),
+            )
+            if action == "paste":
                 return _on_paste_event(event)
-            if event.keycode == 67:
+            if action == "copy":
                 do_copy()
                 return "break"
-            if event.keycode == 65:
+            if action == "select_all":
                 return do_select_all() or "break"
             return None
 
-        for _seq in ("<Control-Cyrillic_em>", "<Control-Cyrillic_EM>",
-                     "<Control-Cyrillic_es>", "<Control-Cyrillic_ES>",
-                     "<Control-Cyrillic_ef>", "<Control-Cyrillic_EF>"):
-            entry.bind(_seq, _layout_aware)
+        # add="+" — не перетираем уже навешанные Ctrl+V/C/A на латинице
+        entry.bind("<Control-KeyPress>", _layout_aware, add="+")
 
     def _setup_dnd(self) -> None:
         try:
@@ -2242,25 +2260,26 @@ class ConverterGui:
         # Размер этикетки (пока только 30×20)
         ttk.Label(form, text="Размер этикетки (мм):").grid(
             row=5, column=0, sticky="e", padx=(0, 8), pady=(0, 8))
-        size_cell = ttk.Frame(form)
-        size_cell.grid(row=5, column=1, sticky="w", pady=(0, 8))
         self.et_size_combo = ttk.Combobox(
-            size_cell, textvariable=self.et_size_var,
-            values=("30 × 20", "25 × 25"), state="readonly", width=14)
-        self.et_size_combo.pack(side="left")
+            form, textvariable=self.et_size_var,
+            values=("30 × 20", "25 × 25"), state="readonly", width=16)
+        self.et_size_combo.grid(row=5, column=1, sticky="w", pady=(0, 8))
 
         def _post_size_list(_e=None) -> None:
-            """Открывает выпадающий список размеров по нажатию на стрелку."""
+            """Открывает выпадающий список размеров (стрелка внутри поля)."""
             try:
                 self.et_size_combo.tk.call(
                     "ttk::combobox::Post", self.et_size_combo._w)
             except Exception:
                 pass
 
-        tk.Button(
-            size_cell, text="▼", command=_post_size_list, width=2,
-            relief="flat", bd=0, padx=0, pady=0, highlightthickness=0,
-        ).pack(side="left", padx=(1, 0))
+        # стрелка нарисована ВНУТРИ поля — у правого края, как у обычного списка
+        self._et_size_arrow = tk.Label(
+            self.et_size_combo, text="▼", cursor="hand2",
+            bd=0, padx=3, pady=0, bg="#ffffff", fg="#444444",
+        )
+        self._et_size_arrow.place(relx=1.0, rely=0.5, anchor="e", x=-1)
+        self._et_size_arrow.bind("<Button-1>", _post_size_list)
 
         ttk.Label(
             et_left,
