@@ -351,7 +351,7 @@ def main() -> int:
     # сразу запускаем новую версию, не дожидаясь ярлыков
     launched = launch_app(exe)
     # ярлыки поправляем после запуска — они не должны задерживать перезапуск
-    threading.Thread(target=_fix_shortcuts, args=(exe,)).start()
+    threading.Thread(target=_fix_shortcuts, args=(exe,), daemon=True).start()
     _result("ok" if launched else "обновление установлено, но запуск не удался")
     _log("update finished")
     return 0

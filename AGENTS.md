@@ -9,9 +9,13 @@
 | Файл | Назначение |
 |------|-----------|
 | `main.py` | Точка входа GUI-приложения |
-| `gui.py` | Tkinter-интерфейс: вкладки, меню, обработка событий (~6170 строк, стараться НЕ раздувать) |
+| `gui.py` | Tkinter-интерфейс: вкладки, меню, обработка событий (~8400 строк, стараться НЕ раздувать) |
 | `converter.py` | Чтение PDF→CSV, генерация этикеток, GS1/GTIN-валидация, XLSX |
 | `converter_utils.py` | **Чистая логика конвертации файлов** (30 пар), хелперы кириллицы в PDF, `CONV_SUPPORTED` |
+| `label_dates.py` | Чистая логика дат этикеток: валидация и нормализация |
+| `label_specs.py` | Размеры этикеток и масштаб DataMatrix |
+| `installer.iss` | Установщик Inno Setup: версия, иконка, запись в «Удаление программ» |
+| `DMTools.spec` | PyInstaller-спецификация основного EXE (`DCTools.exe`) |
 | `scanner.py` | Приём объединённого сканера (клавиатура / COM) |
 | `scanner_devices.py` | Обнаружение COM-портов и HID-устройств |
 | `scanner_diag.py` | Диагностика сканера |
@@ -19,12 +23,16 @@
 | `version.py` / `version_info.txt` | Единый источник версии `APP_VERSION` |
 | `build_exe.ps1` | Сборка EXE (PyInstaller) |
 | `.github/workflows/ci.yml` | CI: автотесты на push, автосборка при теге |
-| `tests/` | Юнит-тесты (unittest): `test_gui.py`, `test_converter_utils.py`, `test_converter.py` (ядро «Честного знака») |
+| `tests/` | Юнит-тесты (unittest): `test_gui.py`, `test_converter_utils.py`, `test_converter.py`, `test_label_dates.py`, `test_label_specs.py`, `test_updater.py` |
 | `tools/update_smoke_test.py` | Смоук-тест обновления: helper реально заменяет EXE и запускает его |
 
 ## Локальные нормы (что принято в этом репозитории)
 
 - Запуск: `python main.py`. Тесты: `python -m unittest discover -s tests -v`.
+- На приветствие пользователя («привет») — обязательный чек-ин: просмотреть
+  память/AGENTS.md на незавершённые задачи, сделать `git fetch` + `git status`,
+  при отставании от origin — `git pull --ff-only`, прогнать тесты и кратко
+  доложить: текущая версия, что осталось доделать, состояние последнего релиза.
 - Сборка EXE: `pwsh -ExecutionPolicy Bypass -File .\build_exe.ps1`.
 - После КАЖДОЙ сборки нового EXE обязательно прогнать тест обновления:
   `python tools/update_smoke_test.py` — он проверяет, что helper реально

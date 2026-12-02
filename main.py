@@ -60,8 +60,10 @@ if __name__ == "__main__":
     # отдельном потоке отключена намеренно.
     from gui import run_gui
     try:
+        import threading
         from updater import fix_shortcut_at_startup
-        fix_shortcut_at_startup()
+        # правка ярлыков (PowerShell) не должна задерживать показ окна
+        threading.Thread(target=fix_shortcut_at_startup, daemon=True).start()
     except Exception:
         pass
     run_gui()

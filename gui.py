@@ -3053,6 +3053,9 @@ class ConverterGui:
         """Экспортирует каждую этикетку как отдельный PNG в выбранную папку."""
         from converter import export_labels_png, parse_csv_codes
 
+        if getattr(self, "_generating", False):
+            messagebox.showinfo("Экспорт PNG", "Дождитесь завершения текущей операции.")
+            return
         files = getattr(self, "_dm_csv_files", None) or []
         if not files:
             single = self.dm_csv_var.get().strip()
@@ -3060,6 +3063,10 @@ class ConverterGui:
                 files = [Path(single)]
         if not files:
             messagebox.showerror("Ошибка", "Сначала выберите CSV-файл(ы)")
+            return
+        missing = [str(f) for f in files if not f.is_file()]
+        if missing:
+            messagebox.showerror("Ошибка", f"CSV-файл не найден:\n" + "\n".join(missing))
             return
         out_dir = filedialog.askdirectory(
             title="Куда сохранить PNG-этикетки",
@@ -3079,7 +3086,11 @@ class ConverterGui:
         except ValueError:
             messagebox.showerror("Ошибка", "Выберите корректный размер этикетки")
             return
-        csv_text = self._collect_dm_csv_text()
+        try:
+            csv_text = self._collect_dm_csv_text()
+        except Exception as exc:
+            messagebox.showerror("Ошибка", f"Не удалось прочитать CSV:\n{exc}")
+            return
         total_codes = len(parse_csv_codes(csv_text))
 
         self.dm_status_var.set("Экспорт PNG...")
@@ -3362,6 +3373,9 @@ class ConverterGui:
         return reason or ""
 
     def _generate_dm_pdf(self) -> None:
+        if getattr(self, "_generating", False):
+            messagebox.showinfo("Генерация", "Дождитесь завершения текущей операции.")
+            return
         out_path = self.dm_pdf_var.get().strip()
         files = getattr(self, "_dm_csv_files", None) or []
         if not files:
@@ -3468,7 +3482,6 @@ class ConverterGui:
             import time as _time
             _start = _time.perf_counter()
             try:
-                csv_text = self._collect_dm_csv_text()
                 def _on_progress(done, total):
                     self._on_progress_state(done, total)
                 pages, err, save_path = generate_label_pdf(
@@ -3764,6 +3777,9 @@ class ConverterGui:
         печать штатным диалогом Windows."""
         from converter import generate_label_pdf, print_pdf_windows
 
+        if getattr(self, "_generating", False):
+            messagebox.showinfo("Печать", "Дождитесь завершения текущей операции.")
+            return
         files = getattr(self, "_dm_csv_files", None) or []
         if not files:
             single = self.dm_csv_var.get().strip()
@@ -3775,6 +3791,13 @@ class ConverterGui:
         missing = [str(f) for f in files if not f.is_file()]
         if missing:
             messagebox.showerror("Ошибка", f"CSV-файл не найден:\n" + "\n".join(missing))
+            return
+        try:
+            # читаем CSV в главном потоке: из фонового потока Tk-переменные
+            # (dm_csv_var) читать нельзя
+            csv_text = self._collect_dm_csv_text()
+        except Exception as exc:
+            messagebox.showerror("Ошибка", f"Не удалось прочитать CSV:\n{exc}")
             return
         bad_date = self._check_bad_date()
         if bad_date:
@@ -3789,6 +3812,8 @@ class ConverterGui:
 
         self.dm_status_var.set("Подготовка к печати...")
         self.dm_print_button.configure(state="disabled")
+        self._generating = True
+        self._cancel_event = threading.Event()
 
         # Собираем настройки в главном потоке (Tk-переменные нельзя читать
         # из фонового потока)
@@ -3818,7 +3843,6 @@ class ConverterGui:
                 # не ушёл в _1, _2 и т.д.
                 if tmp_pdf.exists():
                     tmp_pdf.unlink()
-                csv_text = self._collect_dm_csv_text()
                 pages, err, _save_path = generate_label_pdf(
                     csv_text,
                     tmp_pdf,
@@ -3835,10 +3859,12 @@ class ConverterGui:
                     use_short=settings["use_short"],
                     scale=settings["scale"],
                 )
+                actual = _save_path or tmp_pdf
                 self.events.put(("dm_printed", {
                     "pages": pages,
                     "err": err or "",
                     "tmp_pdf": str(tmp_pdf),
+                    "save_path": str(actual),
                     "duration_sec": _time.perf_counter() - _start,
                 }))
             except Exception as exc:
@@ -3846,6 +3872,7 @@ class ConverterGui:
                     "pages": 0,
                     "err": f"Ошибка: {exc}" if str(exc) else "Ошибка печати",
                     "tmp_pdf": str(tmp_pdf),
+                    "save_path": str(tmp_pdf),
                     "duration_sec": _time.perf_counter() - _start,
                 }))
 
@@ -4443,9 +4470,12 @@ class ConverterGui:
                  ).pack(padx=16, pady=(12, 2))
 
         _refs = []
+        _tmp_dirs: list[Path] = []
 
         for value, title, note in codes:
             png = self._render_code128_png(value)
+            if png:
+                _tmp_dirs.append(Path(png).parent)
             row = ttk.Frame(win)
             row.pack(fill="x", padx=16, pady=4)
             ttk.Label(row, text=title, font=("Arial", 10, "bold")
@@ -4460,8 +4490,19 @@ class ConverterGui:
                       wraplength=480, justify="left", fg="#555"
                       ).pack(anchor="w")
 
-        self._rbtn(win, text="Закрыть", command=win.destroy,
+        def _close_barcodes() -> None:
+            # удаляем временные папки со штрихкодами, чтобы не копить мусор
+            import shutil
+            for d in _tmp_dirs:
+                try:
+                    shutil.rmtree(d, ignore_errors=True)
+                except Exception:
+                    pass
+            win.destroy()
+
+        self._rbtn(win, text="Закрыть", command=_close_barcodes,
                    style="Neutral", padding=(12, 6)).pack(pady=(8, 12))
+        win.protocol("WM_DELETE_WINDOW", _close_barcodes)
         self._theme_dialog(win)
 
     def _show_scanner_diag(self) -> None:
@@ -6112,22 +6153,30 @@ class ConverterGui:
 
     def _et_render_to_png(self, target_png: Path, dpi: int = 170,
                           silent: bool = False,
-                          target_size: tuple[int, int] | None = None) -> str:
+                          target_size: tuple[int, int] | None = None,
+                          params: dict | None = None,
+                          size: tuple[float, float] | None = None) -> str:
         """Генерирует этикетку во временный PDF и рендерит её в PNG.
 
         Если задан target_size, PDF растеризуется сразу в этом размере
         (векторный рендер): линии и буквы остаются чёткими, без растягивания
         битмапа. Возвращает пустую строку при успехе или текст ошибки. При
-        silent=True (живой предпросмотр) ошибки валидации не всплывают окнами."""
+        silent=True (живой предпросмотр) ошибки валидации не всплывают окнами.
+
+        params/size передаются вызывающим из главного потока — в фоновом
+        потоке Tk-переменные читать нельзя."""
         import tempfile
         from converter import generate_ean_label_pdf
-        params = self._et_collect(silent=silent)
+        if params is None:
+            params = self._et_collect(silent=silent)
         if params is None:
             return "Данные не заполнены"
-        try:
-            size_w, size_h = self._parse_label_size(self.et_size_var.get())
-        except ValueError:
-            return "Выберите корректный размер этикетки"
+        if size is None:
+            try:
+                size = self._parse_label_size(self.et_size_var.get())
+            except ValueError:
+                return "Выберите корректный размер этикетки"
+        size_w, size_h = size
         tmp_pdf = Path(tempfile.gettempdir()) / "dctools_ean_label.pdf"
         if tmp_pdf.exists():
             tmp_pdf.unlink()
@@ -6249,7 +6298,8 @@ class ConverterGui:
                 # растеризуем PDF сразу в целевом размере: векторный рендер
                 # даёт чёткие линии и текст без растягивания битмапа
                 err = self._et_render_to_png(
-                    png, silent=silent, target_size=(target_w, target_h))
+                    png, silent=silent, target_size=(target_w, target_h),
+                    params=params, size=(size_w, size_h))
                 if err:
                     self.events.put(("et_preview_done", {"error": err}))
                     return
@@ -6278,10 +6328,6 @@ class ConverterGui:
                                   "mm_per_px": 1.0 / mm_to_px}))
             except Exception as exc:
                 self.events.put(("et_preview_done", {"error": f"Ошибка: {exc}"}))
-            finally:
-                # сбрасываем флаг busy при ЛЮБОМ исходе, иначе live-предпросмотр
-                # «зависнет» после кнопки и перестанет обновляться
-                self._et_preview_busy = False
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -6942,7 +6988,7 @@ class ConverterGui:
                     self._et_preview_busy = False
                     if payload.get("error"):
                         self.et_status_var.set(payload["error"])
-                        return
+                        continue
                     png_path = payload.get("png", "")
                     nw, nh = payload.get("sized", (0, 0))
                     try:
@@ -7085,9 +7131,10 @@ class ConverterGui:
 
         pages = int(data.get("pages", 0))
         err = str(data.get("err", "") or "")
-        tmp_pdf = data.get("tmp_pdf", "")
+        tmp_pdf = data.get("save_path") or data.get("tmp_pdf", "")
         duration = data.get("duration_sec")
 
+        self._generating = False
         self._last_generated_pages = pages
         self.dm_print_button.configure(state="normal")
 

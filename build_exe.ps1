@@ -88,3 +88,12 @@ print('tcltk распакован из:', paths)
 
 Write-Host ""
 Write-Host "EXE created: $ProjectDirectory\dist\DCTools.exe"
+
+# Проверяем, что собранный EXE действительно несёт версию из version.py:
+# иначе легко залить в релиз старый/чужой бинарник.
+$expected = (Select-String -Path "$ProjectDirectory\version.py" -Pattern 'APP_VERSION\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+$actual = (Get-Item "$ProjectDirectory\dist\DCTools.exe").VersionInfo.ProductVersion
+if ($actual -ne $expected) {
+    throw "Версия EXE ($actual) не совпадает с version.py ($expected). Пересоберите с --clean."
+}
+Write-Host "Version check OK: $actual"

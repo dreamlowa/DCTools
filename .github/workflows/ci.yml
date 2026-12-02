@@ -58,12 +58,12 @@ jobs:
         run: pwsh -ExecutionPolicy Bypass -File ./build_exe.ps1
 
       - name: Проверить артефакт
-        run: Test-Path dist/DMTools.exe
+        run: Test-Path dist/DCTools.exe
 
       - name: Загрузить релиз на GitHub
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "${{ github.ref_name }}" dist/DMTools.exe `
+          gh release create "${{ github.ref_name }}" dist/DCTools.exe `
             --title "${{ github.ref_name }}" `
             --notes "Автоматическая сборка из CI (GitHub Actions)."
