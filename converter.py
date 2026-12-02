@@ -1549,48 +1549,61 @@ def generate_ean_label_pdf(
         def _row_font(plain_bold: bool) -> str:
             return bold_font if (arialbd and plain_bold) else use_font
 
-        def _fit_fs(texts, up_to: float):
-            """Подбирает максимальный размер шрифта, чтобы все строки влезли в box_w."""
+        MIN_FS = 4.5  # ниже этого размера буквы на термоэтикетке не пропечатываются
+
+        def _fit_fs(texts, up_to: float, floor: float = MIN_FS):
+            """Наибольший размер шрифта, при котором строки влезают в ширину,
+            но не меньше читаемого минимума (floor)."""
             fs = up_to
-            while fs > 3.0:
+            while fs > floor:
                 if all(_tw(t, fs) <= box_w for t in texts):
                     return fs
-                fs -= 0.5
-            return fs
+                fs -= 0.25
+            return max(floor, min(up_to, fs))
 
-        def _cap_fs(texts, requested: float | None, fallback: float = 6.0) -> float:
-            """Размер шрифта не больше заданного, но обязательно влезающий в ширину.
+        def _add_field(text: str, requested: float | None, bold: bool) -> None:
+            """Добавляет строку поля, не уменьшая шрифт ниже читаемого.
 
-            Благодаря этому подписи адаптируются к любому размеру этикетки:
-            на узкой этикетке (например 25×25) шрифт автоматически уменьшается,
-            а не обрезается за краем."""
-            limit = requested if requested else fallback
-            return _fit_fs(texts, limit) if texts else limit
+            Если строка не влезает по ширине, она НЕ ужимается до нечитаемого
+            размера, а разбивается на две строки: подпись и значение
+            (например «Дата производства:» и «12.05.2027»)."""
+            if not text:
+                return
+            fname = _row_font(bold)
+            limit = requested or 6.0
+            if _tw(text, limit) <= box_w:
+                rows.append((text, limit, fname))
+                return
+            fs = _fit_fs([text], limit)
+            if _tw(text, fs) <= box_w:
+                rows.append((text, fs, fname))
+                return
+            # перенос на подпись и значение
+            if ": " in text:
+                cap, val = text.split(": ", 1)
+                cap += ":"
+                rows.append((cap, _fit_fs([cap], limit), fname))
+                rows.append((val, _fit_fs([val], limit), fname))
+            else:
+                rows.append((text, fs, fname))
 
         if heading:
-            rows.append((heading, _cap_fs([heading], None),
-                         bold_font if arialbd else use_font))
+            _add_field(heading, None, True)
         if name:
             base_fs = size_name or 6.0
-            nbold = bold_font if (arialbd and bold_name) else use_font
-            # перенос по словам, затем подгонка каждой строки по ширине
             for chunk in _wrap_text(name, base_fs, _tw, box_w):
-                rows.append((chunk, _fit_fs([chunk], base_fs), nbold))
+                rows.append((chunk, _fit_fs([chunk], base_fs),
+                             _row_font(bool(bold_name))))
 
-        date_texts = [f"Дата производства: {production_date}"] if production_date else []
-        expiry_texts = [f"Годен до: {expiry}"] if expiry else []
-        batch_texts = [f"Партия: {batch}"] if batch else []
-        # подписи даты/срока/партии могут быть длинными — шрифт подгоняется
-        # под ширину этикетки при любом её размере
-        date_fs = _cap_fs(date_texts, size_date)
-        expiry_fs = _cap_fs(expiry_texts, size_expiry)
-        batch_fs = _cap_fs(batch_texts, size_batch)
-        for t in date_texts:
-            rows.append((t, date_fs, _row_font(bold_date)))
-        for t in expiry_texts:
-            rows.append((t, expiry_fs, _row_font(bold_expiry)))
-        for t in batch_texts:
-            rows.append((t, batch_fs, _row_font(bold_batch)))
+        # подписи даты/срока/партии: при нехватке ширины переносятся на две
+        # строки, а не уменьшаются до нечитаемого размера
+        if production_date:
+            _add_field(f"Дата производства: {production_date}",
+                       size_date, bool(bold_date))
+        if expiry:
+            _add_field(f"Годен до: {expiry}", size_expiry, bool(bold_expiry))
+        if batch:
+            _add_field(f"Партия: {batch}", size_batch, bool(bold_batch))
         if gtin:
             # текстовую строку «GTIN: …» на этикетку не печатаем — остаётся
             # только сам штрих-код
