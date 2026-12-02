@@ -1404,6 +1404,7 @@ def generate_ean_label_pdf(
     size_expiry: float | None = None,
     size_batch: float | None = None,
     show_barcode: bool = True,
+    draw_border: bool = False,
 ) -> tuple[int, str, Path]:
     """Генерирует PDF с одной этикеткой EAN-13 размером label_w×label_h мм.
 
@@ -1437,39 +1438,41 @@ def generate_ean_label_pdf(
         w_pt = label_w_mm * MM_PT
         h_pt = label_h_mm * MM_PT
 
-        # закруглённая обводка границы этикетки (как у реальной термоэтикетки)
-        try:
-            radius = min(w_pt, h_pt) * 0.08
-            r = max(radius, 1.5)
-            x0, y0 = 0.2, 0.2
-            x1, y1 = w_pt - 0.2, h_pt - 0.2
-            k = 0.5523  # коэф. Безье для четверти окружности
+        # закруглённая обводка границы этикетки — ТОЛЬКО для предпросмотра
+        # (в PDF и на печати рамки быть не должно)
+        if draw_border:
+            try:
+                radius = min(w_pt, h_pt) * 0.08
+                r = max(radius, 1.5)
+                x0, y0 = 0.2, 0.2
+                x1, y1 = w_pt - 0.2, h_pt - 0.2
+                k = 0.5523  # коэф. Безье для четверти окружности
 
-            def _l(p0, p1):
-                page.draw_line(p0, p1, color=(0.55, 0.55, 0.55), width=0.4)
+                def _l(p0, p1):
+                    page.draw_line(p0, p1, color=(0.55, 0.55, 0.55), width=0.4)
 
-            def _arc(c, p0, p1):
-                # дуга Безье четверти окружности с центром c от p0 до p1
-                ax, ay = p0[0] - c[0], p0[1] - c[1]
-                bx, by = p1[0] - c[0], p1[1] - c[1]
-                c1 = (p0[0] - ax * k, p0[1] - ay * k)
-                c2 = (p1[0] - bx * k, p1[1] - by * k)
-                page.draw_bezier(p0, c1, c2, p1,
-                                 color=(0.55, 0.55, 0.55), width=0.4,
-                                 fill=None, closePath=False)
+                def _arc(c, p0, p1):
+                    # дуга Безье четверти окружности с центром c от p0 до p1
+                    ax, ay = p0[0] - c[0], p0[1] - c[1]
+                    bx, by = p1[0] - c[0], p1[1] - c[1]
+                    c1 = (p0[0] - ax * k, p0[1] - ay * k)
+                    c2 = (p1[0] - bx * k, p1[1] - by * k)
+                    page.draw_bezier(p0, c1, c2, p1,
+                                     color=(0.55, 0.55, 0.55), width=0.4,
+                                     fill=None, closePath=False)
 
-            # четыре прямые стороны между скруглениями
-            _l((x0 + r, y0), (x1 - r, y0))   # верх
-            _l((x1, y0 + r), (x1, y1 - r))   # право
-            _l((x1 - r, y1), (x0 + r, y1))   # низ
-            _l((x0, y1 - r), (x0, y0 + r))   # лево
-            # четыре скруглённых угла (четверти окружностей)
-            _arc((x0, y0), (x0 + r, y0), (x0, y0 + r))          # верх.лев
-            _arc((x1, y0), (x1 - r, y0), (x1, y0 + r))          # верх.прав
-            _arc((x1, y1), (x1 - r, y1), (x1, y1 - r))          # низ.прав
-            _arc((x0, y1), (x0 + r, y1), (x0, y1 - r))          # низ.лев
-        except Exception:
-            pass
+                # четыре прямые стороны между скруглениями
+                _l((x0 + r, y0), (x1 - r, y0))   # верх
+                _l((x1, y0 + r), (x1, y1 - r))   # право
+                _l((x1 - r, y1), (x0 + r, y1))   # низ
+                _l((x0, y1 - r), (x0, y0 + r))   # лево
+                # четыре скруглённых угла (четверти окружностей)
+                _arc((x0, y0), (x0 + r, y0), (x0, y0 + r))          # верх.лев
+                _arc((x1, y0), (x1 - r, y0), (x1, y0 + r))          # верх.прав
+                _arc((x1, y1), (x1 - r, y1), (x1, y1 - r))          # низ.прав
+                _arc((x0, y1), (x0 + r, y1), (x0, y1 - r))          # низ.лев
+            except Exception:
+                pass
 
         # шрифт с кириллицей
         fontfile = ""
@@ -1546,15 +1549,6 @@ def generate_ean_label_pdf(
         def _row_font(plain_bold: bool) -> str:
             return bold_font if (arialbd and plain_bold) else use_font
 
-        if heading:
-            fs = 6.0
-            rows.append((heading, fs, bold_font if arialbd else use_font))
-        if name:
-            fs = size_name or 6.0
-            nbold = bold_font if (arialbd and bold_name) else use_font
-            # перенос по ширине
-            for chunk in _wrap_text(name, fs, _tw, box_w):
-                rows.append((chunk, fs, nbold))
         def _fit_fs(texts, up_to: float):
             """Подбирает максимальный размер шрифта, чтобы все строки влезли в box_w."""
             fs = up_to
@@ -1564,13 +1558,33 @@ def generate_ean_label_pdf(
                 fs -= 0.5
             return fs
 
+        def _cap_fs(texts, requested: float | None, fallback: float = 6.0) -> float:
+            """Размер шрифта не больше заданного, но обязательно влезающий в ширину.
+
+            Благодаря этому подписи адаптируются к любому размеру этикетки:
+            на узкой этикетке (например 25×25) шрифт автоматически уменьшается,
+            а не обрезается за краем."""
+            limit = requested if requested else fallback
+            return _fit_fs(texts, limit) if texts else limit
+
+        if heading:
+            rows.append((heading, _cap_fs([heading], None),
+                         bold_font if arialbd else use_font))
+        if name:
+            base_fs = size_name or 6.0
+            nbold = bold_font if (arialbd and bold_name) else use_font
+            # перенос по словам, затем подгонка каждой строки по ширине
+            for chunk in _wrap_text(name, base_fs, _tw, box_w):
+                rows.append((chunk, _fit_fs([chunk], base_fs), nbold))
+
         date_texts = [f"Дата производства: {production_date}"] if production_date else []
         expiry_texts = [f"Годен до: {expiry}"] if expiry else []
         batch_texts = [f"Партия: {batch}"] if batch else []
-        # подпись даты и срока на этойкетке могут быть длинными — подбираем шрифт
-        date_fs = size_date or _fit_fs(date_texts, 6.0)
-        expiry_fs = size_expiry or _fit_fs(expiry_texts, 6.0)
-        batch_fs = size_batch or _fit_fs(batch_texts, 6.0)
+        # подписи даты/срока/партии могут быть длинными — шрифт подгоняется
+        # под ширину этикетки при любом её размере
+        date_fs = _cap_fs(date_texts, size_date)
+        expiry_fs = _cap_fs(expiry_texts, size_expiry)
+        batch_fs = _cap_fs(batch_texts, size_batch)
         for t in date_texts:
             rows.append((t, date_fs, _row_font(bold_date)))
         for t in expiry_texts:

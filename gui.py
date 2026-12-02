@@ -2156,6 +2156,16 @@ class ConverterGui:
         ttk.Checkbutton(
             form, text="Штрих-код", variable=self.et_show_gtin_var,
         ).grid(row=0, column=2, padx=(8, 0), pady=(0, 8))
+        # инлайн-подсказка об ошибке GTIN (справа от поля)
+        self.et_gtin_error_var = tk.StringVar(value="")
+        ttk.Label(
+            form, textvariable=self.et_gtin_error_var, foreground="#c62828",
+        ).grid(row=0, column=3, sticky="w", padx=(10, 0), pady=(0, 8))
+        # пояснение соответствия: какому EAN-13 соответствует введённый GTIN
+        self.et_gtin_ok_var = tk.StringVar(value="")
+        ttk.Label(
+            form, textvariable=self.et_gtin_ok_var, foreground="#1a7f37",
+        ).grid(row=1, column=1, columnspan=3, sticky="w", pady=(0, 6))
 
         # Наименование
         ttk.Label(form, text="Наименование:").grid(
@@ -2186,6 +2196,12 @@ class ConverterGui:
         ).pack(side="left", padx=(12, 0))
         self._et_build_size_stepper(self.et_date_row, self.et_size_date_var).pack(
             side="left", padx=(8, 0))
+        # инлайн-подсказка о несуществующей дате
+        self.et_date_error_var = tk.StringVar(value="")
+        ttk.Label(
+            self.et_date_row, textvariable=self.et_date_error_var,
+            foreground="#c62828",
+        ).pack(side="left", padx=(10, 0))
 
         # Годен до + формат + жирн + размер
         ttk.Label(form, text="Годен до:").grid(
@@ -2203,6 +2219,12 @@ class ConverterGui:
         ).pack(side="left", padx=(12, 0))
         self._et_build_size_stepper(self.et_expiry_row, self.et_size_expiry_var).pack(
             side="left", padx=(8, 0))
+        # инлайн-подсказка о несуществующей дате
+        self.et_expiry_error_var = tk.StringVar(value="")
+        ttk.Label(
+            self.et_expiry_row, textvariable=self.et_expiry_error_var,
+            foreground="#c62828",
+        ).pack(side="left", padx=(10, 0))
 
         # Партия + жирн + размер
         ttk.Label(form, text="Партия:").grid(
@@ -2220,15 +2242,32 @@ class ConverterGui:
         # Размер этикетки (пока только 30×20)
         ttk.Label(form, text="Размер этикетки (мм):").grid(
             row=5, column=0, sticky="e", padx=(0, 8), pady=(0, 8))
+        size_cell = ttk.Frame(form)
+        size_cell.grid(row=5, column=1, sticky="w", pady=(0, 8))
         self.et_size_combo = ttk.Combobox(
-            form, textvariable=self.et_size_var,
+            size_cell, textvariable=self.et_size_var,
             values=("30 × 20", "25 × 25"), state="readonly", width=14)
-        self.et_size_combo.grid(row=5, column=1, sticky="w", pady=(0, 8))
+        self.et_size_combo.pack(side="left")
+
+        def _post_size_list(_e=None) -> None:
+            """Открывает выпадающий список размеров по нажатию на стрелку."""
+            try:
+                self.et_size_combo.tk.call(
+                    "ttk::combobox::Post", self.et_size_combo._w)
+            except Exception:
+                pass
+
+        tk.Button(
+            size_cell, text="▼", command=_post_size_list, width=2,
+            relief="flat", bd=0, padx=0, pady=0, highlightthickness=0,
+        ).pack(side="left", padx=(1, 0))
 
         ttk.Label(
             et_left,
-            text="GTIN необязателен. Дата и срок — в формате ДД.ММ.ГГГГ или ММ.ГГГГ.\n"
-                 "Этикетка 30×20 мм (горизонтальная), содержимое по центру.",
+            text="GTIN (GS1) — международный номер товара: 8, 12 (UPC-A), 13 (EAN-13)\n"
+                 "или 14 цифр. Для печати приводится к 13-значному EAN-13:\n"
+                 "GTIN-14 04630196122994 → 4630196122994; GTIN-8 96385074 → 0000096385074.\n"
+                 "Дата и срок — ДД.ММ.ГГГГ или ММ.ГГГГ. GTIN необязателен.",
             justify="left",
         ).grid(row=1, column=0, sticky="w", pady=(0, 10))
 
@@ -2236,7 +2275,7 @@ class ConverterGui:
         btn_row = ttk.Frame(et_left)
         btn_row.grid(row=2, column=0, sticky="w")
         self.et_preview_btn = RoundedButton(
-            btn_row, text="Предпросмотр", command=self._et_preview,
+            btn_row, text="Открыть в окне", command=self._et_open_preview_window,
             style="Neutral", padding=(12, 6))
         self.et_preview_btn.grid(row=0, column=0, padx=(0, 8))
         self.et_print_btn = RoundedButton(
@@ -2247,6 +2286,10 @@ class ConverterGui:
             btn_row, text="Сохранить PDF", command=self._et_save_pdf,
             style="Info", padding=(12, 6))
         self.et_save_pdf_btn.grid(row=0, column=2, padx=(0, 8))
+        self.et_open_folder_btn = RoundedButton(
+            btn_row, text="Открыть папку", command=self._et_open_folder,
+            style="Neutral", padding=(12, 6))
+        self.et_open_folder_btn.grid(row=0, column=3, padx=(0, 8))
         ttk.Label(
             et_left, textvariable=self.et_status_var, foreground="#555555",
         ).grid(row=3, column=0, sticky="w", pady=(8, 0))
@@ -2278,10 +2321,11 @@ class ConverterGui:
         # --- Живой предпросмотр: перерисовка при изменении любых полей ---
         def _ref(_e=None) -> None:
             self._schedule_et_preview()
-        # поля даты/срока обрабатываются форматтером _et_format_date
-        for _w in (self.et_gtin_entry, self.et_name_entry,
-                   self.et_batch_entry):
+        # поля даты/срока обрабатываются форматтером _et_format_date,
+        # GTIN — фильтром цифр и проверкой стандарта GS1
+        for _w in (self.et_name_entry, self.et_batch_entry):
             _w.bind("<KeyRelease>", _ref)
+        self.et_gtin_entry.bind("<KeyRelease>", self._et_gtin_input)
         self.et_date_entry.bind("<KeyRelease>",
                                 lambda e: self._et_format_date(self.et_date_entry,
                                                                self.et_date_format_var))
@@ -2298,8 +2342,9 @@ class ConverterGui:
                    self.et_bold_expiry_var, self.et_bold_batch_var):
             _v.trace_add("write", lambda *a: self._schedule_et_preview())
         # срабатывает и при вставке из буфера, и при программном изменении
-        for _tv in (self.et_gtin_var, self.et_name_var, self.et_batch_var):
+        for _tv in (self.et_name_var, self.et_batch_var):
             _tv.trace_add("write", lambda *a: self._schedule_et_preview())
+        self.et_gtin_var.trace_add("write", lambda *a: self._et_gtin_input())
         for _s in (self.et_size_name_var, self.et_size_date_var,
                    self.et_size_expiry_var, self.et_size_batch_var):
             _s.trace_add("write", lambda *a: self._schedule_et_preview())
@@ -5266,6 +5311,14 @@ class ConverterGui:
         if formatted != txt:
             entry.delete(0, "end")
             entry.insert(0, formatted)
+        # когда дата введена полностью — проверяем, существует ли она
+        err_var = (self.et_date_error_var
+                   if entry is self.et_date_entry else self.et_expiry_error_var)
+        if len(digits) == max_digits:
+            problem = validate_date_text(formatted, fmt, allow_future=True)
+            err_var.set(problem or "")
+        else:
+            err_var.set("")
         self._schedule_et_preview()
 
     @staticmethod
@@ -5280,41 +5333,79 @@ class ConverterGui:
         return 8, 10, [2, 4]
 
     @staticmethod
-    def _et_normalize_gtin(raw: str) -> tuple[str, str]:
-        """Приводит ввод GTIN к валидному EAN-13 (13 цифр).
+    def _gs1_check_digit(body: str) -> int:
+        """Контрольная цифра GS1 (mod 10) для номера БЕЗ контрольной цифры."""
+        total = 0
+        for i, ch in enumerate(reversed(body)):
+            total += int(ch) * (3 if i % 2 == 0 else 1)
+        return (10 - total % 10) % 10
 
-        Понимает: код маркировки «Честного знака» (01 + GTIN-14 + 21 + серийный),
-        GTIN-14 (14 цифр, начинается с 0), EAN-13 (13 цифр) и 12 цифр.
-        Возвращает (gtin13, status), где status:
-          ""      — пусто или успешно;
-          "fixed" — контрольная цифра была неверной и исправлена;
-          "bad"   — распознать GTIN не удалось.
+    @classmethod
+    def _et_gtin_parse(cls, raw: str) -> tuple[str, str, str]:
+        """Разбирает GTIN по стандарту GS1: допускаются 8, 12, 13 и 14 цифр.
+
+        Возвращает (gtin13, message, error):
+          gtin13 — номер, приведённый к EAN-13 (13 цифр), либо "";
+          message — пояснение соответствия, например
+                    «GTIN-14 04630196122994 = GTIN-13 (EAN-13) 4630196122994»;
+          error — текст ошибки либо "".
         """
-        s = (raw or "").strip()
-        if not s:
-            return "", ""
-        digits = "".join(ch for ch in s if ch.isdigit())
+        digits = "".join(ch for ch in (raw or "") if ch.isdigit())
         if not digits:
-            return "", "bad"
-        # код маркировки: 01 + 14 цифр GTIN + 21 + серийный номер
-        if len(digits) >= 16 and digits.startswith("01"):
-            digits = digits[2:16]
-        if len(digits) == 14:
-            if not digits.startswith("0"):
-                return "", "bad"
-            digits = digits[1:]  # индикатор упаковки 0 отбрасываем
-        from converter import ean13_check_digit, ean13_is_valid
-        if len(digits) == 12:
-            return digits + str(ean13_check_digit(digits)), ""
+            return "", "", ""
+        kinds = {8: "GTIN-8", 12: "GTIN-12 (UPC-A)",
+                 13: "GTIN-13 (EAN-13)", 14: "GTIN-14"}
+        kind = kinds.get(len(digits))
+        if kind is None:
+            return "", "", "не соответствует коду: нужно 8, 12, 13 или 14 цифр"
+        if cls._gs1_check_digit(digits[:-1]) != int(digits[-1]):
+            return "", "", "не соответствует коду: неверная контрольная цифра"
         if len(digits) == 13:
-            if ean13_is_valid(digits):
-                return digits, ""
-            correct = str(ean13_check_digit(digits[:12]))
-            if len(digits) >= 2 and all(ch.isdigit() for ch in digits):
-                # исправляем только контрольную цифру, остальное не трогаем
-                return digits[:12] + correct, "fixed"
-            return "", "bad"
-        return "", "bad"
+            gtin13 = digits
+        elif len(digits) == 8:
+            base = "00000" + digits[:7]
+            gtin13 = base + str(cls._gs1_check_digit(base))
+        elif len(digits) == 12:
+            base = "0" + digits[:11]
+            gtin13 = base + str(cls._gs1_check_digit(base))
+        else:  # 14 цифр
+            if not digits.startswith("0"):
+                return "", "", ("GTIN-14 с индикатором упаковки не 0 нельзя "
+                                "напечатать как EAN-13")
+            gtin13 = digits[1:]
+        message = f"{kind} {digits}"
+        if gtin13 != digits:
+            message += f" = GTIN-13 (EAN-13) {gtin13}"
+        return gtin13, message, ""
+
+    def _et_gtin_input(self, *_args) -> None:
+        """Фильтр ввода GTIN: только цифры (до 14), подсказка о соответствии.
+
+        Буквы отбрасываются. Справа от поля показывается либо красная ошибка
+        («не соответствует коду»), либо пояснение, какому EAN-13 соответствует
+        введённый номер (GTIN-8/12/13/14)."""
+        if getattr(self, "_et_gtin_guard", False):
+            return
+        self._et_gtin_guard = True
+        try:
+            raw = self.et_gtin_var.get()
+            digits = "".join(ch for ch in raw if ch.isdigit())[:14]
+            if digits != raw:
+                self.et_gtin_var.set(digits)
+            gtin13, message, error = self._et_gtin_parse(digits)
+            if not digits:
+                self.et_gtin_error_var.set("")
+                self.et_gtin_ok_var.set("")
+            elif error:
+                # error уже начинается с «не соответствует…» — только капитализация
+                self.et_gtin_error_var.set(error[0].upper() + error[1:])
+                self.et_gtin_ok_var.set("")
+            else:
+                self.et_gtin_error_var.set("")
+                self.et_gtin_ok_var.set(message)
+        finally:
+            self._et_gtin_guard = False
+        self._schedule_et_preview()
 
     def _et_collect(self, silent: bool = False) -> dict | None:
         """Собирает данные этикетки из полей и валидирует даты.
@@ -5324,8 +5415,7 @@ class ConverterGui:
         выбранному формату (ДД.ММ.ГГГГ / ММ.ГГГГ). В silent-режиме (живой
         предпросмотр) ошибки не всплывают окнами, а просто возвращают None.
         """
-        gtin_raw = self.et_gtin_var.get()
-        gtin, gtin_status = self._et_normalize_gtin(gtin_raw)
+        gtin, _gtin_msg, gtin_error = self._et_gtin_parse(self.et_gtin_var.get())
         name = self.et_name_var.get().strip()
         batch = self.et_batch_var.get().strip()
         date_raw = self.et_date_var.get().strip()
@@ -5333,24 +5423,18 @@ class ConverterGui:
         date_fmt = self.et_date_format_var.get()
         expiry_fmt = self.et_expiry_format_var.get()
 
-        if gtin_raw.strip() and not gtin:
-            if silent:
-                # в live-режиме некорректный GTIN не блокирует предпросмотр
-                pass
-            else:
-                messagebox.showerror(
-                    "Этикетка",
-                    "GTIN должен быть:\n"
-                    "• 12 или 13 цифр (EAN-13),\n"
-                    "• 14 цифр (GTIN-14, начинается с 0),\n"
-                    "• либо код маркировки «Честного знака» (начинается с 01).")
+        if gtin_error:
+            if not silent:
+                messagebox.showerror("Этикетка", f"GTIN {gtin_error}.")
                 return None
-        elif gtin_status == "fixed" and not silent:
-            messagebox.showwarning(
-                "Этикетка", f"Контрольная цифра GTIN была неверной — исправлена.",
-            )
+            # в live-режиме некорректный GTIN не блокирует предпросмотр
+            gtin = ""
 
         def _norm_date(raw: str, fmt: str) -> str:
+            # проверяем календарную корректность (31.02, 32.01 и т.п.)
+            problem = validate_date_text(raw, fmt, allow_future=True)
+            if problem:
+                raise ValueError(problem)
             return normalize_date(raw, fmt)
 
         try:
@@ -5438,6 +5522,7 @@ class ConverterGui:
             size_expiry=params["size_expiry"],
             size_batch=params["size_batch"],
             show_barcode=params["show_barcode"],
+            draw_border=True,   # рамка — только для наглядности в предпросмотре
         )
         if err:
             return err
@@ -5477,7 +5562,6 @@ class ConverterGui:
                     "Предпросмотр не обновлён: проверьте GTIN и заполненные поля")
             return
         self.et_status_var.set("Генерация предпросмотра...")
-        self.et_preview_btn.configure(state="disabled")
         self._et_preview_busy = True
 
         # реальный (физический) размер этикетки в мм — из выбранного размера
@@ -5559,10 +5643,6 @@ class ConverterGui:
                 # сбрасываем флаг busy при ЛЮБОМ исходе, иначе live-предпросмотр
                 # «зависнет» после кнопки и перестанет обновляться
                 self._et_preview_busy = False
-                try:
-                    self.root.after(0, lambda: self.et_preview_btn.configure(state="normal"))
-                except Exception:
-                    pass
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -5657,6 +5737,69 @@ class ConverterGui:
             return
         self.et_status_var.set(f"PDF сохранён: {saved}")
         self._append_log(f"Этикетка сохранена в PDF: {saved}\n", "ok")
+        # запоминаем файл, чтобы кнопка «Открыть папку» вела туда
+        self._et_last_pdf = str(saved)
+
+    def _et_open_folder(self) -> None:
+        """Открывает папку с последним сохранённым PDF этикетки.
+
+        Если файл ещё не сохраняли — открывает папку по умолчанию (ту же,
+        что предлагается в диалоге сохранения)."""
+        folder = ""
+        last = getattr(self, "_et_last_pdf", "")
+        if last:
+            try:
+                folder = str(Path(last).parent)
+            except Exception:
+                folder = ""
+        if not folder:
+            try:
+                folder = self._dialog_initial_dir()
+            except Exception:
+                folder = ""
+        try:
+            os.startfile(folder)  # type: ignore[attr-defined]
+            self.et_status_var.set(f"Открыта папка: {folder}")
+        except Exception as exc:
+            messagebox.showerror("Этикетка", f"Не удалось открыть папку:\n{exc}")
+
+    def _et_open_preview_window(self) -> None:
+        """Открывает предпросмотр этикетки в отдельном окне (увеличенный).
+
+        Заменил ручной «Предпросмотр»: живой предпросмотр на вкладке
+        обновляется сам, а отдельное окно удобно, чтобы разглядеть мелкий
+        текст на маленькой этикетке (25×25 и т.п.)."""
+        import tempfile
+        params = self._et_collect()
+        if params is None:
+            return
+        try:
+            size_w, size_h = self._parse_label_size(self.et_size_var.get())
+        except ValueError:
+            messagebox.showerror("Этикетка", "Выберите корректный размер этикетки")
+            return
+        png = Path(tempfile.gettempdir()) / "gigatool" / "et_preview_window.png"
+        err = self._et_render_to_png(png)
+        if err:
+            messagebox.showerror("Этикетка", err)
+            return
+        from PIL import Image, ImageTk
+        win = tk.Toplevel(self.root)
+        win.title("Предпросмотр этикетки")
+        win.transient(self.root)
+        img = Image.open(str(png))
+        # увеличиваем для читаемости (не мельче 1:1, не крупнее 700 px)
+        scale = min(700 / img.width, 700 / img.height)
+        scale = max(1.0, min(scale, 8.0))
+        nw = max(int(img.width * scale), 40)
+        nh = max(int(img.height * scale), 40)
+        photo = ImageTk.PhotoImage(img.resize((nw, nh), Image.LANCZOS))
+        holder = tk.Label(win, image=photo, bg="#ffffff", bd=1, relief="solid")
+        holder.image = photo  # держим ссылку, иначе изображение исчезнет
+        holder.pack(padx=12, pady=(12, 6))
+        ttk.Label(win, text=f"Этикетка {size_w:g}×{size_h:g} мм").pack(pady=(0, 10))
+        win.lift()
+        win.focus_set()
 
     def _select_output_file(self) -> None:
         current_text = self.combined_output_var.get().strip()
@@ -6068,7 +6211,6 @@ class ConverterGui:
                 elif event_type == "et_preview_done":
                     # предпросмотр этикетки EAN-13
                     self._et_preview_busy = False
-                    self.et_preview_btn.configure(state="normal")
                     if payload.get("error"):
                         self.et_status_var.set(payload["error"])
                         return
