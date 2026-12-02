@@ -1739,14 +1739,94 @@ def _wrap_text(text, fs, _tw_func, box_w):
     return lines
 
 
-def print_pdf_windows(pdf_path: Path) -> str:
-    """Отправляет PDF на печать штатным диалогом Windows.
+def choose_printer_windows() -> tuple[str, str]:
+    """Показывает стандартный диалог печати Windows: выбор принтера, числа
+    копий и кнопка «Свойства» с настройками драйвера.
 
-    Возвращает пустую строку при успехе или текст ошибки.
-    """
+    Возвращает (имя принтера, текст ошибки). Пустое имя без ошибки значит,
+    что пользователь отказался от печати."""
+    if os.name != "nt":
+        return "", "Печать доступна только в Windows."
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class PRINTDLGW(ctypes.Structure):
+            _fields_ = [
+                ("lStructSize", wintypes.DWORD),
+                ("hwndOwner", wintypes.HWND),
+                ("hDevMode", wintypes.HGLOBAL),
+                ("hDevNames", wintypes.HGLOBAL),
+                ("hDC", wintypes.HDC),
+                ("Flags", wintypes.DWORD),
+                ("nFromPage", wintypes.WORD),
+                ("nToPage", wintypes.WORD),
+                ("nMinPage", wintypes.WORD),
+                ("nMaxPage", wintypes.WORD),
+                ("nCopies", wintypes.WORD),
+                ("hInstance", wintypes.HINSTANCE),
+                ("lCustData", wintypes.LPARAM),
+                ("lpfnPrintHook", wintypes.LPVOID),
+                ("lpfnSetupHook", wintypes.LPVOID),
+                ("lpPrintTemplateName", wintypes.LPCWSTR),
+                ("lpSetupTemplateName", wintypes.LPCWSTR),
+                ("hPrintTemplate", wintypes.HGLOBAL),
+                ("hSetupTemplate", wintypes.HGLOBAL),
+            ]
+
+        pd = PRINTDLGW()
+        pd.lStructSize = ctypes.sizeof(PRINTDLGW)
+        pd.Flags = 0x00000008 | 0x00040000  # PD_NOPAGENUMS | PD_USEDEVMODECOPIESANDCOLLATE
+        comdlg32 = ctypes.windll.comdlg32
+        comdlg32.PrintDlgW.restype = wintypes.BOOL
+        if not comdlg32.PrintDlgW(ctypes.byref(pd)):
+            ext = comdlg32.CommDlgExtendedError()
+            if ext:
+                return "", f"Диалог печати завершился ошибкой (код {ext})."
+            return "", ""  # нажата «Отмена»
+
+        kernel32 = ctypes.windll.kernel32
+        kernel32.GlobalSize.restype = ctypes.c_size_t
+        kernel32.GlobalLock.restype = ctypes.c_void_p
+        printer = ""
+        try:
+            if pd.hDevNames:
+                size = kernel32.GlobalSize(pd.hDevNames)
+                ptr = kernel32.GlobalLock(pd.hDevNames)
+                if ptr:
+                    buf = ctypes.string_at(ptr, size)
+                    kernel32.GlobalUnlock(pd.hDevNames)
+                    # DEVNAMES: три WORD-смещения, затем строки в UTF-16
+                    device_off = int.from_bytes(buf[2:4], "little")
+                    raw = buf[device_off:]
+                    printer = raw.decode("utf-16-le", "ignore").split("\x00", 1)[0]
+        finally:
+            for handle in (pd.hDevMode, pd.hDevNames):
+                if handle:
+                    kernel32.GlobalFree(handle)
+        return printer, ""
+    except Exception as exc:
+        return "", f"Не удалось открыть диалог печати: {exc}"
+
+
+def print_pdf_windows(pdf_path: Path, printer: str | None = None) -> str:
+    """Отправляет PDF на печать.
+
+    Если указан printer, печать идёт на выбранный в диалоге принтер через
+    команду printto; иначе вызывается штатная печать оболочки Windows.
+    Возвращает пустую строку при успехе или текст ошибки."""
     if not pdf_path.is_file():
         return f"PDF-файл не найден: {pdf_path}"
     try:
+        if printer:
+            import ctypes
+            shell32 = ctypes.windll.shell32
+            shell32.ShellExecuteW.restype = ctypes.c_void_p
+            rc = shell32.ShellExecuteW(
+                None, "printto", str(pdf_path), f'"{printer}"', None, 0)
+            if rc and int(rc) > 32:
+                return ""
+            # printto не поддержан ассоциацией — откроем обычную печать
         os.startfile(str(pdf_path), "print")  # type: ignore[attr-defined]
         return ""
     except Exception as exc:

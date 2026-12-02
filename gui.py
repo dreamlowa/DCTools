@@ -422,6 +422,10 @@ class ConverterGui:
         self.et_size_var = tk.StringVar(value="30 × 20")
         self.et_status_var = tk.StringVar(value="Заполните данные этикетки и нажмите «Печать»")
         self.et_show_gtin_var = tk.BooleanVar(value=True)
+        # состояние всплывающей подсказки GTIN: окно, отложенный показ, скрытие
+        self._et_gtin_help_win = None
+        self._et_gtin_help_job = None
+        self._et_gtin_help_hide_job = None
         self.et_bold_name_var = tk.BooleanVar(value=False)
         self.et_bold_date_var = tk.BooleanVar(value=False)
         self.et_bold_expiry_var = tk.BooleanVar(value=False)
@@ -2222,9 +2226,10 @@ class ConverterGui:
         form.columnconfigure(1, weight=1)
 
         # GTIN (GS1) — необязательный. Поле и подсказка живут в одной ячейке,
-        # поэтому длинный текст не сдвигает вёрстку вправо
+        # поэтому длинный текст не сдвигает вёрстку вправо. Надпись прижата
+        # к верхней строке (sticky="ne"), а не по центру между полем и подсказкой
         ttk.Label(form, text="GTIN (GS1):").grid(
-            row=0, column=0, sticky="e", padx=(0, 8), pady=(0, 8))
+            row=0, column=0, sticky="ne", padx=(0, 8), pady=(0, 8))
         gtin_cell = ttk.Frame(form)
         gtin_cell.grid(row=0, column=1, columnspan=2, sticky="ew", pady=(0, 8))
         gtin_top = ttk.Frame(gtin_cell)
@@ -2234,12 +2239,22 @@ class ConverterGui:
         ttk.Checkbutton(
             gtin_top, text="Штрих-код", variable=self.et_show_gtin_var,
         ).pack(side="left", padx=(8, 0))
+        # значок подсказки: по наведению открывает окно с правилами GTIN
+        self.et_gtin_info = tk.Label(
+            gtin_top, text="ⓘ", foreground="#3b6fd4", cursor="hand2",
+            font=("Segoe UI", 10),
+        )
+        self.et_gtin_info.pack(side="left", padx=(6, 0))
         # подсказка СРАЗУ ПОД строкой: ошибка — красным, соответствие — зелёным
         self.et_gtin_hint_var = tk.StringVar(value="")
         self.et_gtin_hint_label = ttk.Label(
             gtin_cell, textvariable=self.et_gtin_hint_var, foreground="#1a7f37",
         )
         self.et_gtin_hint_label.pack(anchor="w", pady=(2, 0))
+        # наведение на значок и на саму подсказку показывает модальное окно
+        for _w in (self.et_gtin_info, self.et_gtin_hint_label):
+            _w.bind("<Enter>", self._et_gtin_help_schedule, add="+")
+            _w.bind("<Leave>", self._et_gtin_help_cancel, add="+")
 
         # Наименование
         ttk.Label(form, text="Наименование:").grid(
@@ -5447,6 +5462,132 @@ class ConverterGui:
         message += corrected_note
         return gtin13, message, ""
 
+    _ET_GTIN_HELP = (
+        "GTIN — глобальный номер товара по стандарту GS1.\n"
+        "Последняя цифра — контрольная (MOD-10).\n\n"
+        "ФОРМАТЫ\n"
+        "• GTIN-8 — 7 цифр + контрольная (малые упаковки)\n"
+        "• GTIN-12 (UPC-A) — 11 + контрольная\n"
+        "• GTIN-13 (EAN-13) — 12 + контрольная, наносится на упаковку\n"
+        "• GTIN-14 — 13 + контрольная, транспортная/складская упаковка\n\n"
+        "ЗАЧЕМ 14 ЦИФР И ПОЧЕМУ 0\n"
+        "14 цифр — единый формат GS1 и «Честного знака»: в нём хранят и штучный "
+        "товар, и коробку. Первая цифра GTIN-14 — индикатор упаковки: 0 — штучный "
+        "товар, 1–8 — уровни вложенности, 9 — весовой товар.\n"
+        "GTIN-13 дополняют нулём слева: 4601234567893 и 04601234567893 — один и "
+        "тот же номер.\n\n"
+        "ПРЕФИКС GS1 — НЕ СТРАНА ПРОИЗВОДСТВА\n"
+        "Первые 2–3 цифры — код национальной организации, где владелец "
+        "зарегистрировал номер: 460–469 Россия · 481 Беларусь · 487 Казахстан · "
+        "400–440 Германия · 690–699 Китай · 00–13 США/Канада. Товар с префиксом "
+        "460 может быть произведён в Китае: префикс отвечает «кто зарегистрировал», "
+        "а не «где сделали».\n\n"
+        "В ПРОГРАММЕ\n"
+        "Принимаются 8, 12, 13 и 14 цифр. Неверная контрольная цифра исправляется "
+        "автоматически — в подсказке видно, какая была и какая стала. Для печати "
+        "номер приводится к EAN-13."
+    )
+
+    def _et_gtin_help_schedule(self, _event=None) -> None:
+        """Показывает окно правил GTIN после короткой задержки наведения."""
+        # отменяем возможное отложенное закрытие, но НЕ планируем новое
+        self._et_gtin_help_enter()
+        job = getattr(self, "_et_gtin_help_job", None)
+        if job:
+            try:
+                self.root.after_cancel(job)
+            except Exception:
+                pass
+            self._et_gtin_help_job = None
+        try:
+            self._et_gtin_help_job = self.root.after(250, self._et_show_gtin_help)
+        except Exception:
+            self._et_gtin_help_job = None
+
+    def _et_gtin_help_cancel(self, _event=None) -> None:
+        """Отменяет отложенный показ и прячет окно с небольшой задержкой,
+        чтобы курсор успел перейти на само окно."""
+        job = getattr(self, "_et_gtin_help_job", None)
+        if job:
+            try:
+                self.root.after_cancel(job)
+            except Exception:
+                pass
+            self._et_gtin_help_job = None
+        self._et_gtin_help_leave()
+
+    def _et_gtin_help_hide(self, _event=None) -> None:
+        self._et_gtin_help_hide_job = None
+        win = getattr(self, "_et_gtin_help_win", None)
+        if win is not None:
+            try:
+                win.destroy()
+            except Exception:
+                pass
+            self._et_gtin_help_win = None
+
+    def _et_gtin_help_enter(self, _event=None) -> None:
+        """Курсор на самом окне подсказки — не закрываем его."""
+        job = getattr(self, "_et_gtin_help_hide_job", None)
+        if job:
+            try:
+                self.root.after_cancel(job)
+            except Exception:
+                pass
+            self._et_gtin_help_hide_job = None
+
+    def _et_gtin_help_leave(self, _event=None) -> None:
+        """Курсор ушёл с подсказки — закрываем окно с задержкой."""
+        job = getattr(self, "_et_gtin_help_hide_job", None)
+        if job:
+            try:
+                self.root.after_cancel(job)
+            except Exception:
+                pass
+        try:
+            self._et_gtin_help_hide_job = self.root.after(
+                300, self._et_gtin_help_hide)
+        except Exception:
+            self._et_gtin_help_hide_job = None
+
+    def _et_show_gtin_help(self) -> None:
+        """Окно-подсказка: форматы GTIN, смысл 14 цифр и ведущего нуля,
+        префиксы стран и проверка контрольной цифры."""
+        self._et_gtin_help_job = None
+        self._et_gtin_help_hide()
+        try:
+            win = tk.Toplevel(self.root)
+            win.overrideredirect(True)
+            win.attributes("-topmost", True)
+            border = tk.Frame(win, background="#c9d2e0")
+            border.pack(fill="both", expand=True)
+            body = tk.Frame(border, background="#ffffff", padx=14, pady=12)
+            body.pack(padx=1, pady=1, fill="both", expand=True)
+            tk.Label(body, text="GTIN по стандарту GS1", background="#ffffff",
+                     font=("Segoe UI", 10, "bold"), anchor="w").pack(anchor="w")
+            tk.Message(body, text=self._ET_GTIN_HELP, width=430, justify="left",
+                       background="#ffffff", font=("Segoe UI", 9)).pack(
+                           anchor="w", pady=(6, 0))
+            win.bind("<Enter>", self._et_gtin_help_enter)
+            win.bind("<Leave>", self._et_gtin_help_leave)
+            win.bind("<Button-1>", lambda _e: self._et_gtin_help_hide())
+            win.update_idletasks()
+            w = win.winfo_reqwidth()
+            h = win.winfo_reqheight()
+            try:
+                x = self.et_gtin_info.winfo_rootx()
+                y = (self.et_gtin_info.winfo_rooty()
+                     + self.et_gtin_info.winfo_height() + 6)
+            except Exception:
+                x, y = self.root.winfo_pointerxy()
+                y += 8
+            x = max(8, min(x, win.winfo_screenwidth() - w - 8))
+            y = max(8, min(y, win.winfo_screenheight() - h - 8))
+            win.geometry(f"+{int(x)}+{int(y)}")
+            self._et_gtin_help_win = win
+        except Exception:
+            self._et_gtin_help_win = None
+
     def _et_gtin_input(self, *_args) -> None:
         """Фильтр ввода GTIN: только цифры (до 14), подсказка о соответствии.
 
@@ -5554,11 +5695,15 @@ class ConverterGui:
             "show_barcode": bool(self.et_show_gtin_var.get()),
         }
 
-    def _et_render_to_png(self, target_png: Path, dpi: int = 170, silent: bool = False) -> str:
+    def _et_render_to_png(self, target_png: Path, dpi: int = 170,
+                          silent: bool = False,
+                          target_size: tuple[int, int] | None = None) -> str:
         """Генерирует этикетку во временный PDF и рендерит её в PNG.
 
-        Возвращает пустую строку при успехе или текст ошибки. При silent=True
-        (живой предпросмотр) ошибки валидации не всплывают окнами."""
+        Если задан target_size, PDF растеризуется сразу в этом размере
+        (векторный рендер): линии и буквы остаются чёткими, без растягивания
+        битмапа. Возвращает пустую строку при успехе или текст ошибки. При
+        silent=True (живой предпросмотр) ошибки валидации не всплывают окнами."""
         import tempfile
         from converter import generate_ean_label_pdf
         params = self._et_collect(silent=silent)
@@ -5598,7 +5743,15 @@ class ConverterGui:
             return "Этикетка не создана"
         import fitz
         with fitz.open(str(tmp_pdf)) as doc:
-            pix = doc[0].get_pixmap(dpi=dpi)
+            page = doc[0]
+            if target_size:
+                tw = max(int(target_size[0]), 1)
+                th = max(int(target_size[1]), 1)
+                zoom = min(tw / page.rect.width, th / page.rect.height)
+                pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom),
+                                      alpha=False)
+            else:
+                pix = page.get_pixmap(dpi=dpi, alpha=False)
             pix.save(str(target_png))
         return ""
 
@@ -5678,7 +5831,10 @@ class ConverterGui:
             png = Path(__import__("tempfile").gettempdir()) / "gigatool" / "et_preview.png"
             try:
                 png.parent.mkdir(parents=True, exist_ok=True)
-                err = self._et_render_to_png(png, silent=silent)
+                # растеризуем PDF сразу в целевом размере: векторный рендер
+                # даёт чёткие линии и текст без растягивания битмапа
+                err = self._et_render_to_png(
+                    png, silent=silent, target_size=(target_w, target_h))
                 if err:
                     self.events.put(("et_preview_done", {"error": err}))
                     return
@@ -5715,9 +5871,10 @@ class ConverterGui:
         threading.Thread(target=work, daemon=True).start()
 
     def _et_print(self) -> None:
-        """Генерирует этикетку в PDF и отправляет на печать штатным диалогом."""
+        """Генерирует этикетку в PDF и печатает через диалог выбора принтера."""
         import tempfile
-        from converter import generate_ean_label_pdf, print_pdf_windows
+        from converter import (generate_ean_label_pdf, print_pdf_windows,
+                               choose_printer_windows)
         params = self._et_collect()
         if params is None:
             return
@@ -5726,7 +5883,15 @@ class ConverterGui:
         except ValueError:
             messagebox.showerror("Этикетка", "Выберите корректный размер этикетки")
             return
-        self.et_status_var.set("Подготовка к печати...")
+        # сначала спрашиваем принтер и настройки — печать не должна уходить
+        # молча на принтер по умолчанию
+        printer, p_err = choose_printer_windows()
+        if p_err:
+            messagebox.showerror("Печать", p_err)
+            return
+        if not printer:
+            return  # пользователь отказался от печати
+        self.et_status_var.set(f"Подготовка к печати: {printer}...")
         self.et_print_btn.configure(state="disabled")
 
         tmp_pdf = Path(tempfile.gettempdir()) / "dctools_ean_print.pdf"
@@ -5754,13 +5919,57 @@ class ConverterGui:
             messagebox.showerror("Этикетка", err or "Этикетка не создана")
             self.et_status_var.set(err or "Ошибка печати")
             return
-        p_err = print_pdf_windows(tmp_pdf)
+        p_err = print_pdf_windows(tmp_pdf, printer)
         if p_err:
             messagebox.showerror("Печать", p_err)
             self.et_status_var.set("Ошибка печати")
             return
-        self.et_status_var.set("Этикетка отправлена на печать")
-        self._append_log(f"Печать этикетки EAN-13: {tmp_pdf.name}\n", "ok")
+        self.et_status_var.set(f"Этикетка отправлена на печать: {printer}")
+        self._append_log(
+            f"Печать этикетки EAN-13 на «{printer}»: {tmp_pdf.name}\n", "ok")
+
+    @staticmethod
+    def _et_safe_filename_part(text: str, limit: int = 40) -> str:
+        """Приводит часть имени файла к безопасному виду для Windows:
+        убирает запрещённые символы, пробелы заменяет подчёркиваниями."""
+        import re
+        cleaned = re.sub(r'[\\/:*?"<>|\r\n\t]+', "-", str(text or ""))
+        cleaned = re.sub(r"\s+", "_", cleaned.strip())
+        cleaned = cleaned.strip(" ._-")
+        return cleaned[:limit].strip(" ._-")
+
+    def _et_suggest_pdf_name(self, params: dict, size_w: float,
+                             size_h: float) -> str:
+        """Имя файла по умолчанию: наименование и GTIN, а если их нет —
+        дата и время сохранения. Размер этикетки добавляется всегда."""
+        import datetime
+        parts = ["Этикетка"]
+        name = self._et_safe_filename_part(params.get("name") or "")
+        gtin = self._et_safe_filename_part(params.get("gtin") or "")
+        if name:
+            parts.append(name)
+        if gtin:
+            parts.append(gtin)
+        if not name and not gtin:
+            parts.append(datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S"))
+        parts.append(f"{size_w:g}x{size_h:g}")
+        return "_".join(parts) + ".pdf"
+
+    @staticmethod
+    def _et_unique_path(path: Path) -> tuple[Path, bool]:
+        """Не даёт перезаписать существующий файл: сначала добавляет время
+        сохранения, затем порядковый номер. Возвращает путь и признак
+        переименования."""
+        if not path.exists():
+            return path, False
+        import datetime
+        stamp = datetime.datetime.now().strftime("%H-%M-%S")
+        candidate = path.with_name(f"{path.stem}_{stamp}{path.suffix}")
+        n = 2
+        while candidate.exists():
+            candidate = path.with_name(f"{path.stem}_{stamp}_{n}{path.suffix}")
+            n += 1
+        return candidate, True
 
     def _et_save_pdf(self) -> None:
         """Сохраняет этикетку в PDF. Страница PDF — ровно размер этикетки."""
@@ -5778,12 +5987,13 @@ class ConverterGui:
             initialdir=self._dialog_initial_dir(),
             defaultextension=".pdf",
             filetypes=[("PDF-файл", "*.pdf")],
-            initialfile=f"label_{size_w:g}x{size_h:g}.pdf",
+            initialfile=self._et_suggest_pdf_name(params, size_w, size_h),
         )
         if not target:
             return
+        target_path, renamed = self._et_unique_path(Path(target))
         pages, err, saved = generate_ean_label_pdf(
-            Path(target),
+            target_path,
             label_w_mm=size_w, label_h_mm=size_h,
             gtin=params["gtin"], name=params["name"],
             production_date=params["production_date"], expiry=params["expiry"],
@@ -5803,8 +6013,15 @@ class ConverterGui:
             self.et_status_var.set(err or "Ошибка сохранения PDF")
             messagebox.showerror("Этикетка", err or "Этикетка не создана")
             return
-        self.et_status_var.set(f"PDF сохранён: {saved}")
-        self._append_log(f"Этикетка сохранена в PDF: {saved}\n", "ok")
+        if renamed:
+            self.et_status_var.set(
+                f"PDF сохранён: {saved.name} (имя было занято)")
+            self._append_log(
+                f"Файл с таким именем уже существовал — сохранено как {saved.name}\n",
+                "info")
+        else:
+            self.et_status_var.set(f"PDF сохранён: {saved}")
+            self._append_log(f"Этикетка сохранена в PDF: {saved}\n", "ok")
         # запоминаем файл, чтобы кнопка «Открыть папку» вела туда
         self._et_last_pdf = str(saved)
 
