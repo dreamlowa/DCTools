@@ -573,6 +573,9 @@ class ConverterGui:
         # скачанное, но ещё не установленное обновление
         self._pending_update_path: str | None = None
         self._pending_update_version: str = ""
+        # буфер последних файлов: загруженные и сгенерированные
+        self.recent_loaded: list[str] = []
+        self.recent_generated: list[str] = []
 
         self._load_config()
         self._archive_log_if_large()
@@ -1179,6 +1182,8 @@ class ConverterGui:
         if not pdfs:
             return
         self._multi_source_files = pdfs
+        for p in pdfs:
+            self._remember_recent("loaded", str(p))
         if len(pdfs) == 1:
             self.source_var.set(str(pdfs[0]))
             self.combined_output_var.set(str(default_combined_output_path(pdfs[0])))
@@ -2632,17 +2637,44 @@ class ConverterGui:
         tab5 = ttk.Frame(self.notebook, padding=10)
         self.notebook.add(tab5, text="Журнал")
         tab5.columnconfigure(0, weight=1)
-        tab5.rowconfigure(1, weight=1)
+        tab5.rowconfigure(2, weight=1)
 
         ttk.Label(
             tab5,
             text="Журнал событий программы: операции, статусы и ошибки со всех вкладок.",
         ).grid(row=0, column=0, sticky="w", pady=(0, 8))
 
+        # --- буфер последних файлов: 10 загруженных и 10 сгенерированных ---
+        hist = ttk.Frame(tab5)
+        hist.grid(row=1, column=0, sticky="ew", pady=(0, 8))
+        hist.columnconfigure(0, weight=1)
+        hist.columnconfigure(1, weight=1)
+
+        loaded_box = ttk.LabelFrame(hist, text="Загруженные файлы (последние 10)")
+        loaded_box.grid(row=0, column=0, sticky="nsew", padx=(0, 6))
+        self.recent_loaded_list = tk.Listbox(loaded_box, height=4,
+                                             exportselection=False)
+        self.recent_loaded_list.pack(fill="both", expand=True, padx=4, pady=4)
+        self.recent_loaded_list.bind(
+            "<Double-Button-1>",
+            lambda _e: self._open_recent_item(self.recent_loaded_list,
+                                              self.recent_loaded))
+
+        gen_box = ttk.LabelFrame(hist, text="Сгенерированные файлы (последние 10)")
+        gen_box.grid(row=0, column=1, sticky="nsew", padx=(6, 0))
+        self.recent_generated_list = tk.Listbox(gen_box, height=4,
+                                                exportselection=False)
+        self.recent_generated_list.pack(fill="both", expand=True, padx=4, pady=4)
+        self.recent_generated_list.bind(
+            "<Double-Button-1>",
+            lambda _e: self._open_recent_item(self.recent_generated_list,
+                                              self.recent_generated))
+        self._refresh_recent_lists()
+
         self.global_log = scrolledtext.ScrolledText(
             tab5, state="disabled", wrap="word", width=100, height=24
         )
-        self.global_log.grid(row=1, column=0, sticky="nsew")
+        self.global_log.grid(row=2, column=0, sticky="nsew")
         # цветовые уровни: успех — зелёный, ошибка — красный, прочее — серый
         self.global_log.tag_configure("log_ok", foreground="#1a7f37")
         self.global_log.tag_configure("log_error", foreground="#c62828")
@@ -2651,7 +2683,7 @@ class ConverterGui:
         self.global_log.bind("<Double-Button-1>", self._on_dm_log_double)
 
         log_btns = ttk.Frame(tab5)
-        log_btns.grid(row=2, column=0, sticky="ew", pady=(8, 0))
+        log_btns.grid(row=3, column=0, sticky="ew", pady=(8, 0))
         RoundedButton(
             log_btns, text="Очистить журнал",
             command=self._clear_global_log, style="Neutral", padding=(10, 5),
@@ -5180,6 +5212,7 @@ class ConverterGui:
             self._remember_dir(str(paths[0].parent))
             for p in paths:
                 self._add_recent_file(str(p))
+                self._remember_recent("loaded", str(p))
             if len(paths) == 1:
                 path = paths[0]
                 self.source_var.set(str(path))
@@ -5204,8 +5237,55 @@ class ConverterGui:
             self._multi_source_files = []
             path = Path(selected)
             self._remember_dir(str(path))
+            self._remember_recent("loaded", str(path))
             self.source_var.set(str(path))
             self.combined_output_var.set(str(default_combined_output_path(path)))
+
+    def _remember_recent(self, kind: str, path: str | Path) -> None:
+        """Запоминает файл в буфере последних: kind = loaded / generated."""
+        target = (self.recent_loaded if kind == "loaded"
+                  else self.recent_generated)
+        value = str(path)
+        if not value:
+            return
+        if value in target:
+            target.remove(value)
+        target.insert(0, value)
+        del target[10:]
+        self._refresh_recent_lists()
+        try:
+            self._save_config()
+        except Exception:
+            pass
+
+    def _refresh_recent_lists(self) -> None:
+        """Перерисовывает списки последних загруженных/сгенерированных файлов."""
+        pairs = (
+            (getattr(self, "recent_loaded_list", None), self.recent_loaded),
+            (getattr(self, "recent_generated_list", None), self.recent_generated),
+        )
+        for box, items in pairs:
+            if box is None:
+                continue
+            try:
+                box.delete(0, "end")
+                for item in items:
+                    box.insert("end", Path(item).name or item)
+            except Exception:
+                pass
+
+    def _open_recent_item(self, box, items) -> None:
+        """Двойной клик по списку — открыть файл или его папку."""
+        try:
+            index = int(box.curselection()[0])
+            path = Path(items[index])
+        except Exception:
+            return
+        try:
+            target = path if path.is_dir() else path.parent
+            os.startfile(str(target))
+        except Exception:
+            pass
 
     def _refresh_recent_menu(self) -> None:
         """Перестраивает подменю «Недавние файлы» из self.recent_files."""
@@ -6216,6 +6296,7 @@ class ConverterGui:
             self._append_log(f"Этикетка сохранена в PDF: {saved}\n", "ok")
         # запоминаем файл, чтобы кнопка «Открыть папку» вела туда
         self._et_last_pdf = str(saved)
+        self._remember_recent("generated", str(saved))
 
     def _et_open_folder(self) -> None:
         """Открывает папку с последним сохранённым PDF этикетки.
@@ -6352,6 +6433,7 @@ class ConverterGui:
             return
         self.last_output_dir = str(path.parent)
         self.status_var.set("Excel-файл сохранён")
+        self._remember_recent("generated", str(path))
         self._append_log(f"Excel сохранён: {path}\n  Листов: 10 (все варианты)\n\n")
         messagebox.showinfo("Готово", f"Excel-файл сохранён:\n{path}")
 
@@ -6608,12 +6690,18 @@ class ConverterGui:
                     page_progress=page_progress,
                     cancel_event=self.cancel_event,
                 )
+                # пустой PDF не должен давать «успешный» пустой CSV
+                if not decoded.codes:
+                    raise ConversionError(
+                        "В PDF не найдено ни одного кода DataMatrix — "
+                        "CSV не создан")
                 all_codes.extend(decoded.codes)
                 if combined_output_path is None:
                     write_codes_csv(
                         csv_path, list(decoded.codes),
                         escape_csv=False, escape_mode=escape_mode,
                     )
+                    self.events.put(("generated", str(csv_path)))
                 else:
                     combined_codes.extend(decoded.codes)
                 self.events.put(
@@ -6661,6 +6749,7 @@ class ConverterGui:
                 self.events.put(
                     ("log", f"Общий CSV записан: {combined_output_path}\nВсего кодов: {len(combined_codes)}\n")
                 )
+                self.events.put(("generated", str(combined_output_path)))
         elif combined_output_path is not None and cancelled:
             self.events.put(("log", "Общий CSV не записан из-за остановки.\n"))
 
@@ -6741,6 +6830,8 @@ class ConverterGui:
                         self.et_status_var.set("Предпросмотр готов (1:1)")
                     except Exception as exc:  # pragma: no cover
                         self.et_status_var.set(f"Ошибка предпросмотра: {exc}")
+                elif event_type == "generated":
+                    self._remember_recent("generated", str(payload))
                 elif event_type == "dm_generated":
                     self._handle_dm_generated(payload)  # type: ignore[arg-type]
                 elif event_type == "dm_printed":
@@ -6805,6 +6896,7 @@ class ConverterGui:
 
         if pages > 0:
             self._last_generated_pdf = actual
+            self._remember_recent("generated", actual)
             # сразу открываем свежий PDF в главном потоке (root.after здесь
             # допустим — мы в главном потоке)
             self.root.after(200, lambda p=actual: _safe_startfile(str(p)))
@@ -6895,6 +6987,8 @@ class ConverterGui:
                 self._log_op(
                     f"Экспорт PNG занял {duration:.1f} сек ({total_codes} кодов)"
                 )
+            if out_dir:
+                self._remember_recent("generated", out_dir)
             self._log_op(f"Экспорт PNG: сохранено {saved} из {total_codes} в {out_dir}")
             messagebox.showinfo(
                 "Экспорт завершён",
@@ -6935,6 +7029,65 @@ class ConverterGui:
         else:
             level = "ok"
         self._append_log(f"\n{status}\n", level)
+        self._show_conversion_report(succeeded, failed, cancelled)
+
+    def _show_conversion_report(self, succeeded: int, failed: int,
+                                cancelled: bool) -> None:
+        """Итоговое окно конвертации: сколько файлов обработано, сколько
+        кодов декодировано и куда сохранён результат."""
+        codes = list(getattr(self, "_last_codes", []) or [])
+        total = len(codes)
+        try:
+            unique = len({full_code_str(c) for c in codes})
+        except Exception:
+            unique = 0
+        out_dir = getattr(self, "last_output_dir", "") or ""
+        title = "Конвертация остановлена" if cancelled else "Конвертация завершена"
+
+        dlg = tk.Toplevel(self.root)
+        dlg.title(title)
+        dlg.transient(self.root)
+        dlg.resizable(False, False)
+        body = ttk.Frame(dlg, padding=18)
+        body.pack(fill="both", expand=True)
+        ttk.Label(body, text=title,
+                  font=("Segoe UI", 11, "bold")).pack(anchor="w")
+        rows = [
+            ("Файлов обработано", str(succeeded + failed)),
+            ("Успешно", str(succeeded)),
+            ("С ошибками", str(failed)),
+            ("Кодов декодировано",
+             f"{total} (уникальных: {unique})" if total else "0"),
+        ]
+        grid = ttk.Frame(body)
+        grid.pack(anchor="w", pady=(10, 0))
+        for r, (label, value) in enumerate(rows):
+            ttk.Label(grid, text=label + ":").grid(
+                row=r, column=0, sticky="w", padx=(0, 12), pady=1)
+            ttk.Label(grid, text=value).grid(row=r, column=1, sticky="w", pady=1)
+        if out_dir:
+            ttk.Label(body, text=f"Куда сохранено: {out_dir}",
+                      foreground="#5a5a5a", wraplength=460,
+                      justify="left").pack(anchor="w", pady=(8, 0))
+        btns = ttk.Frame(body)
+        btns.pack(pady=(14, 0))
+
+        def open_folder() -> None:
+            try:
+                os.startfile(out_dir)  # type: ignore[attr-defined]
+            except Exception:
+                pass
+            dlg.destroy()
+
+        if out_dir and Path(out_dir).is_dir():
+            ttk.Button(btns, text="Открыть папку",
+                       command=open_folder).pack(side="left", padx=4)
+        ttk.Button(btns, text="ОК", command=dlg.destroy).pack(side="left", padx=4)
+        _center_window_over(dlg, self.root)
+        try:
+            dlg.grab_set()
+        except Exception:
+            pass
 
     def _set_controls_running(self, running: bool) -> None:
         normal_state = "disabled" if running else "normal"
@@ -7306,6 +7459,12 @@ class ConverterGui:
                 self._pending_update_version = pver
         except Exception:
             pass
+        # буфер последних файлов
+        for key in ("recent_loaded", "recent_generated"):
+            value = data.get(key)
+            if isinstance(value, list):
+                setattr(self, key,
+                        [p for p in value if isinstance(p, str) and p][:10])
 
         # выбор сканера (сохраняем между запусками)
         try:
@@ -7427,6 +7586,8 @@ class ConverterGui:
             "scanner_port": self.scanner_port_var.get(),
             "pending_update": self._pending_update_path or "",
             "pending_update_version": self._pending_update_version or "",
+            "recent_loaded": list(self.recent_loaded),
+            "recent_generated": list(self.recent_generated),
         }
         try:
             with open(cfg, "w", encoding="utf-8") as fh:
