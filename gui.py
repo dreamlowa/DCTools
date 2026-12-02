@@ -1614,7 +1614,7 @@ class ConverterGui:
         )
 
         # --- Строка: срок годности (аналогично дате производства) ---
-        ttk.Label(data_frame, text="Срок годности:").grid(
+        ttk.Label(data_frame, text="Годен до:").grid(
             row=4, column=0, sticky="e", padx=(0, 8), pady=(0, 8)
         )
         expiry_row = ttk.Frame(data_frame)
@@ -1650,7 +1650,7 @@ class ConverterGui:
         self.dm_expiry_tooltip = _make_tooltip(
             self.dm_expiry_entry,
             "Формат по выбору: ММ.ГГГГ / ММ.ГГ / ДД.ММ.ГГГГ / ДД.ММ.ГГ.\n"
-            "Срок годности может быть любым.",
+            "Годен до может быть любым.",
         )
 
         # --- Строка: партия ---
@@ -2111,10 +2111,8 @@ class ConverterGui:
         ttk.Checkbutton(
             self.et_name_row, text="Жирн.", variable=self.et_bold_name_var,
         ).pack(side="left", padx=(12, 0))
-        ttk.Spinbox(
-            self.et_name_row, from_=2, to=20, increment=0.5, width=4,
-            textvariable=self.et_size_name_var,
-        ).pack(side="left", padx=(8, 0))
+        self._et_build_size_stepper(self.et_name_row, self.et_size_name_var).pack(
+            side="left", padx=(8, 0))
 
         # Дата производства + формат + жирн + размер
         ttk.Label(form, text="Дата производства:").grid(
@@ -2130,13 +2128,11 @@ class ConverterGui:
         ttk.Checkbutton(
             self.et_date_row, text="Жирн.", variable=self.et_bold_date_var,
         ).pack(side="left", padx=(12, 0))
-        ttk.Spinbox(
-            self.et_date_row, from_=2, to=20, increment=0.5, width=4,
-            textvariable=self.et_size_date_var,
-        ).pack(side="left", padx=(8, 0))
+        self._et_build_size_stepper(self.et_date_row, self.et_size_date_var).pack(
+            side="left", padx=(8, 0))
 
-        # Срок годности + формат + жирн + размер
-        ttk.Label(form, text="Срок годности:").grid(
+        # Годен до + формат + жирн + размер
+        ttk.Label(form, text="Годен до:").grid(
             row=3, column=0, sticky="e", padx=(0, 8), pady=(0, 8))
         self.et_expiry_row = ttk.Frame(form)
         self.et_expiry_row.grid(row=3, column=1, columnspan=2, sticky="ew", pady=(0, 8))
@@ -2149,10 +2145,8 @@ class ConverterGui:
         ttk.Checkbutton(
             self.et_expiry_row, text="Жирн.", variable=self.et_bold_expiry_var,
         ).pack(side="left", padx=(12, 0))
-        ttk.Spinbox(
-            self.et_expiry_row, from_=2, to=20, increment=0.5, width=4,
-            textvariable=self.et_size_expiry_var,
-        ).pack(side="left", padx=(8, 0))
+        self._et_build_size_stepper(self.et_expiry_row, self.et_size_expiry_var).pack(
+            side="left", padx=(8, 0))
 
         # Партия + жирн + размер
         ttk.Label(form, text="Партия:").grid(
@@ -2164,10 +2158,8 @@ class ConverterGui:
         ttk.Checkbutton(
             self.et_batch_row, text="Жирн.", variable=self.et_bold_batch_var,
         ).pack(side="left", padx=(12, 0))
-        ttk.Spinbox(
-            self.et_batch_row, from_=2, to=20, increment=0.5, width=4,
-            textvariable=self.et_size_batch_var,
-        ).pack(side="left", padx=(8, 0))
+        self._et_build_size_stepper(self.et_batch_row, self.et_size_batch_var).pack(
+            side="left", padx=(8, 0))
 
         # Размер этикетки (пока только 30×20)
         ttk.Label(form, text="Размер этикетки (мм):").grid(
@@ -2205,8 +2197,13 @@ class ConverterGui:
         ttk.Label(et_right, text="Предпросмотр:").grid(row=0, column=0, sticky="w", pady=(0, 6))
         self.et_preview_canvas = tk.Canvas(
             et_right, bg="#ffffff", highlightthickness=1,
-            highlightbackground="#cccccc", width=320, height=480)
+            highlightbackground="#cccccc", width=360, height=320)
         self.et_preview_canvas.grid(row=1, column=0, sticky="nsew")
+        # пометка реального размера и масштаба под канвасом
+        self.et_scale_var = tk.StringVar(value="")
+        ttk.Label(
+            et_right, textvariable=self.et_scale_var, foreground="#666666",
+        ).grid(row=2, column=0, sticky="w", pady=(4, 0))
 
         # --- Живой предпросмотр: перерисовка при изменении любых полей ---
         def _ref(_e=None) -> None:
@@ -2274,6 +2271,9 @@ class ConverterGui:
         # после отрисовки всех элементов подгоняем размер окна под содержимое,
         # чтобы ни нижняя, ни правая граница не обрезали контент
         self.root.after(50, self._fit_window)
+        # ошибки/предупреждения со всех вкладок теперь автоматически пишутся
+        # в «Журнал» — централизованный перехват messagebox
+        self._install_messagebox_log_hook()
 
     def _fit_window(self) -> None:
         """Автоматически подстраивает размер окна, чтобы весь контент
@@ -4385,7 +4385,7 @@ class ConverterGui:
                     if show_date and production_date:
                         lines.append(f"Дата производства: {production_date}")
                     if show_expiry and expiry:
-                        lines.append(f"Срок годности: {expiry}")
+                        lines.append(f"Годен до: {expiry}")
                     if show_batch and batch:
                         lines.append(f"Партия: {batch}")
                     if name:
@@ -4537,7 +4537,7 @@ class ConverterGui:
             line(f"Дата производства: {self.dm_date_var.get().strip()}", bold=self.dm_bold_date_var.get())
             ty += mini + 2
         if self.dm_show_expiry_var.get() and self.dm_expiry_var.get().strip():
-            line(f"Срок годности: {self.dm_expiry_var.get().strip()}", bold=self.dm_bold_expiry_var.get())
+            line(f"Годен до: {self.dm_expiry_var.get().strip()}", bold=self.dm_bold_expiry_var.get())
             ty += mini + 2
         if self.dm_show_batch_var.get() and self.dm_batch_var.get().strip():
             line(f"Партия: {self.dm_batch_var.get().strip()}", bold=self.dm_bold_batch_var.get())
@@ -5131,6 +5131,35 @@ class ConverterGui:
             parts.append(best[1])
         return "\n".join(parts)
 
+    def _et_build_size_stepper(self, parent, var) -> ttk.Frame:
+        """Строит компактный степпер размера шрифта: поле + видимые стрелки.
+
+        Возвращает фрейм. Значение (высота шрифта в пунктах) показывается в
+        поле, а кнопки «▲»/«▼» увеличивают/уменьшают его на 0.5 в пределах
+        2–20. Любое изменение запускает живой предпросмотр."""
+        # убираем поле из степпера родителя (var без родительского entry)
+        st = ttk.Frame(parent)
+        field = ttk.Entry(st, textvariable=var, width=4, justify="center")
+        field.pack(side="left", ipady=1)
+        arrows = ttk.Frame(st)
+        arrows.pack(side="left", padx=(2, 0))
+
+        def _step(delta: float) -> None:
+            try:
+                cur = float(var.get())
+            except (ValueError, TypeError):
+                cur = 10.0
+            new = round((cur + delta) * 2) / 2  # шаг 0.5
+            new = max(2.0, min(20.0, new))
+            var.set(str(new))
+            self._schedule_et_preview()
+
+        tk.Button(arrows, text="▲", command=lambda: _step(0.5),
+                  width=2, relief="flat", bd=1, padx=0, pady=0).pack(side="top")
+        tk.Button(arrows, text="▼", command=lambda: _step(-0.5),
+                  width=2, relief="flat", bd=1, padx=0, pady=0).pack(side="top")
+        return st
+
     def _et_format_date(self, entry: "ttk.Entry", fmt_var: object) -> None:
         """Форматирует поле даты по маске: только цифры + автоподстановка точек.
 
@@ -5328,9 +5357,20 @@ class ConverterGui:
         self.et_preview_btn.configure(state="disabled")
         self._et_preview_busy = True
 
-        # замер канваса в главном потоке
-        canvas_w = max(self.et_preview_canvas.winfo_width(), 200)
-        canvas_h = max(self.et_preview_canvas.winfo_height(), 300)
+        # реальный (физический) размер этикетки в мм — из выбранного размера
+        try:
+            size_w, size_h = self._parse_label_size(self.et_size_var.get())
+        except ValueError:
+            size_w, size_h = 30.0, 20.0
+        # dpi экрана: при 96 dpi 1 px == 1 pt; 1 мм = dpi/25.4 px
+        try:
+            dpi = self.root.winfo_fpixels("1i")
+        except Exception:
+            dpi = 96.0
+        mm_to_px = dpi / 25.4
+        # фактический отрисовываемый размер в пикселях = реальный размер этикетки
+        real_w = max(int(round(size_w * mm_to_px)), 40)
+        real_h = max(int(round(size_h * mm_to_px)), 40)
 
         def work() -> None:
             png = Path(__import__("tempfile").gettempdir()) / "gigatool" / "et_preview.png"
@@ -5345,15 +5385,25 @@ class ConverterGui:
                     return
                 from PIL import Image
                 img = Image.open(str(png))
-                # уменьшаем до размеров канваса с сохранением пропорций
-                scale = min(canvas_w / img.width, canvas_h / img.height)
-                scale = min(scale, 1.0)
-                nw = max(int(img.width * scale), 40)
-                nh = max(int(img.height * scale), 40)
-                img = img.resize((nw, nh), Image.LANCZOS)
-                self.events.put(("et_preview_done", {"png": str(png), "sized": (nw, nh)}))
+                # 1:1: показываем в реальном физическом размере (30×20мм и т.п.)
+                # вместо вписывания в канвас — этикетка будет как после печати
+                nw, nh = real_w, real_h
+                if (nw, nh) != img.size:
+                    img = img.resize((nw, nh), Image.LANCZOS)
+                self.events.put(("et_preview_done",
+                                 {"png": str(png), "sized": (nw, nh),
+                                  "real_mm": (size_w, size_h),
+                                  "mm_per_px": 1.0 / mm_to_px}))
             except Exception as exc:
                 self.events.put(("et_preview_done", {"error": f"Ошибка: {exc}"}))
+            finally:
+                # сбрасываем флаг busy при ЛЮБОМ исходе, иначе live-предпросмотр
+                # «зависнет» после кнопки и перестанет обновляться
+                self._et_preview_busy = False
+                try:
+                    self.root.after(0, lambda: self.et_preview_btn.configure(state="normal"))
+                except Exception:
+                    pass
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -5832,7 +5882,19 @@ class ConverterGui:
                         y = max((ch - nh) // 2, 0)
                         self.et_preview_canvas.create_image(
                             x, y, image=img, anchor="nw")
-                        self.et_status_var.set("Предпросмотр готов")
+                        # реальный размер этикетки на экране (1:1 печатный размер)
+                        rmw, rmh = payload.get("real_mm", (None, None))
+                        if rmw is not None and rmh is not None:
+                            try:
+                                rw = int(round(rmw * 25.4 / 96.0))
+                                rh = int(round(rmh * 25.4 / 96.0))
+                                self.et_scale_var.set(
+                                    f"Реальный размер: {rmw:g}×{rmh:g} мм "
+                                    f"(на экране ≈ {rw}×{rh} px @96dpi)")
+                            except Exception:
+                                self.et_scale_var.set(
+                                    f"Реальный размер: {rmw:g}×{rmh:g} мм")
+                        self.et_status_var.set("Предпросмотр готов (1:1)")
                     except Exception as exc:  # pragma: no cover
                         self.et_status_var.set(f"Ошибка предпросмотра: {exc}")
                 elif event_type == "dm_generated":
@@ -6076,6 +6138,39 @@ class ConverterGui:
             log.configure(state="disabled")
         except tk.TclError:
             pass
+
+    def _install_messagebox_log_hook(self) -> None:
+        """Перехватывает showinfo/showwarning/showerror, чтобы каждое
+        сообщение автоматически попадало и во вкладку «Журнал»."""
+        if getattr(self, "_mb_hook_done", False):
+            return
+        self._mb_hook_done = True
+        import tkinter.messagebox as _mb
+        app = self
+
+        def _wrap(fn, kind: str):
+            def wrapped(*args, **kwargs):
+                title = ""
+                text = ""
+                strs = [a for a in args if isinstance(a, str)]
+                if strs:
+                    title = strs[0]
+                    text = strs[-1] if len(strs) > 1 else ""
+                if not text and "message" in kwargs:
+                    text = kwargs["message"]
+                if not title and "title" in kwargs:
+                    title = kwargs["title"]
+                if text:
+                    try:
+                        app._global_log(f"[{kind}] {title}: {text}")
+                    except Exception:
+                        pass
+                return fn(*args, **kwargs)
+            return wrapped
+
+        _mb.showinfo = _wrap(_mb.showinfo, "Инфо")
+        _mb.showwarning = _wrap(_mb.showwarning, "Внимание")
+        _mb.showerror = _wrap(_mb.showerror, "Ошибка")
 
     def _clear_global_log(self) -> None:
         """Очищает содержимое вкладки «Журнал»."""
@@ -6678,7 +6773,7 @@ class ConverterGui:
             f"Всего кодов: {total_codes}",
             f"Наименование: {self.dm_name_var.get().strip()}",
             f"Дата производства: {self.dm_date_var.get().strip()}",
-            f"Срок годности: {self.dm_expiry_var.get().strip()}",
+            f"Годен до: {self.dm_expiry_var.get().strip()}",
             f"Партия: {self.dm_batch_var.get().strip()}",
             f"Размер этикетки: {self.dm_label_size_var.get().strip()}",
             f"Путь к PDF: {str(default_pdf) if default_pdf else '—'}",
@@ -7040,14 +7135,24 @@ class ConverterGui:
 
 
 def _global_excepthook(exc_type, exc_value, exc_tb) -> None:
-    """Глобальный перехват необработанных исключений: пишет в лог-файл и
-    показывает окно с ошибкой и кнопкой «Скопировать»."""
+    """Глобальный перехват необработанных исключений: пишет в лог-файл и во
+    вкладку «Журнал», показывает окно с ошибкой и кнопкой «Скопировать»."""
     import traceback as _tb
     import tkinter as _tk
     text = "".join(_tb.format_exception(exc_type, exc_value, exc_tb))
     try:
         with open(log_file_path(), "a", encoding="utf-8") as _fh:
             _fh.write("\n===== НЕОБРАБОТАННАЯ ОШИБКА =====\n" + text + "\n")
+    except Exception:
+        pass
+    # добавляем строку во вкладку «Журнал», если GUI уже существует
+    try:
+        _app = _active_app()
+        if _app is not None:
+            _app.root.after(
+                0,
+                lambda: _app._global_log(
+                    "\n===== НЕОБРАБОТАННАЯ ОШИБКА =====\n" + text))
     except Exception:
         pass
     try:
@@ -7082,6 +7187,15 @@ def _global_excepthook(exc_type, exc_value, exc_tb) -> None:
     _tk.Button(btns, text="Закрыть", command=top.destroy).pack(side="left", padx=6)
     win_tk.deiconify()
 
+_APP_INSTANCE: "ConverterGui | None" = None
+
+
+def _active_app() -> "ConverterGui | None":
+    """Возвращает активный экземпляр GUI (для записи во вкладку «Журнал» из
+    глобального обработчика ошибок). Может быть None до создания окна."""
+    return _APP_INSTANCE
+
+
 def run_gui() -> None:
     import sys as _sys
     _sys.excepthook = _global_excepthook
@@ -7092,4 +7206,6 @@ def run_gui() -> None:
     except Exception:
         root = tk.Tk()
     app = ConverterGui(root)
+    global _APP_INSTANCE
+    _APP_INSTANCE = app
     root.mainloop()

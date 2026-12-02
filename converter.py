@@ -900,7 +900,7 @@ def build_label_page(
         if show_date and production_date:
             bottom_lines.append(f"Дата производства: {production_date}")
         if show_expiry and expiry:
-            bottom_lines.append(f"Срок годности: {expiry}")
+            bottom_lines.append(f"Годен до: {expiry}")
         if show_batch and batch:
             bottom_lines.append(f"Партия: {batch}")
         if show_code:
@@ -942,7 +942,7 @@ def build_label_page(
         for ln in other_lines:
             if ln.startswith("Дата производства:"):
                 date_lines.append(ln)
-            elif ln.startswith("Срок годности:"):
+            elif ln.startswith("Срок годности:") or ln.startswith("Годен до:"):
                 expiry_lines.append(ln)
             elif ln.startswith("Партия:"):
                 batch_lines.append(ln)
@@ -1411,7 +1411,7 @@ def generate_ean_label_pdf(
       - текстовый GTIN под штрих-кодом (опционально);
       - наименование (опционально);
       - «Дата производства: <дата>» (если задана);
-      - «Срок годности: <дата>» (если задан);
+      - «Годен до: <дата>» (если задан);
       - «Партия: <партия>» (если задана).
     Поддерживаются начертание (жирное) и размер шрифта для полей.
     Все элементы центрируются по горизонтали и сбалансированы по вертикали.
@@ -1436,12 +1436,37 @@ def generate_ean_label_pdf(
         w_pt = label_w_mm * MM_PT
         h_pt = label_h_mm * MM_PT
 
-        # пунктирная обводка границы этикетки
+        # закруглённая обводка границы этикетки (как у реальной термоэтикетки)
         try:
-            page.draw_rect(
-                pymupdf.Rect(0.2, 0.2, w_pt - 0.2, h_pt - 0.2),
-                color=(0.6, 0.6, 0.6), width=0.4, dashes="[2 2] 0", fill=None,
-            )
+            radius = min(w_pt, h_pt) * 0.08
+            r = max(radius, 1.5)
+            x0, y0 = 0.2, 0.2
+            x1, y1 = w_pt - 0.2, h_pt - 0.2
+            k = 0.5523  # коэф. Безье для четверти окружности
+
+            def _l(p0, p1):
+                page.draw_line(p0, p1, color=(0.55, 0.55, 0.55), width=0.4)
+
+            def _arc(c, p0, p1):
+                # дуга Безье четверти окружности с центром c от p0 до p1
+                ax, ay = p0[0] - c[0], p0[1] - c[1]
+                bx, by = p1[0] - c[0], p1[1] - c[1]
+                c1 = (p0[0] - ax * k, p0[1] - ay * k)
+                c2 = (p1[0] - bx * k, p1[1] - by * k)
+                page.draw_bezier(p0, c1, c2, p1,
+                                 color=(0.55, 0.55, 0.55), width=0.4,
+                                 fill=None, closePath=False)
+
+            # четыре прямые стороны между скруглениями
+            _l((x0 + r, y0), (x1 - r, y0))   # верх
+            _l((x1, y0 + r), (x1, y1 - r))   # право
+            _l((x1 - r, y1), (x0 + r, y1))   # низ
+            _l((x0, y1 - r), (x0, y0 + r))   # лево
+            # четыре скруглённых угла (четверти окружностей)
+            _arc((x0, y0), (x0 + r, y0), (x0, y0 + r))          # верх.лев
+            _arc((x1, y0), (x1 - r, y0), (x1, y0 + r))          # верх.прав
+            _arc((x1, y1), (x1 - r, y1), (x1, y1 - r))          # низ.прав
+            _arc((x0, y1), (x0 + r, y1), (x0, y1 - r))          # низ.лев
         except Exception:
             pass
 
@@ -1539,7 +1564,7 @@ def generate_ean_label_pdf(
             return fs
 
         date_texts = [f"Дата производства: {production_date}"] if production_date else []
-        expiry_texts = [f"Срок годности: {expiry}"] if expiry else []
+        expiry_texts = [f"Годен до: {expiry}"] if expiry else []
         batch_texts = [f"Партия: {batch}"] if batch else []
         # подпись даты и срока на этойкетке могут быть длинными — подбираем шрифт
         date_fs = size_date or _fit_fs(date_texts, 6.0)
