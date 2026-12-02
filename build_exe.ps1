@@ -92,7 +92,11 @@ Write-Host "EXE created: $ProjectDirectory\dist\DCTools.exe"
 # Проверяем, что собранный EXE действительно несёт версию из version.py:
 # иначе легко залить в релиз старый/чужой бинарник.
 $expected = (Select-String -Path "$ProjectDirectory\version.py" -Pattern 'APP_VERSION\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
-$actual = (Get-Item "$ProjectDirectory\dist\DCTools.exe").VersionInfo.ProductVersion
+$actual = & $Python "$ProjectDirectory\tools\exe_version.py" "$ProjectDirectory\dist\DCTools.exe"
+if ($LASTEXITCODE -ne 0) {
+    throw "Не удалось прочитать версию собранного EXE"
+}
+$actual = ([string]($actual | Select-Object -First 1)).Trim()
 if ($actual -ne $expected) {
     throw "Версия EXE ($actual) не совпадает с version.py ($expected). Пересоберите с --clean."
 }
