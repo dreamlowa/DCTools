@@ -431,7 +431,7 @@ class ConverterGui:
         self.et_size_expiry_var = tk.StringVar(value="5")
         self.et_size_batch_var = tk.StringVar(value="5")
         self.et_heading_var = tk.StringVar()
-        self.et_zoom_var = tk.BooleanVar(value=True)
+        self.et_zoom_var = tk.BooleanVar(value=False)
         self._et_preview_image: object | None = None
 
         # видимость вкладок (галочки в меню «Вид»)
@@ -667,22 +667,77 @@ class ConverterGui:
         threading.Thread(target=work, daemon=True).start()
 
     def _ask_update(self, update: dict) -> None:
-        """Спрашивает пользователя, обновить ли программу. Только после
-        подтверждения запускает загрузку новой версии."""
+        """Спрашивает пользователя об обновлении: показывает текущую и новую
+        версию, список изменений. После подтверждения открывает окно установки."""
         version = update.get("version", "?")
-        notes = update.get("notes")
-        text = (f"Доступна новая версия v{version}."
-                + (f"\n\nЧто нового:\n{notes}" if notes else "")
-                + "\n\nОбновить программу?")
-        answer = messagebox.askyesno("Обновление", text)
-        if not answer:
+        notes = (update.get("notes") or "").strip()
+        text = f"Доступна новая версия v{version} (у вас v{APP_VERSION})."
+        if notes:
+            text += f"\n\nЧто нового:\n{notes}"
+        text += ("\n\nОбновить сейчас? Программа закроется, установит новую "
+                 "версию и запустится заново автоматически.")
+        if not messagebox.askyesno("Обновление", text):
             return
-        err = run_self_update(update["url"])
-        if err:
-            messagebox.showerror("Обновление", err)
-            return
-        # закрываем окно через небольшую паузу, чтобы сообщение успело отобразиться
-        self.root.after(600, self._close_for_update)
+        self._show_update_progress(version, notes, update.get("url", ""))
+
+    def _show_update_progress(self, version: str, notes: str, url: str) -> None:
+        """Окно с индикатором установки: что ставится и что нового. После
+        запуска helper-а приложение закрывается, helper подменяет EXE и
+        перезапускает его уже новой версией."""
+        dlg = tk.Toplevel(self.root)
+        dlg.title("Обновление")
+        dlg.transient(self.root)
+        dlg.resizable(False, False)
+        dlg.protocol("WM_DELETE_WINDOW", lambda: None)  # нельзя прервать установку
+        body = ttk.Frame(dlg, padding=18)
+        body.pack(fill="both", expand=True)
+        ttk.Label(body, text=f"Устанавливается версия v{version}",
+                  font=("Segoe UI", 11, "bold")).pack(anchor="w")
+        ttk.Label(body, text=f"Текущая версия: v{APP_VERSION}",
+                  foreground="#5a5a5a").pack(anchor="w", pady=(2, 0))
+        if notes:
+            ttk.Label(body, text=notes, foreground="#5a5a5a", justify="left",
+                      wraplength=460).pack(anchor="w", pady=(10, 0))
+        bar = ttk.Progressbar(body, mode="indeterminate", length=460)
+        bar.pack(fill="x", pady=(14, 6))
+        bar.start(12)
+        status = ttk.Label(body, text="Скачивается и устанавливается обновление…",
+                           foreground="#5a5a5a")
+        status.pack(anchor="w")
+        dlg.update_idletasks()
+        try:
+            rx, ry = self.root.winfo_rootx(), self.root.winfo_rooty()
+            rw, rh = self.root.winfo_width(), self.root.winfo_height()
+            w, h = dlg.winfo_reqwidth(), dlg.winfo_reqheight()
+            dlg.geometry(f"+{rx + max(0, (rw - w) // 2)}"
+                         f"+{ry + max(0, (rh - h) // 3)}")
+        except Exception:
+            pass
+        self._global_log(f"Обновление: устанавливается v{version}", "info")
+
+        def finish(err: str) -> None:
+            bar.stop()
+            if err:
+                dlg.destroy()
+                self._global_log(f"Обновление: {err}", "error")
+                messagebox.showerror("Обновление", err)
+                return
+            status.configure(text="Готово. Перезапуск программы…")
+            self._global_log(f"Обновление v{version}: установка запущена, "
+                             "перезапуск приложения", "ok")
+            dlg.after(900, lambda: (dlg.destroy(), self._close_for_update()))
+
+        def work() -> None:
+            try:
+                err = run_self_update(url)
+            except Exception as exc:
+                err = f"Не удалось установить обновление: {exc}"
+            try:
+                self.root.after(0, lambda: finish(err))
+            except Exception:
+                pass  # окно уже закрыто — обновление всё равно запущено
+
+        threading.Thread(target=work, daemon=True).start()
 
     def _close_for_update(self) -> None:
         try:
@@ -2166,24 +2221,25 @@ class ConverterGui:
         form.grid(row=0, column=0, sticky="ew", pady=(0, 10))
         form.columnconfigure(1, weight=1)
 
-        # GTIN (EAN-13) — необязательный
-        ttk.Label(form, text="GTIN (EAN-13):").grid(
+        # GTIN (GS1) — необязательный. Поле и подсказка живут в одной ячейке,
+        # поэтому длинный текст не сдвигает вёрстку вправо
+        ttk.Label(form, text="GTIN (GS1):").grid(
             row=0, column=0, sticky="e", padx=(0, 8), pady=(0, 8))
-        self.et_gtin_entry = ttk.Entry(form, textvariable=self.et_gtin_var, width=22)
-        self.et_gtin_entry.grid(row=0, column=1, sticky="w", pady=(0, 8))
+        gtin_cell = ttk.Frame(form)
+        gtin_cell.grid(row=0, column=1, columnspan=2, sticky="ew", pady=(0, 8))
+        gtin_top = ttk.Frame(gtin_cell)
+        gtin_top.pack(fill="x")
+        self.et_gtin_entry = ttk.Entry(gtin_top, textvariable=self.et_gtin_var, width=16)
+        self.et_gtin_entry.pack(side="left")
         ttk.Checkbutton(
-            form, text="Штрих-код", variable=self.et_show_gtin_var,
-        ).grid(row=0, column=2, padx=(8, 0), pady=(0, 8))
-        # инлайн-подсказка об ошибке GTIN (справа от поля)
-        self.et_gtin_error_var = tk.StringVar(value="")
-        ttk.Label(
-            form, textvariable=self.et_gtin_error_var, foreground="#c62828",
-        ).grid(row=0, column=3, sticky="w", padx=(10, 0), pady=(0, 8))
-        # пояснение соответствия: какому EAN-13 соответствует введённый GTIN
-        self.et_gtin_ok_var = tk.StringVar(value="")
-        ttk.Label(
-            form, textvariable=self.et_gtin_ok_var, foreground="#1a7f37",
-        ).grid(row=1, column=1, columnspan=3, sticky="w", pady=(0, 6))
+            gtin_top, text="Штрих-код", variable=self.et_show_gtin_var,
+        ).pack(side="left", padx=(8, 0))
+        # подсказка СРАЗУ ПОД строкой: ошибка — красным, соответствие — зелёным
+        self.et_gtin_hint_var = tk.StringVar(value="")
+        self.et_gtin_hint_label = ttk.Label(
+            gtin_cell, textvariable=self.et_gtin_hint_var, foreground="#1a7f37",
+        )
+        self.et_gtin_hint_label.pack(anchor="w", pady=(2, 0))
 
         # Наименование
         ttk.Label(form, text="Наименование:").grid(
@@ -2260,26 +2316,12 @@ class ConverterGui:
         # Размер этикетки (пока только 30×20)
         ttk.Label(form, text="Размер этикетки (мм):").grid(
             row=5, column=0, sticky="e", padx=(0, 8), pady=(0, 8))
+        # стрелка выпадающего списка рисуется самим ttk.Combobox (тема vista),
+        # поэтому никаких накладных кнопок не нужно — выглядит как родная
         self.et_size_combo = ttk.Combobox(
             form, textvariable=self.et_size_var,
             values=("30 × 20", "25 × 25"), state="readonly", width=16)
         self.et_size_combo.grid(row=5, column=1, sticky="w", pady=(0, 8))
-
-        def _post_size_list(_e=None) -> None:
-            """Открывает выпадающий список размеров (стрелка внутри поля)."""
-            try:
-                self.et_size_combo.tk.call(
-                    "ttk::combobox::Post", self.et_size_combo._w)
-            except Exception:
-                pass
-
-        # стрелка нарисована ВНУТРИ поля — у правого края, как у обычного списка
-        self._et_size_arrow = tk.Label(
-            self.et_size_combo, text="▼", cursor="hand2",
-            bd=0, padx=3, pady=0, bg="#ffffff", fg="#444444",
-        )
-        self._et_size_arrow.place(relx=1.0, rely=0.5, anchor="e", x=-1)
-        self._et_size_arrow.bind("<Button-1>", _post_size_list)
 
         ttk.Label(
             et_left,
@@ -5377,8 +5419,15 @@ class ConverterGui:
         kind = kinds.get(len(digits))
         if kind is None:
             return "", "", "не соответствует коду: нужно 8, 12, 13 или 14 цифр"
-        if cls._gs1_check_digit(digits[:-1]) != int(digits[-1]):
-            return "", "", "не соответствует коду: неверная контрольная цифра"
+        # контрольная цифра неверна — исправляем её автоматически, чтобы номер
+        # можно было напечатать, и сообщаем об исправлении в подсказке
+        corrected_note = ""
+        expected = cls._gs1_check_digit(digits[:-1])
+        if expected != int(digits[-1]):
+            entered = digits
+            digits = digits[:-1] + str(expected)
+            corrected_note = (f"; контрольная цифра исправлена: "
+                              f"{entered[-1]} → {digits[-1]}")
         if len(digits) == 13:
             gtin13 = digits
         elif len(digits) == 8:
@@ -5395,6 +5444,7 @@ class ConverterGui:
         message = f"{kind} {digits}"
         if gtin13 != digits:
             message += f" = GTIN-13 (EAN-13) {gtin13}"
+        message += corrected_note
         return gtin13, message, ""
 
     def _et_gtin_input(self, *_args) -> None:
@@ -5413,15 +5463,14 @@ class ConverterGui:
                 self.et_gtin_var.set(digits)
             gtin13, message, error = self._et_gtin_parse(digits)
             if not digits:
-                self.et_gtin_error_var.set("")
-                self.et_gtin_ok_var.set("")
+                self.et_gtin_hint_var.set("")
             elif error:
                 # error уже начинается с «не соответствует…» — только капитализация
-                self.et_gtin_error_var.set(error[0].upper() + error[1:])
-                self.et_gtin_ok_var.set("")
+                self.et_gtin_hint_var.set(error[0].upper() + error[1:])
+                self.et_gtin_hint_label.configure(foreground="#c62828")
             else:
-                self.et_gtin_error_var.set("")
-                self.et_gtin_ok_var.set(message)
+                self.et_gtin_hint_var.set(message)
+                self.et_gtin_hint_label.configure(foreground="#1a7f37")
         finally:
             self._et_gtin_guard = False
         self._schedule_et_preview()
@@ -5785,10 +5834,11 @@ class ConverterGui:
     def _et_open_preview_window(self) -> None:
         """Открывает предпросмотр этикетки в отдельном окне (увеличенный).
 
-        Заменил ручной «Предпросмотр»: живой предпросмотр на вкладке
-        обновляется сам, а отдельное окно удобно, чтобы разглядеть мелкий
-        текст на маленькой этикетке (25×25 и т.п.)."""
+        PDF-страница рендерится сразу в нужном масштабе, а не растягивается
+        растровый PNG — поэтому текст и линии остаются резкими (эффект
+        векторного качества) при любом увеличении."""
         import tempfile
+        from converter import generate_ean_label_pdf
         params = self._et_collect()
         if params is None:
             return
@@ -5797,22 +5847,40 @@ class ConverterGui:
         except ValueError:
             messagebox.showerror("Этикетка", "Выберите корректный размер этикетки")
             return
-        png = Path(tempfile.gettempdir()) / "gigatool" / "et_preview_window.png"
-        err = self._et_render_to_png(png)
-        if err:
-            messagebox.showerror("Этикетка", err)
+        tmp_pdf = Path(tempfile.gettempdir()) / "dctools_et_window.pdf"
+        if tmp_pdf.exists():
+            tmp_pdf.unlink()
+        pages, err, saved = generate_ean_label_pdf(
+            tmp_pdf,
+            label_w_mm=size_w, label_h_mm=size_h,
+            gtin=params["gtin"], name=params["name"],
+            production_date=params["production_date"], expiry=params["expiry"],
+            batch=params["batch"], heading=params["heading"],
+            bold_name=params["bold_name"], bold_date=params["bold_date"],
+            bold_expiry=params["bold_expiry"], bold_batch=params["bold_batch"],
+            size_name=params["size_name"], size_date=params["size_date"],
+            size_expiry=params["size_expiry"], size_batch=params["size_batch"],
+            show_barcode=params["show_barcode"],
+            draw_border=True,  # рамка только в предпросмотре
+        )
+        if err or pages == 0:
+            messagebox.showerror("Этикетка", err or "Не удалось построить этикетку")
             return
-        from PIL import Image, ImageTk
+        import fitz
+        with fitz.open(str(saved)) as doc:
+            page = doc[0]
+            # рендер сразу в конечном разрешении: до 760 px по большей стороне
+            zoom = min(760.0 / page.rect.width, 760.0 / page.rect.height)
+            zoom = max(zoom, 1.0)
+            pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), alpha=False)
+            png = Path(tempfile.gettempdir()) / "gigatool" / "et_preview_window.png"
+            png.parent.mkdir(parents=True, exist_ok=True)
+            pix.save(str(png))
+        from PIL import ImageTk
         win = tk.Toplevel(self.root)
         win.title("Предпросмотр этикетки")
         win.transient(self.root)
-        img = Image.open(str(png))
-        # увеличиваем для читаемости (не мельче 1:1, не крупнее 700 px)
-        scale = min(700 / img.width, 700 / img.height)
-        scale = max(1.0, min(scale, 8.0))
-        nw = max(int(img.width * scale), 40)
-        nh = max(int(img.height * scale), 40)
-        photo = ImageTk.PhotoImage(img.resize((nw, nh), Image.LANCZOS))
+        photo = ImageTk.PhotoImage(file=str(png))
         holder = tk.Label(win, image=photo, bg="#ffffff", bd=1, relief="solid")
         holder.image = photo  # держим ссылку, иначе изображение исчезнет
         holder.pack(padx=12, pady=(12, 6))
