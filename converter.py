@@ -1193,14 +1193,19 @@ def generate_label_pdf(
     while save_path.exists():
         save_path = output_pdf.with_stem(f"{output_pdf.stem}_{n}")
         n += 1
+    try:
+        # субсеттинг шрифтов: иначе в PDF попадает весь шрифт (~1 МБ на файл)
+        doc.subset_fonts()
+    except Exception:
+        pass
+    try:
+        doc.save(str(save_path), deflate_images=True, deflate_fonts=True)
+    except Exception as exc:
+        return 0, f"Не удалось сохранить PDF: {exc}", output_pdf
+
     save_note = ""
     if save_path != output_pdf:
         save_note = f"\nФайл уже существовал. Сохранено как: {save_path.name}"
-
-    try:
-        doc.save(str(save_path))
-    except Exception as exc:
-        return 0, f"Не удалось сохранить PDF: {exc}", output_pdf
 
     if skipped:
         detail = "\n".join(skipped)
@@ -1518,7 +1523,7 @@ def generate_ean_label_pdf(
                     png_path = Path(td) / "ean.png"
                     try:
                         proc = subprocess.run(
-                            [str(zint_exe), "-b", "EANX", "--scale=2",
+                            [str(zint_exe), "-b", "EANX", "--scale=6",
                              "-d", gtin_norm, "-o", str(png_path)],
                             capture_output=True, text=True, timeout=15,
                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
@@ -1714,7 +1719,13 @@ def generate_ean_label_pdf(
         save_path = output_pdf.with_stem(f"{output_pdf.stem}_{n}")
         n += 1
     try:
-        doc.save(str(save_path))
+        # субсеттинг шрифтов: иначе в PDF попадает весь шрифт (~1 МБ на файл)
+        doc.subset_fonts()
+    except Exception:
+        pass
+    try:
+        # сжатие картинки штрихкода: без него PDF раздувается в сотни раз
+        doc.save(str(save_path), deflate_images=True, deflate_fonts=True)
     except Exception as exc:
         return 0, f"Не удалось сохранить PDF: {exc}", output_pdf
     return 1, "", save_path
@@ -1778,7 +1789,9 @@ def choose_printer_windows() -> tuple[str, str]:
         pd.lStructSize = ctypes.sizeof(PRINTDLGW)
         pd.Flags = 0x00000008 | 0x00040000  # PD_NOPAGENUMS | PD_USEDEVMODECOPIESANDCOLLATE
         comdlg32 = ctypes.windll.comdlg32
+        comdlg32.PrintDlgW.argtypes = [ctypes.POINTER(PRINTDLGW)]
         comdlg32.PrintDlgW.restype = wintypes.BOOL
+        comdlg32.CommDlgExtendedError.restype = wintypes.DWORD
         if not comdlg32.PrintDlgW(ctypes.byref(pd)):
             ext = comdlg32.CommDlgExtendedError()
             if ext:
@@ -1786,8 +1799,16 @@ def choose_printer_windows() -> tuple[str, str]:
             return "", ""  # нажата «Отмена»
 
         kernel32 = ctypes.windll.kernel32
+        # 64-битные handle нельзя отдавать в аргумент по умолчанию (c_int):
+        # иначе Python падает с OverflowError «int too long to convert»
+        kernel32.GlobalSize.argtypes = [ctypes.c_void_p]
         kernel32.GlobalSize.restype = ctypes.c_size_t
+        kernel32.GlobalLock.argtypes = [ctypes.c_void_p]
         kernel32.GlobalLock.restype = ctypes.c_void_p
+        kernel32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+        kernel32.GlobalUnlock.restype = wintypes.BOOL
+        kernel32.GlobalFree.argtypes = [ctypes.c_void_p]
+        kernel32.GlobalFree.restype = ctypes.c_void_p
         printer = ""
         try:
             if pd.hDevNames:
@@ -1820,7 +1841,11 @@ def print_pdf_windows(pdf_path: Path, printer: str | None = None) -> str:
     try:
         if printer:
             import ctypes
+            from ctypes import wintypes
             shell32 = ctypes.windll.shell32
+            shell32.ShellExecuteW.argtypes = [
+                wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR,
+                wintypes.LPCWSTR, wintypes.LPCWSTR, ctypes.c_int]
             shell32.ShellExecuteW.restype = ctypes.c_void_p
             rc = shell32.ShellExecuteW(
                 None, "printto", str(pdf_path), f'"{printer}"', None, 0)

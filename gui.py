@@ -211,6 +211,132 @@ class RoundedButton(tk.Frame):
         return self
 
 
+def _center_window_over(win, parent=None) -> None:
+    """Ставит окно ровно по центру родительского окна (или экрана).
+
+    Общий помощник для всех диалогов и подсказок программы."""
+    try:
+        win.update_idletasks()
+        w = win.winfo_width()
+        h = win.winfo_height()
+        if w <= 1 or h <= 1:
+            w, h = win.winfo_reqwidth(), win.winfo_reqheight()
+        if parent is not None and int(parent.winfo_width()) > 1:
+            px, py = parent.winfo_rootx(), parent.winfo_rooty()
+            pw, ph = parent.winfo_width(), parent.winfo_height()
+        else:
+            sw, sh = win.winfo_screenwidth(), win.winfo_screenheight()
+            px = py = 0
+            pw, ph = sw, sh
+        x = px + max(0, (pw - w) // 2)
+        y = py + max(0, (ph - h) // 2)
+        sw, sh = win.winfo_screenwidth(), win.winfo_screenheight()
+        x = max(0, min(x, sw - w))
+        y = max(0, min(y, sh - h))
+        win.geometry(f"+{int(x)}+{int(y)}")
+    except Exception:
+        pass
+
+
+def _centered_message(root, kind: str, title: str, message: str,
+                      buttons: list[tuple[str, object]]):
+    """Модальное окно сообщения по центру главного окна вместо messagebox.
+
+    kind: info / warning / error / question. Возвращает значение выбранной
+    кнопки; Esc выбирает последнюю кнопку (как «Нет»/«Отмена»)."""
+    win = tk.Toplevel(root)
+    win.withdraw()
+    win.title(title)
+    win.transient(root)
+    win.resizable(False, False)
+    icon, color = {
+        "info": ("ℹ", "#2b6cb0"),
+        "warning": ("⚠", "#b7791f"),
+        "error": ("✖", "#c53030"),
+        "question": ("?", "#2b6cb0"),
+    }.get(kind, ("ℹ", "#2b6cb0"))
+    body = ttk.Frame(win, padding=(18, 14))
+    body.pack(fill="both", expand=True)
+    row = ttk.Frame(body)
+    row.pack(fill="x")
+    ttk.Label(row, text=icon, foreground=color,
+              font=("Segoe UI", 16, "bold")).pack(
+                  side="left", padx=(0, 10), anchor="n")
+    ttk.Label(row, text=message, justify="left",
+              wraplength=440).pack(side="left", anchor="w")
+    btns = ttk.Frame(body)
+    btns.pack(pady=(14, 0))
+    result = {"value": buttons[0][1]}
+
+    def choose(value) -> None:
+        result["value"] = value
+        win.destroy()
+
+    first = None
+    for label, value in buttons:
+        btn = ttk.Button(btns, text=label,
+                         command=lambda v=value: choose(v))
+        btn.pack(side="left", padx=4)
+        if first is None:
+            first = btn
+    win.bind("<Return>", lambda _e: choose(result["value"]))
+    win.bind("<Escape>", lambda _e: choose(
+        buttons[-1][1] if len(buttons) > 1 else buttons[0][1]))
+    _center_window_over(win, root)
+    win.deiconify()
+    if first is not None:
+        first.focus_set()
+    try:
+        win.grab_set()
+    except Exception:
+        pass
+    win.wait_window()
+    return result["value"]
+
+
+_CENTERED_DIALOGS_DONE = False
+
+
+def _install_centered_dialogs(root) -> None:
+    """Подменяет стандартные messagebox на окна, отцентрированные по
+    главному окну программы."""
+    global _CENTERED_DIALOGS_DONE
+    if _CENTERED_DIALOGS_DONE:
+        return
+    _CENTERED_DIALOGS_DONE = True
+    import tkinter.messagebox as _mb
+
+    def _show(kind: str):
+        def show(title=None, message=None, **_kw):
+            _centered_message(root, kind, str(title or ""),
+                              str(message or ""), [("OK", "ok")])
+            return "ok"
+        return show
+
+    def askyesno(title=None, message=None, **_kw):
+        return _centered_message(
+            root, "question", str(title or ""), str(message or ""),
+            [("Да", True), ("Нет", False)]) is True
+
+    def askokcancel(title=None, message=None, **_kw):
+        return _centered_message(
+            root, "question", str(title or ""), str(message or ""),
+            [("OK", True), ("Отмена", False)]) is True
+
+    def askquestion(title=None, message=None, **_kw):
+        chosen = _centered_message(
+            root, "question", str(title or ""), str(message or ""),
+            [("Да", "yes"), ("Нет", "no")])
+        return "yes" if chosen == "yes" else "no"
+
+    _mb.showinfo = _show("info")
+    _mb.showwarning = _show("warning")
+    _mb.showerror = _show("error")
+    _mb.askyesno = askyesno
+    _mb.askokcancel = askokcancel
+    _mb.askquestion = askquestion
+
+
 def _make_tooltip(widget, text: str):
     """Простая подсказка при наведении курсора на виджет:
     маленькое всплывающее окно с текстом появляется с задержкой и
@@ -239,10 +365,9 @@ def _make_tooltip(widget, text: str):
 
     def _show() -> None:
         try:
-            x = widget.winfo_rootx()
-            y = widget.winfo_rooty() + widget.winfo_height() + 4
-            tip.wm_geometry(f"+{x}+{y}")
             tip.deiconify()
+            # подсказка открывается по центру главного окна программы
+            _center_window_over(tip, widget.winfo_toplevel())
         except Exception:
             pass
 
@@ -708,15 +833,7 @@ class ConverterGui:
         status = ttk.Label(body, text="Скачивается и устанавливается обновление…",
                            foreground="#5a5a5a")
         status.pack(anchor="w")
-        dlg.update_idletasks()
-        try:
-            rx, ry = self.root.winfo_rootx(), self.root.winfo_rooty()
-            rw, rh = self.root.winfo_width(), self.root.winfo_height()
-            w, h = dlg.winfo_reqwidth(), dlg.winfo_reqheight()
-            dlg.geometry(f"+{rx + max(0, (rw - w) // 2)}"
-                         f"+{ry + max(0, (rh - h) // 3)}")
-        except Exception:
-            pass
+        _center_window_over(dlg, self.root)
         self._global_log(f"Обновление: устанавливается v{version}", "info")
 
         def finish(err: str) -> None:
@@ -1029,6 +1146,13 @@ class ConverterGui:
         except Exception:
             pass
         self._refresh_tk_colors(win, pal["bg"], pal["fg"], pal["field"])
+        # все диалоги программы открываются ровно по центру главного окна
+        try:
+            top = win.winfo_toplevel()
+            if top is not self.root:
+                _center_window_over(top, self.root)
+        except Exception:
+            pass
         return pal
 
     def _rbtn(self, master, **kwargs) -> "RoundedButton":
@@ -2471,6 +2595,7 @@ class ConverterGui:
         self.root.after(50, self._fit_window)
         # ошибки/предупреждения со всех вкладок теперь автоматически пишутся
         # в «Журнал» — централизованный перехват messagebox
+        _install_centered_dialogs(self.root)
         self._install_messagebox_log_hook()
 
     def _fit_window(self) -> None:
@@ -4436,6 +4561,7 @@ class ConverterGui:
 
         self._preview_win = win
         win.update_idletasks()
+        _center_window_over(win, self.root)
         self._render_full_preview()
 
     def _close_preview(self) -> None:
@@ -5572,18 +5698,7 @@ class ConverterGui:
             win.bind("<Leave>", self._et_gtin_help_leave)
             win.bind("<Button-1>", lambda _e: self._et_gtin_help_hide())
             win.update_idletasks()
-            w = win.winfo_reqwidth()
-            h = win.winfo_reqheight()
-            try:
-                x = self.et_gtin_info.winfo_rootx()
-                y = (self.et_gtin_info.winfo_rooty()
-                     + self.et_gtin_info.winfo_height() + 6)
-            except Exception:
-                x, y = self.root.winfo_pointerxy()
-                y += 8
-            x = max(8, min(x, win.winfo_screenwidth() - w - 8))
-            y = max(8, min(y, win.winfo_screenheight() - h - 8))
-            win.geometry(f"+{int(x)}+{int(y)}")
+            _center_window_over(win, self.root)
             self._et_gtin_help_win = win
         except Exception:
             self._et_gtin_help_win = None
@@ -6102,6 +6217,7 @@ class ConverterGui:
         holder.image = photo  # держим ссылку, иначе изображение исчезнет
         holder.pack(padx=12, pady=(12, 6))
         ttk.Label(win, text=f"Этикетка {size_w:g}×{size_h:g} мм").pack(pady=(0, 10))
+        _center_window_over(win, self.root)
         win.lift()
         win.focus_set()
 
@@ -7847,6 +7963,8 @@ def _global_excepthook(exc_type, exc_value, exc_tb) -> None:
     _lbl = _tk.Label(btns, text="")
     _lbl.pack(side="left", padx=6)
     _tk.Button(btns, text="Закрыть", command=top.destroy).pack(side="left", padx=6)
+    # окно ошибки — по центру главного окна программы
+    _center_window_over(top, root if root is not None else None)
     win_tk.deiconify()
 
 _APP_INSTANCE: "ConverterGui | None" = None
