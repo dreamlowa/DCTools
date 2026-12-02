@@ -1544,7 +1544,10 @@ def generate_ean_label_pdf(
                         image_rect = (png_bytes, code_w, code_h)
 
         # текстовые строки (сверху вниз)
-        rows: list[tuple[str, float, str]] = []
+        # (текст, размер, шрифт, продолжение предыдущей строки)
+        # продолжение = перенос одного поля на вторую строку: такие строки
+        # ставятся плотнее, чем отдельные поля
+        rows: list[tuple[str, float, str, bool]] = []
         # заголовок (наименование категории) — сверху, жирный
         def _row_font(plain_bold: bool) -> str:
             return bold_font if (arialbd and plain_bold) else use_font
@@ -1572,28 +1575,31 @@ def generate_ean_label_pdf(
             fname = _row_font(bold)
             limit = requested or 6.0
             if _tw(text, limit) <= box_w:
-                rows.append((text, limit, fname))
+                rows.append((text, limit, fname, False))
                 return
             fs = _fit_fs([text], limit)
             if _tw(text, fs) <= box_w:
-                rows.append((text, fs, fname))
+                rows.append((text, fs, fname, False))
                 return
-            # перенос на подпись и значение
+            # перенос на подпись и значение: значение — продолжение подписи,
+            # поэтому ставится к ней вплотную (см. компоновку ниже)
             if ": " in text:
                 cap, val = text.split(": ", 1)
                 cap += ":"
-                rows.append((cap, _fit_fs([cap], limit), fname))
-                rows.append((val, _fit_fs([val], limit), fname))
+                rows.append((cap, _fit_fs([cap], limit), fname, False))
+                rows.append((val, _fit_fs([val], limit), fname, True))
             else:
-                rows.append((text, fs, fname))
+                rows.append((text, fs, fname, False))
 
         if heading:
             _add_field(heading, None, True)
         if name:
             base_fs = size_name or 6.0
-            for chunk in _wrap_text(name, base_fs, _tw, box_w):
-                rows.append((chunk, _fit_fs([chunk], base_fs),
-                             _row_font(bool(bold_name))))
+            name_font = _row_font(bool(bold_name))
+            for idx, chunk in enumerate(_wrap_text(name, base_fs, _tw, box_w)):
+                # вторая и следующие строки наименования — продолжение первой
+                rows.append((chunk, _fit_fs([chunk], base_fs), name_font,
+                             idx > 0))
 
         # подписи даты/срока/партии: при нехватке ширины переносятся на две
         # строки, а не уменьшаются до нечитаемого размера
@@ -1625,19 +1631,38 @@ def generate_ean_label_pdf(
         asc0 = _asc(rows[0][1]) if n_rows else 0.0
         desc_last = _desc(rows[-1][1]) if n_rows else 0.0
 
+        def _gaps(line_h: float) -> list[float]:
+            """Расстояние от предыдущей базовой линии до текущей.
+
+            Строка-продолжение (второе значение перенесённого поля) ставится
+            плотнее: интервал считается по метрикам шрифта (подъём + спуск) с
+            небольшим уплотнением, а не как между отдельными полями."""
+            out = [0.0]
+            for i in range(1, n_rows):
+                if rows[i][3]:
+                    tight = (_asc(rows[i - 1][1]) + _desc(rows[i][1])) * 0.9
+                    out.append(min(line_h, tight))
+                else:
+                    out.append(line_h)
+            return out
+
+        def _total(line_h: float) -> tuple[list[float], float]:
+            gaps = _gaps(line_h)
+            return gaps, (asc0 + sum(gaps) + desc_last) if n_rows else 0.0
+
         if image_rect:
             img_data, code_w, code_h = image_rect
             line_h = 8.0
-            all_text_h = n_rows * line_h
-            top_group = code_h + 4 + all_text_h + asc0
+            gaps, all_text_h = _total(line_h)
+            top_group = code_h + 4 + all_text_h
             # если содержимое не влезает по высоте — уменьшаем межстрочный интервал
             while top_group > avail_h and line_h > 4.5:
                 line_h -= 0.5
-                all_text_h = n_rows * line_h
-                top_group = code_h + 4 + all_text_h + asc0
+                gaps, all_text_h = _total(line_h)
+                top_group = code_h + 4 + all_text_h
             start_y = (h_pt - top_group) / 2 if top_group < avail_h else margin
             code_top = start_y
-            code_height = min(code_h, h_pt - code_top - all_text_h - asc0 - 4 - margin)
+            code_height = min(code_h, h_pt - code_top - all_text_h - 4 - margin)
             code_height = max(code_height, 0)
             if code_height >= 4 and code_w >= 4:
                 code_left = (w_pt - code_w) / 2
@@ -1650,8 +1675,8 @@ def generate_ean_label_pdf(
                 code_h = 0
                 code_top = margin
             text_top = code_top + code_h + 4
-            if text_top + all_text_h + asc0 > h_pt - margin:
-                text_top = max(margin, h_pt - margin - all_text_h - asc0)
+            if text_top + all_text_h > h_pt - margin:
+                text_top = max(margin, h_pt - margin - all_text_h)
         else:
             # межстрочный интервал подстраивается под объём информации:
             # мало строк — больше воздуха между ними, много — компактнее
@@ -1660,18 +1685,21 @@ def generate_ean_label_pdf(
                     line_h = min(max(avail_h / (n_rows + 1), 9.0), 18.0)
                 else:
                     line_h = min(max(avail_h / n_rows, 6.5), 12.0)
-                while n_rows * line_h > avail_h and line_h > 4.5:
+                gaps, total_h = _total(line_h)
+                while total_h > avail_h and line_h > 4.5:
                     line_h -= 0.5
+                    gaps, total_h = _total(line_h)
             else:
                 line_h = 8.0
-            total_h = (asc0 + (n_rows - 1) * line_h + desc_last) if n_rows else 0.0
+                gaps, total_h = [], 0.0
             text_top = (h_pt - total_h) / 2
 
         # y у insert_text — это БАЗОВАЯ линия строки, поэтому добавляем ascent:
         # без этого блок текста визуально уезжает вверх от центра
-        baseline0 = text_top + asc0
-        for i, (txt, fs, fname) in enumerate(rows):
-            y = baseline0 + i * line_h
+        y = text_top + asc0
+        for i, (txt, fs, fname, _tight) in enumerate(rows):
+            if i:
+                y += gaps[i]
             tw = _tw(txt, fs)
             x = (w_pt - tw) / 2
             page.insert_text((x, y), txt, fontsize=fs, fontname=fname)
