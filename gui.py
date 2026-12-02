@@ -846,6 +846,24 @@ class ConverterGui:
         entry.bind("<Control-a>", lambda e: do_select_all() or "break")
         entry.bind("<Control-A>", lambda e: do_select_all() or "break")
 
+        # Русская раскладка даёт другие keysym (Cyrillic_em и т.п.), поэтому
+        # Ctrl+V/C/A не срабатывали. Физический код клавиши (keycode) на
+        # Windows не зависит от раскладки: V=86, C=67, A=65.
+        def _layout_aware(event):
+            if event.keycode == 86:
+                return _on_paste_event(event)
+            if event.keycode == 67:
+                do_copy()
+                return "break"
+            if event.keycode == 65:
+                return do_select_all() or "break"
+            return None
+
+        for _seq in ("<Control-Cyrillic_em>", "<Control-Cyrillic_EM>",
+                     "<Control-Cyrillic_es>", "<Control-Cyrillic_ES>",
+                     "<Control-Cyrillic_ef>", "<Control-Cyrillic_EF>"):
+            entry.bind(_seq, _layout_aware)
+
     def _setup_dnd(self) -> None:
         try:
             self.root.drop_target_register("DND_Files")
@@ -2204,7 +2222,7 @@ class ConverterGui:
             row=5, column=0, sticky="e", padx=(0, 8), pady=(0, 8))
         self.et_size_combo = ttk.Combobox(
             form, textvariable=self.et_size_var,
-            values=("30 × 20",), state="readonly", width=14)
+            values=("30 × 20", "25 × 25"), state="readonly", width=14)
         self.et_size_combo.grid(row=5, column=1, sticky="w", pady=(0, 8))
 
         ttk.Label(
@@ -2225,6 +2243,10 @@ class ConverterGui:
             btn_row, text="Печать", command=self._et_print,
             style="Accent", padding=(12, 6))
         self.et_print_btn.grid(row=0, column=1, padx=(0, 8))
+        self.et_save_pdf_btn = RoundedButton(
+            btn_row, text="Сохранить PDF", command=self._et_save_pdf,
+            style="Info", padding=(12, 6))
+        self.et_save_pdf_btn.grid(row=0, column=2, padx=(0, 8))
         ttk.Label(
             et_left, textvariable=self.et_status_var, foreground="#555555",
         ).grid(row=3, column=0, sticky="w", pady=(8, 0))
@@ -2301,6 +2323,10 @@ class ConverterGui:
             tab5, state="disabled", wrap="word", width=100, height=24
         )
         self.global_log.grid(row=1, column=0, sticky="nsew")
+        # цветовые уровни: успех — зелёный, ошибка — красный, прочее — серый
+        self.global_log.tag_configure("log_ok", foreground="#1a7f37")
+        self.global_log.tag_configure("log_error", foreground="#c62828")
+        self.global_log.tag_configure("log_info", foreground="#5a5a5a")
         # двойной клик по строке журнала — расшифровка найденного в ней кода
         self.global_log.bind("<Double-Button-1>", self._on_dm_log_double)
 
@@ -5183,34 +5209,28 @@ class ConverterGui:
         return "\n".join(parts)
 
     def _et_build_size_stepper(self, parent, var) -> ttk.Frame:
-        """Строит компактный степпер размера шрифта: поле + видимые стрелки.
+        """Строит поле размера шрифта со встроенными стрелками ▲/▼.
 
-        Значение (высота шрифта в пунктах) показывается в поле, кнопки «▲»/«▼»
-        увеличивают/уменьшают его на 1 в пределах 5–10. Любое изменение
-        запускает живой предпросмотр."""
+        Используется классический tk.Spinbox — у него стрелки нарисованы
+        внутри самой строки с цифрой (как просил пользователь). Диапазон 5–10,
+        шаг 1; любое изменение запускает живой предпросмотр."""
         st = ttk.Frame(parent)
-        field = ttk.Entry(st, textvariable=var, width=3, justify="center")
-        field.pack(side="left")
-        arrows = ttk.Frame(st)
-        arrows.pack(side="left", padx=(1, 0))
+        spin = tk.Spinbox(
+            st, from_=5, to=10, increment=1, width=3,
+            textvariable=var, justify="center",
+            command=self._schedule_et_preview, wrap=False,
+        )
+        spin.pack(side="left")
 
-        def _step(delta: float) -> None:
+        def _clamp(_e=None) -> None:
             try:
-                cur = float(var.get())
+                v = float(var.get())
             except (ValueError, TypeError):
-                cur = 5.0
-            new = round(cur + delta)  # шаг 1
-            new = max(5.0, min(10.0, new))
-            var.set(str(int(new)))
-            self._schedule_et_preview()
+                v = 5.0
+            v = max(5.0, min(10.0, round(v)))
+            var.set(str(int(v)))
 
-        small = ("TkDefaultFont", 6)
-        tk.Button(arrows, text="▲", command=lambda: _step(1),
-                  font=small, width=1, relief="flat", bd=0, padx=0, pady=0,
-                  highlightthickness=0).pack(side="top")
-        tk.Button(arrows, text="▼", command=lambda: _step(-1),
-                  font=small, width=1, relief="flat", bd=0, padx=0, pady=0,
-                  highlightthickness=0).pack(side="top")
+        spin.bind("<FocusOut>", _clamp)
         return st
 
     def _et_format_date(self, entry: "ttk.Entry", fmt_var: object) -> None:
@@ -5592,7 +5612,51 @@ class ConverterGui:
             self.et_status_var.set("Ошибка печати")
             return
         self.et_status_var.set("Этикетка отправлена на печать")
-        self._append_log(f"Печать этикетки EAN-13: {tmp_pdf.name}\n")
+        self._append_log(f"Печать этикетки EAN-13: {tmp_pdf.name}\n", "ok")
+
+    def _et_save_pdf(self) -> None:
+        """Сохраняет этикетку в PDF. Страница PDF — ровно размер этикетки."""
+        from converter import generate_ean_label_pdf
+        params = self._et_collect()
+        if params is None:
+            return
+        try:
+            size_w, size_h = self._parse_label_size(self.et_size_var.get())
+        except ValueError:
+            messagebox.showerror("Этикетка", "Выберите корректный размер этикетки")
+            return
+        target = filedialog.asksaveasfilename(
+            title="Сохранить этикетку в PDF",
+            initialdir=self._dialog_initial_dir(),
+            defaultextension=".pdf",
+            filetypes=[("PDF-файл", "*.pdf")],
+            initialfile=f"label_{size_w:g}x{size_h:g}.pdf",
+        )
+        if not target:
+            return
+        pages, err, saved = generate_ean_label_pdf(
+            Path(target),
+            label_w_mm=size_w, label_h_mm=size_h,
+            gtin=params["gtin"], name=params["name"],
+            production_date=params["production_date"], expiry=params["expiry"],
+            batch=params["batch"],
+            heading=params["heading"],
+            bold_name=params["bold_name"],
+            bold_date=params["bold_date"],
+            bold_expiry=params["bold_expiry"],
+            bold_batch=params["bold_batch"],
+            size_name=params["size_name"],
+            size_date=params["size_date"],
+            size_expiry=params["size_expiry"],
+            size_batch=params["size_batch"],
+            show_barcode=params["show_barcode"],
+        )
+        if err or pages == 0:
+            self.et_status_var.set(err or "Ошибка сохранения PDF")
+            messagebox.showerror("Этикетка", err or "Этикетка не создана")
+            return
+        self.et_status_var.set(f"PDF сохранён: {saved}")
+        self._append_log(f"Этикетка сохранена в PDF: {saved}\n", "ok")
 
     def _select_output_file(self) -> None:
         current_text = self.combined_output_var.get().strip()
@@ -6071,7 +6135,7 @@ class ConverterGui:
                          + f"Папка: {folder}"))
                 elif event_type == "conv_folder_error":
                     self._conv_folder_running = False
-                    self._global_log(f"Пакетная конвертация: {payload}")
+                    self._global_log(f"Пакетная конвертация: {payload}", "error")
         except queue.Empty:
             pass
 
@@ -6225,7 +6289,13 @@ class ConverterGui:
         else:
             status = f"Готово. Успешно: {succeeded}, ошибок: {failed}"
         self.status_var.set(status)
-        self._append_log(f"\n{status}\n")
+        if cancelled:
+            level = "info"
+        elif failed:
+            level = "error"
+        else:
+            level = "ok"
+        self._append_log(f"\n{status}\n", level)
 
     def _set_controls_running(self, running: bool) -> None:
         normal_state = "disabled" if running else "normal"
@@ -6244,9 +6314,9 @@ class ConverterGui:
         self._update_output_controls()
         self.stop_button.configure(state="normal" if running else "disabled")
 
-    def _append_log(self, text: str) -> None:
+    def _append_log(self, text: str, level: str = "info") -> None:
         # внутренний журнал вкладки убран — всё идёт в общий «Журнал»
-        self._global_log(str(text).rstrip())
+        self._global_log(str(text).rstrip(), level)
 
     def _clear_log(self) -> None:
         # внутренний журнал вкладки убран — очищаем общий «Журнал»
@@ -6266,15 +6336,19 @@ class ConverterGui:
             pass
         self._global_log(f"[{stamp}] {message}")
 
-    def _global_log(self, message: str) -> None:
+    def _global_log(self, message: str, level: str = "info") -> None:
         """Пишет строку в отдельную вкладку «Журнал» (общий лог событий).
-        Безопасен: вызывается из главного потока (Tk-виджет)."""
+
+        level: "ok" — успешная операция (зелёный), "error" — ошибка (красный),
+        "info" — нейтральное сообщение (серый). Безопасен: вызывается из
+        главного потока (Tk-виджет)."""
         log = getattr(self, "global_log", None)
         if log is None:
             return
+        tag = {"ok": "log_ok", "error": "log_error"}.get(level, "log_info")
         try:
             log.configure(state="normal")
-            log.insert("end", message + "\n")
+            log.insert("end", message + "\n", tag)
             log.see("end")   # автоскролл вниз
             log.configure(state="disabled")
         except tk.TclError:
@@ -6303,7 +6377,8 @@ class ConverterGui:
                     title = kwargs["title"]
                 if text:
                     try:
-                        app._global_log(f"[{kind}] {title}: {text}")
+                        lvl = "error" if kind in ("Ошибка", "Внимание") else "info"
+                        app._global_log(f"[{kind}] {title}: {text}", lvl)
                     except Exception:
                         pass
                 return fn(*args, **kwargs)
@@ -7293,7 +7368,7 @@ def _global_excepthook(exc_type, exc_value, exc_tb) -> None:
             _app.root.after(
                 0,
                 lambda: _app._global_log(
-                    "\n===== НЕОБРАБОТАННАЯ ОШИБКА =====\n" + text))
+                    "\n===== НЕОБРАБОТАННАЯ ОШИБКА =====\n" + text, "error"))
     except Exception:
         pass
     try:

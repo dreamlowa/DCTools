@@ -1578,33 +1578,44 @@ def generate_ean_label_pdf(
         for t in batch_texts:
             rows.append((t, batch_fs, _row_font(bold_batch)))
         if gtin:
-            gtin_texts = [f"GTIN: {gtin_norm}"]
-            gtin_fs = _fit_fs(gtin_texts, 5.0)
-            for t in gtin_texts:
-                rows.append((t, gtin_fs, use_font))
+            # текстовую строку «GTIN: …» на этикетку не печатаем — остаётся
+            # только сам штрих-код
+            pass
 
-        # расчёт вертикальной компоновки: текст под штрих-кодом
-        line_h = 8.0
-        all_text_h = len(rows) * line_h
+        # --- вертикальная компоновка с учётом метрик шрифта ---
+        def _asc(fs: float) -> float:
+            if metric is not None:
+                return metric.ascender * fs
+            return fs * 0.8
+
+        def _desc(fs: float) -> float:
+            if metric is not None:
+                return abs(metric.descender) * fs
+            return fs * 0.2
+
+        n_rows = len(rows)
+        avail_h = max(h_pt - 2 * margin, 4)
+        asc0 = _asc(rows[0][1]) if n_rows else 0.0
+        desc_last = _desc(rows[-1][1]) if n_rows else 0.0
+
         if image_rect:
             img_data, code_w, code_h = image_rect
-            # код в верхней части, текст под ним
-            top_group = code_h + 4 + all_text_h
-            bottom_limit = h_pt - margin
+            line_h = 8.0
+            all_text_h = n_rows * line_h
+            top_group = code_h + 4 + all_text_h + asc0
             # если содержимое не влезает по высоте — уменьшаем межстрочный интервал
-            while top_group > (h_pt - 2 * margin) and line_h > 4.5:
+            while top_group > avail_h and line_h > 4.5:
                 line_h -= 0.5
-                all_text_h = len(rows) * line_h
-                top_group = code_h + 4 + all_text_h
-            start_y = (h_pt - top_group) / 2 if top_group < h_pt else margin
+                all_text_h = n_rows * line_h
+                top_group = code_h + 4 + all_text_h + asc0
+            start_y = (h_pt - top_group) / 2 if top_group < avail_h else margin
             code_top = start_y
-            code_height = min(code_h, h_pt - code_top - all_text_h - 4 - margin)
+            code_height = min(code_h, h_pt - code_top - all_text_h - asc0 - 4 - margin)
             code_height = max(code_height, 0)
             if code_height >= 4 and code_w >= 4:
-                code_w2 = code_w  # оставляем ширину (EAN: важна ширина, высота вторична)
-                code_left = (w_pt - code_w2) / 2
+                code_left = (w_pt - code_w) / 2
                 page.insert_image(
-                    pymupdf.Rect(code_left, code_top, code_left + code_w2, code_top + code_height),
+                    pymupdf.Rect(code_left, code_top, code_left + code_w, code_top + code_height),
                     stream=img_data,
                 )
                 code_h = code_height
@@ -1612,18 +1623,28 @@ def generate_ean_label_pdf(
                 code_h = 0
                 code_top = margin
             text_top = code_top + code_h + 4
-            if text_top + all_text_h > h_pt - margin:
-                text_top = max(margin, h_pt - margin - all_text_h)
+            if text_top + all_text_h + asc0 > h_pt - margin:
+                text_top = max(margin, h_pt - margin - all_text_h - asc0)
         else:
-            # нет кода — текст по центру
-            while all_text_h > (h_pt - 2 * margin) and line_h > 4.5:
-                line_h -= 0.5
-                all_text_h = len(rows) * line_h
-            total_h = all_text_h
+            # межстрочный интервал подстраивается под объём информации:
+            # мало строк — больше воздуха между ними, много — компактнее
+            if n_rows:
+                if n_rows <= 2:
+                    line_h = min(max(avail_h / (n_rows + 1), 9.0), 18.0)
+                else:
+                    line_h = min(max(avail_h / n_rows, 6.5), 12.0)
+                while n_rows * line_h > avail_h and line_h > 4.5:
+                    line_h -= 0.5
+            else:
+                line_h = 8.0
+            total_h = (asc0 + (n_rows - 1) * line_h + desc_last) if n_rows else 0.0
             text_top = (h_pt - total_h) / 2
 
+        # y у insert_text — это БАЗОВАЯ линия строки, поэтому добавляем ascent:
+        # без этого блок текста визуально уезжает вверх от центра
+        baseline0 = text_top + asc0
         for i, (txt, fs, fname) in enumerate(rows):
-            y = text_top + i * line_h
+            y = baseline0 + i * line_h
             tw = _tw(txt, fs)
             x = (w_pt - tw) / 2
             page.insert_text((x, y), txt, fontsize=fs, fontname=fname)
