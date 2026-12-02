@@ -1338,15 +1338,16 @@ class ConverterGui:
         self._update_output_controls()
 
     def _lock_error_label_height(self, holder: tk.Frame) -> None:
-        """Резервирует фиксированную высоту (≈2 строки) рамки подписи ошибки
-        даты, чтобы появление/исчезание текста не сдвигало остальную форму."""
+        """Резервирует фиксированную высоту (≈1 строку) рамки подписи ошибки
+        даты, чтобы появление/исчезание текста не сдвигало остальную форму,
+        но строки формы не раздувались."""
         try:
             import tkinter.font as tkfont
             probe = ttk.Label(holder, text="А", style="Error.TLabel")
             font = probe.cget("font")
             line = tkfont.Font(self.root, font=font).metrics("linespace")
             probe.destroy()
-            holder.configure(height=2 * (line or 16) + 4)
+            holder.configure(height=(line or 16) + 4)
             holder.pack_propagate(False)
         except Exception:
             pass
@@ -1493,9 +1494,6 @@ class ConverterGui:
             )
             style.map("TEntry", fieldbackground=[("focus", field)], bordercolor=[("focus", "#2CA847")])
             style.configure(
-                "Size.TCombobox", arrowcolor="#2CA847", padding=(4, 3),
-            )
-            style.configure(
                 "Treeview", background=field, fieldbackground=field,
                 foreground=fg, bordercolor=border,
             )
@@ -1573,9 +1571,6 @@ class ConverterGui:
                 "TEntry",
                 fieldbackground=[("focus", field)],
                 bordercolor=[("focus", "#2CA847")],
-            )
-            style.configure(
-                "Size.TCombobox", arrowcolor="#2CA847", padding=(4, 3),
             )
             style.configure(
                 "Treeview", background=field, fieldbackground=field,
@@ -1783,10 +1778,7 @@ class ConverterGui:
             elif isinstance(widget, ttk.Combobox):
                 # Combobox наследует Entry: без этой ветки стиль сбрасывался
                 # на TEntry и у списков пропадала стрелка выбора.
-                if getattr(self, "dm_size_combo", None) is widget:
-                    widget.configure(style="Size.TCombobox")
-                else:
-                    widget.configure(style="TCombobox")
+                widget.configure(style="TCombobox")
             elif isinstance(widget, ttk.Entry):
                 widget.configure(style="TEntry")
             elif isinstance(widget, ttk.Checkbutton):
@@ -2054,24 +2046,17 @@ class ConverterGui:
         ttk.Label(data_frame, text="Размер этикетки (мм):").grid(
             row=2, column=0, sticky="e", padx=(0, 8), pady=(0, 8)
         )
-        size_row = ttk.Frame(data_frame)
-        size_row.grid(row=2, column=1, sticky="w", pady=(0, 8))
         self.dm_size_combo = ttk.Combobox(
-            size_row, textvariable=self.dm_label_size_var,
+            data_frame, textvariable=self.dm_label_size_var,
             values=self._sizes_for_group(self.dm_group_var.get()),
-            state="readonly", width=16, style="Size.TCombobox",
+            state="readonly", width=16,
         )
-        self.dm_size_combo.pack(side="left")
+        self.dm_size_combo.grid(row=2, column=1, sticky="w", pady=(0, 8))
         self.dm_size_combo.bind("<<ComboboxSelected>>", self._on_preview_input_change)
-        self.dm_size_arrow = RoundedButton(
-            size_row, text="▼", command=self._open_size_dropdown,
-            style="Neutral", padding=(8, 5),
-        )
-        self.dm_size_arrow.pack(side="left", padx=(6, 0))
 
         # --- Строка: дата производства (поле + формат + «Жирн.» + размер) ---
         ttk.Label(data_frame, text="Дата произв.:").grid(
-            row=3, column=0, sticky="e", padx=(0, 8), pady=(0, 8)
+            row=3, column=0, sticky="ne", padx=(0, 8), pady=(0, 8)
         )
         date_row = ttk.Frame(data_frame)
         date_row.grid(row=3, column=1, sticky="w", pady=(0, 8))
@@ -2093,16 +2078,11 @@ class ConverterGui:
         self.dm_size_date_spin = self._build_size_stepper(
             date_line, self.dm_size_date_var, self._on_show_change)
         self.dm_size_date_spin.pack(side="left", padx=(8, 0))
-        # подпись ошибки — в рамке фиксированной высоты, чтобы появление/исчезание
-        # текста не сдвигало остальную форму
-        date_err_holder = tk.Frame(date_row)
-        self._lock_error_label_height(date_err_holder)
-        self._error_holders.append(date_err_holder)
-        date_err_holder.pack(anchor="w", pady=(2, 0))
+        # подпись ошибки — в той же строке справа: не раздувает промежутки
         self.dm_date_error_label = ttk.Label(
-            date_err_holder, text="", style="Error.TLabel", anchor="w", wraplength=360,
+            date_line, text="", style="Error.TLabel", anchor="w", wraplength=300,
         )
-        self.dm_date_error_label.pack(anchor="w", fill="x")
+        self.dm_date_error_label.pack(side="left", padx=(12, 0))
         self.dm_date_tooltip = _make_tooltip(
             self.dm_date_entry,
             "Формат по выбору: ММ.ГГГГ / ММ.ГГ / ДД.ММ.ГГГГ / ДД.ММ.ГГ.\n"
@@ -2111,7 +2091,7 @@ class ConverterGui:
 
         # --- Строка: срок годности (аналогично дате производства) ---
         ttk.Label(data_frame, text="Годен до:").grid(
-            row=4, column=0, sticky="e", padx=(0, 8), pady=(0, 8)
+            row=4, column=0, sticky="ne", padx=(0, 8), pady=(0, 8)
         )
         expiry_row = ttk.Frame(data_frame)
         expiry_row.grid(row=4, column=1, sticky="w", pady=(0, 8))
@@ -2135,14 +2115,11 @@ class ConverterGui:
         self.dm_size_expiry_spin = self._build_size_stepper(
             expiry_line, self.dm_size_expiry_var, self._on_show_change)
         self.dm_size_expiry_spin.pack(side="left", padx=(8, 0))
-        expiry_err_holder = tk.Frame(expiry_row)
-        self._lock_error_label_height(expiry_err_holder)
-        self._error_holders.append(expiry_err_holder)
-        expiry_err_holder.pack(anchor="w", pady=(2, 0))
+        # подпись ошибки — в той же строке справа: не раздувает промежутки
         self.dm_expiry_error_label = ttk.Label(
-            expiry_err_holder, text="", style="Error.TLabel", anchor="w", wraplength=360,
+            expiry_line, text="", style="Error.TLabel", anchor="w", wraplength=300,
         )
-        self.dm_expiry_error_label.pack(anchor="w", fill="x")
+        self.dm_expiry_error_label.pack(side="left", padx=(12, 0))
         self.dm_expiry_tooltip = _make_tooltip(
             self.dm_expiry_entry,
             "Формат по выбору: ММ.ГГГГ / ММ.ГГ / ДД.ММ.ГГГГ / ДД.ММ.ГГ.\n"
@@ -5265,18 +5242,6 @@ class ConverterGui:
                     x + (ix + 1) * cell, y + (iy + 1) * cell,
                     fill=fill, outline=fill,
                 )
-
-    def _open_size_dropdown(self) -> None:
-        """Открывает список размеров этикетки по кнопке-стрелке «▼»."""
-        try:
-            self.dm_size_combo.focus_set()
-            self.dm_size_combo.tk.call(
-                "ttk::combobox::Post", str(self.dm_size_combo))
-        except Exception:
-            try:
-                self.dm_size_combo.event_generate("<Alt-Down>")
-            except Exception:
-                pass
 
     def _on_preview_input_change(self, _event=None) -> None:
         """При изменении размера/даты/партии/наименования обновляет живой
