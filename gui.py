@@ -426,10 +426,10 @@ class ConverterGui:
         self.et_bold_date_var = tk.BooleanVar(value=False)
         self.et_bold_expiry_var = tk.BooleanVar(value=False)
         self.et_bold_batch_var = tk.BooleanVar(value=False)
-        self.et_size_name_var = tk.StringVar(value="")
-        self.et_size_date_var = tk.StringVar(value="")
-        self.et_size_expiry_var = tk.StringVar(value="")
-        self.et_size_batch_var = tk.StringVar(value="")
+        self.et_size_name_var = tk.StringVar(value="10")
+        self.et_size_date_var = tk.StringVar(value="10")
+        self.et_size_expiry_var = tk.StringVar(value="10")
+        self.et_size_batch_var = tk.StringVar(value="10")
         self.et_heading_var = tk.StringVar()
         self._et_preview_image: object | None = None
 
@@ -2211,11 +2211,22 @@ class ConverterGui:
         # --- Живой предпросмотр: перерисовка при изменении любых полей ---
         def _ref(_e=None) -> None:
             self._schedule_et_preview()
-        for _w in (self.et_gtin_entry, self.et_name_entry, self.et_date_entry,
-                   self.et_expiry_entry, self.et_batch_entry):
+        # поля даты/срока обрабатываются форматтером _et_format_date
+        for _w in (self.et_gtin_entry, self.et_name_entry,
+                   self.et_batch_entry):
             _w.bind("<KeyRelease>", _ref)
-        for _c in (self.et_date_format_combo, self.et_expiry_format_combo):
-            _c.bind("<<ComboboxSelected>>", _ref)
+        self.et_date_entry.bind("<KeyRelease>",
+                                lambda e: self._et_format_date(self.et_date_entry,
+                                                               self.et_date_format_var))
+        self.et_expiry_entry.bind("<KeyRelease>",
+                                  lambda e: self._et_format_date(self.et_expiry_entry,
+                                                                 self.et_expiry_format_var))
+        self.et_date_format_combo.bind(
+            "<<ComboboxSelected>>",
+            lambda e: self._et_format_date(self.et_date_entry, self.et_date_format_var))
+        self.et_expiry_format_combo.bind(
+            "<<ComboboxSelected>>",
+            lambda e: self._et_format_date(self.et_expiry_entry, self.et_expiry_format_var))
         for _v in (self.et_show_gtin_var, self.et_bold_name_var, self.et_bold_date_var,
                    self.et_bold_expiry_var, self.et_bold_batch_var):
             _v.trace_add("write", lambda *a: self._schedule_et_preview())
@@ -5120,6 +5131,52 @@ class ConverterGui:
             parts.append(best[1])
         return "\n".join(parts)
 
+    def _et_format_date(self, entry: "ttk.Entry", fmt_var: object) -> None:
+        """Форматирует поле даты по маске: только цифры + автоподстановка точек.
+
+        Читает содержимое поля, оставляет только цифры, расставляет точки по
+        выбранному формату (ДД.ММ.ГГГГ / ММ.ГГГГ) и обрезает до максимальной
+        длины формата. Вызывается при каждом вводе (форматирует, не давая
+        выйти за формат). После правки запускает живой предпросмотр."""
+        fmt = fmt_var.get()
+        max_digits, dots, segments = self._et_mask_pattern(fmt)
+        txt = entry.get()
+        digits = "".join(ch for ch in txt if ch.isdigit())
+        digits = digits[:max_digits]  # ограничение по количеству цифр формата
+        parts = []
+        pos = 0
+        # разбиение по цифровым позициям: ДД.ММ.ГГГГ = 2.2.4, ММ.ГГГГ = 2.4
+        if fmt == "ММ.ГГГГ":
+            parts.append(digits[:2])
+            parts.append(digits[2:])
+        else:
+            parts.append(digits[:2])
+            parts.append(digits[2:4])
+            parts.append(digits[4:])
+        # точка ставится только перед группой, в которой уже есть цифры
+        # (никаких висячих точек в конце неполного ввода)
+        out = ""
+        for i, p in enumerate(parts):
+            if i > 0 and p:
+                out += "."
+            out += p
+        formatted = out
+        if formatted != txt:
+            entry.delete(0, "end")
+            entry.insert(0, formatted)
+        self._schedule_et_preview()
+
+    @staticmethod
+    def _et_mask_pattern(fmt: str) -> tuple[int, int, list[int]]:
+        """Возвращает (макс. число цифр, итоговая длина, позиции точек).
+
+        Для ДД.ММ.ГГГГ — 8 цифр, длина с точками 10; для ММ.ГГГГ — 6 цифр,
+        длина 7. Позиции точек по цифровому счёту не нужны — разбиение
+        выполняется в _et_format_date по группам цифр."""
+        if "ММ.ГГГГ" == fmt:
+            return 6, 7, [2]
+        return 8, 10, [2, 4]
+
     def _et_collect(self, silent: bool = False) -> dict | None:
         """Собирает данные этикетки из полей и валидирует даты.
 
@@ -5138,17 +5195,21 @@ class ConverterGui:
 
         if gtin:
             if not gtin.isdigit() or len(gtin) not in (12, 13):
-                if not silent:
+                if silent:
+                    # в live-режиме неполный GTIN не блокирует предпросмотр
+                    gtin = ""
+                else:
                     messagebox.showerror(
                         "Этикетка", "GTIN должен содержать 12 или 13 цифр (EAN-13).\n"
                                     "Если 12 — контрольная цифра рассчитается автоматически.")
-                return None
-            from converter import ean13_check_digit, ean13_is_valid
-            if len(gtin) == 12:
-                gtin = gtin + ean13_check_digit(gtin)
+                    return None
+            elif len(gtin) == 12:
+                from converter import ean13_check_digit, ean13_is_valid
+                gtin = gtin + str(ean13_check_digit(gtin))
             elif not ean13_is_valid(gtin):
+                from converter import ean13_check_digit, ean13_is_valid
                 # неверная контрольная цифра у 13-значного — пересчитываем
-                correct = ean13_check_digit(gtin[:12])
+                correct = str(ean13_check_digit(gtin[:12]))
                 if not silent:
                     messagebox.showwarning(
                         "Этикетка", f"Неверная контрольная цифра GTIN.\n"
@@ -5160,11 +5221,20 @@ class ConverterGui:
 
         try:
             date = _norm_date(date_raw, date_fmt) if date_raw else ""
+        except ValueError:
+            if silent:
+                date = ""  # неполная дата в live-режиме — просто не рисуем её
+            else:
+                messagebox.showerror("Этикетка", f"Неверный формат даты: {date_raw}")
+                return None
+        try:
             expiry = _norm_date(expiry_raw, expiry_fmt) if expiry_raw else ""
-        except ValueError as exc:
-            if not silent:
-                messagebox.showerror("Этикетка", str(exc))
-            return None
+        except ValueError:
+            if silent:
+                expiry = ""  # неполный срок в live-режиме — просто не рисуем
+            else:
+                messagebox.showerror("Этикетка", f"Неверный формат срока: {expiry_raw}")
+                return None
 
         if not (gtin or name or date or expiry or batch):
             if not silent:
