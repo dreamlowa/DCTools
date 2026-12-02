@@ -30,6 +30,8 @@ from version import APP_VERSION
 UPDATE_MANIFEST_URL = (
     "https://raw.githubusercontent.com/dreamlowa/DMTools/main/update.json"
 )
+# Страница загрузки: открывается, если автообновление не удалось
+RELEASE_PAGE_URL = "https://github.com/dreamlowa/DMTools/releases/latest"
 # Имя вспомогательного помощника обновления (собирается отдельно в EXE)
 UPDATER_HELPER = "updater_helper.exe"
 
@@ -157,31 +159,30 @@ def app_exe_path() -> Path:
 def helper_exe_path() -> Path | None:
     """Путь к вспомогательному обновлятору.
 
-    Ищем helper СНАЧАЛА рядом с главным EXE (в папке установки), затем в
-    _MEIPASS (внутри EXE). Если рядом нет, а внутри `_MEIPASS` есть — копируем
-    helper во временную папку (не в _MEI, иначе он блокирует её удаление при
-    выходе — ошибка PyInstaller "Failed to remove temporary directory") и
-    возвращаем этот путь. Так обновление работает даже если установщик не
-    положил helper рядом с программой.
+    Сначала берём helper, встроенный в EXE (`_MEIPASS`): он гарантированно
+    той же версии, что и программа. Копируем его в стабильную временную
+    папку под именем с версией — чтобы не запускать старый код. Прежний
+    `updater_helper.exe` рядом с программой (от старых установок) может не
+    понимать новые аргументы, поэтому он используется только как запасной
+    вариант, если встроенного нет.
     """
     app_dir = Path(sys.executable).resolve().parent
-    nearby = app_dir / UPDATER_HELPER
-    if nearby.is_file():
-        return nearby
-    # нет рядом — пробуем извлечь из _MEIPASS (встроен в EXE)
     base = Path(getattr(sys, "_MEIPASS", app_dir))
     embedded = base / UPDATER_HELPER
     if embedded.is_file():
         try:
-            import tempfile
+            import shutil
             tmp_dir = Path(tempfile.gettempdir()) / "dctools_updater"
             tmp_dir.mkdir(parents=True, exist_ok=True)
-            dest = tmp_dir / UPDATER_HELPER
-            import shutil
-            shutil.copy2(str(embedded), str(dest))
+            dest = tmp_dir / f"updater_helper_{APP_VERSION}.exe"
+            if not dest.is_file() or dest.stat().st_size != embedded.stat().st_size:
+                shutil.copy2(str(embedded), str(dest))
             return dest
         except Exception:
             return embedded
+    nearby = app_dir / UPDATER_HELPER
+    if nearby.is_file():
+        return nearby
     return None
 
 
@@ -218,11 +219,15 @@ def download_file(url: str, dest: Path, timeout: int = 180,
         return False
 
 
-def run_self_update(source: str) -> str:
+def run_self_update(source: str, url: str = "") -> str:
     """Запускает вспомогательный процесс самообновления.
 
-    source — URL новой версии или путь к уже скачанному файлу. Возвращает
-    пустую строку при успешном запуске helper-а, либо текст ошибки."""
+    source — URL новой версии или путь к уже скачанному файлу. url — запасной
+    адрес загрузки (передаётся helper-у, если локальный файл окажется
+    недоступен). Вспомогательному процессу передаётся pid текущего процесса:
+    он ждёт завершения точно, а не опросом tasklist (который на рабочих ПК
+    может быть недоступен). Возвращает пустую строку при успешном запуске
+    helper-а, либо текст ошибки."""
     helper = helper_exe_path()
     if helper is None:
         return f"Не найден {UPDATER_HELPER} рядом с программой."
@@ -231,7 +236,9 @@ def run_self_update(source: str) -> str:
         return ("Обновление через программу доступно только для установленной "
                 "версии (DCTools.exe).")
     try:
-        cmd = [str(helper), str(exe), source]
+        cmd = [str(helper), str(exe), source, str(os.getpid())]
+        if url:
+            cmd.append(url)
         creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         subprocess.Popen(
             cmd,

@@ -11,7 +11,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, scrolledtext, ttk
 
 from version import APP_VERSION
-from updater import check_for_update, run_self_update
+from updater import check_for_update, is_newer, run_self_update
 
 from converter import (
     ConversionCancelled,
@@ -573,6 +573,9 @@ class ConverterGui:
         # скачанное, но ещё не установленное обновление
         self._pending_update_path: str | None = None
         self._pending_update_version: str = ""
+        self._pending_update_url: str = ""
+        # после неудачного обновления не предлагаем его повторно в этом запуске
+        self._update_failed_this_session: bool = False
         # буфер последних файлов: загруженные и сгенерированные
         self.recent_loaded: list[str] = []
         self.recent_generated: list[str] = []
@@ -792,6 +795,12 @@ class ConverterGui:
                         "Обновления", result.get("message", "Не удалось проверить обновления.")))
                 return
             update = result.get("update")
+            if (update is not None and not manual
+                    and (getattr(self, "_pending_update_path", None)
+                         or getattr(self, "_update_failed_this_session", False))):
+                # уже есть скачанное обновление или недавний сбой — не
+                # спрашиваем второй раз
+                return
             if update is None:
                 if manual:
                     self.root.after(0, lambda: messagebox.showinfo(
@@ -881,6 +890,7 @@ class ConverterGui:
             self._global_log(f"Обновление v{version}: файл скачан", "ok")
             self._pending_update_path = str(dest)
             self._pending_update_version = version
+            self._pending_update_url = url
             choice = _centered_message(
                 self.root, "question", "Обновление",
                 f"Версия v{version} скачана.\n\n"
@@ -889,11 +899,11 @@ class ConverterGui:
                 "запуске программы.",
                 [("Перезапустить", "now"), ("Позже", "later")])
             if choice == "now":
-                err = run_self_update(str(dest))
+                err = run_self_update(str(dest), url)
                 if err:
-                    messagebox.showerror("Обновление", err)
+                    self._offer_manual_update(err)
                     return
-                self.root.after(300, self._close_for_update)
+                self.root.after(100, self._close_for_update)
             else:
                 try:
                     self._save_config()
@@ -924,6 +934,75 @@ class ConverterGui:
             self.root.destroy()
         except Exception:
             pass
+        # гарантируем выход процесса: helper сможет заменить EXE и сразу
+        # запустить новую версию (иначе процесс может задержаться и подмена
+        # не произойдёт — именно из-за этого программа «не перезапускалась»)
+        os._exit(0)
+
+    def _open_release_page(self) -> None:
+        """Открывает страницу загрузки — запасной путь, если автообновление
+        не удалось."""
+        try:
+            import webbrowser
+            from updater import RELEASE_PAGE_URL
+            webbrowser.open(RELEASE_PAGE_URL)
+        except Exception:
+            pass
+
+    def _offer_manual_update(self, err: str) -> None:
+        """Сообщает об ошибке автообновления и предлагает скачать вручную."""
+        self._update_failed_this_session = True
+        self._global_log(f"Обновление не запущено: {err}", "error")
+        choice = _centered_message(
+            self.root, "error", "Обновление",
+            f"{err}\n\nМожно скачать новую версию вручную — "
+            "откроется страница загрузки.",
+            [("Открыть страницу загрузки", "open"), ("Закрыть", "close")])
+        if choice == "open":
+            self._open_release_page()
+
+    def _show_update_result(self) -> None:
+        """Показывает причину, если обновление не установилось при прошлом
+        запуске, и убирает маркер, чтобы сообщение не повторялось."""
+        import tempfile
+        try:
+            path = Path(tempfile.gettempdir()) / "dctools_update_result.txt"
+            if not path.is_file():
+                return
+            text = path.read_text(encoding="utf-8", errors="replace").strip()
+            try:
+                path.unlink()
+            except OSError:
+                pass
+        except Exception:
+            return
+        if not text or text == "ok":
+            self._global_log("Обновление установлено", "ok")
+            return
+        self._global_log(f"Обновление не установлено: {text}", "error")
+        self._update_failed_this_session = True
+        # устаревший файл больше не пригодится — иначе предложение
+        # установить обновление появлялось бы снова и снова
+        pending = getattr(self, "_pending_update_path", None)
+        if pending:
+            try:
+                Path(pending).unlink()
+            except OSError:
+                pass
+            self._pending_update_path = None
+            self._pending_update_version = ""
+            self._pending_update_url = ""
+            try:
+                self._save_config()
+            except Exception:
+                pass
+        choice = _centered_message(
+            self.root, "warning", "Обновление не установлено",
+            f"Автоматически установить обновление не удалось.\n\n{text}\n\n"
+            "Можно скачать новую версию вручную — откроется страница загрузки.",
+            [("Открыть страницу загрузки", "open"), ("Закрыть", "close")])
+        if choice == "open":
+            self._open_release_page()
 
     def _check_pending_update(self) -> None:
         """При запуске предлагает установить ранее скачанное обновление."""
@@ -938,6 +1017,20 @@ class ConverterGui:
             self._pending_update_path = None
             return
         version = getattr(self, "_pending_update_version", "")
+        # скачанное обновление уже установлено (или устарело) — не спрашиваем
+        if version and not is_newer(version, APP_VERSION):
+            try:
+                Path(path).unlink()
+            except OSError:
+                pass
+            self._pending_update_path = None
+            self._pending_update_version = ""
+            self._pending_update_url = ""
+            try:
+                self._save_config()
+            except Exception:
+                pass
+            return
         label = f" v{version}" if version else ""
         choice = _centered_message(
             self.root, "question", "Обновление",
@@ -946,11 +1039,12 @@ class ConverterGui:
             [("Установить", "now"), ("Позже", "later")])
         if choice != "now":
             return
-        err = run_self_update(str(path))
+        err = run_self_update(str(path),
+                              getattr(self, "_pending_update_url", "") or "")
         if err:
-            messagebox.showerror("Обновление", err)
+            self._offer_manual_update(err)
             return
-        self.root.after(300, self._close_for_update)
+        self.root.after(100, self._close_for_update)
 
     def _show_toast(self, message: str) -> None:
         """Показывает авто-скрывающийся баннер-уведомление в правом нижнем углу."""
@@ -2704,7 +2798,9 @@ class ConverterGui:
         # в «Журнал» — централизованный перехват messagebox
         _install_centered_dialogs(self.root)
         self._install_messagebox_log_hook()
-        # предложить установить ранее скачанное обновление
+        # показать причину сбоя прошлого обновления, затем предложить
+        # установить ранее скачанное обновление
+        self.root.after(1200, self._show_update_result)
         self.root.after(1500, self._check_pending_update)
 
     def _fit_window(self) -> None:
@@ -7457,6 +7553,9 @@ class ConverterGui:
             pver = data.get("pending_update_version")
             if isinstance(pver, str):
                 self._pending_update_version = pver
+            purl = data.get("pending_update_url")
+            if isinstance(purl, str):
+                self._pending_update_url = purl
         except Exception:
             pass
         # буфер последних файлов
@@ -7586,6 +7685,7 @@ class ConverterGui:
             "scanner_port": self.scanner_port_var.get(),
             "pending_update": self._pending_update_path or "",
             "pending_update_version": self._pending_update_version or "",
+            "pending_update_url": getattr(self, "_pending_update_url", "") or "",
             "recent_loaded": list(self.recent_loaded),
             "recent_generated": list(self.recent_generated),
         }

@@ -1,24 +1,54 @@
-﻿"""Р’СЃРїРѕРјРѕРіР°С‚РµР»СЊРЅС‹Р№ РїСЂРѕС†РµСЃСЃ СЃР°РјРѕРѕР±РЅРѕРІР»РµРЅРёСЏ РїСЂРёР»РѕР¶РµРЅРёСЏ.
+﻿"""Вспомогательный процесс самообновления приложения.
 
-Р—Р°РїСѓСЃРєР°РµС‚СЃСЏ РѕСЃРЅРѕРІРЅС‹Рј РїСЂРёР»РѕР¶РµРЅРёРµРј (updater.run_self_update) СЃРѕ СЃР»РµРґСѓСЋС‰РёРјРё
-Р°СЂРіСѓРјРµРЅС‚Р°РјРё:
-    updater_helper.exe <РїСѓС‚СЊ_Рє_С‚РµРєСѓС‰РµРјСѓ_EXE> <URL_РЅРѕРІРѕРіРѕ_EXE>
+Запускается основным приложением (updater.run_self_update) с аргументами:
 
-Р—Р°РґР°С‡Р°: СЃРєР°С‡Р°С‚СЊ РЅРѕРІС‹Р№ EXE РІРѕ РІСЂРµРјРµРЅРЅСѓСЋ РїР°РїРєСѓ, РґРѕР¶РґР°С‚СЊСЃСЏ, РїРѕРєР° РѕСЃРЅРѕРІРЅРѕР№
-РїСЂРѕС†РµСЃСЃ Р·Р°РІРµСЂС€РёС‚СЃСЏ, РїРѕРґРјРµРЅРёС‚СЊ С„Р°Р№Р» РїСЂРёР»РѕР¶РµРЅРёСЏ Рё РїРµСЂРµР·Р°РїСѓСЃС‚РёС‚СЊ РµРіРѕ.
+    updater_helper.exe <путь_EXE> <источник> [pid] [url]
 
-Р­С‚Рѕ РѕС‚РґРµР»СЊРЅС‹Р№ РёСЃРїРѕР»РЅСЏРµРјС‹Р№ С„Р°Р№Р», РїРѕСЌС‚РѕРјСѓ РјРѕР¶РµС‚ РїРµСЂРµР·Р°РїРёСЃР°С‚СЊ EXE, РїРѕРєР°
-РѕСЃРЅРѕРІРЅРѕРµ РїСЂРёР»РѕР¶РµРЅРёРµ Р·Р°РїСѓС‰РµРЅРѕ.
+Источник — локальный уже скачанный файл или URL. pid — процесс приложения,
+завершения которого нужно дождаться (точное и мгновенное ожидание вместо
+опроса tasklist, который на рабочих ПК может быть недоступен). url — запасной
+источник на случай, если локальный файл пропал.
+
+Задача: дождаться выхода приложения, подменить EXE и сразу же запустить его
+заново. Если подмена не удалась — вернуть приложение к жизни со старой
+версией и записать причину в %TEMP%\\dctools_update_result.txt, чтобы
+программа показала её пользователю, а не «исчезла» молча.
 """
 from __future__ import annotations
 
+import ctypes
 import os
+import shutil
+import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.request
 from pathlib import Path
+
+STILL_ACTIVE = 259
+
+
+def _log(message: str) -> None:
+    """Пишет строку в журнал обновления (%TEMP%\\dctools_update.log)."""
+    try:
+        log = Path(tempfile.gettempdir()) / "dctools_update.log"
+        with open(log, "a", encoding="utf-8") as fh:
+            fh.write(time.strftime("%Y-%m-%d %H:%M:%S ") + message + "\n")
+    except Exception:
+        pass
+
+
+def _result(message: str) -> None:
+    """Оставляет результат обновления для основного приложения."""
+    try:
+        path = Path(tempfile.gettempdir()) / "dctools_update_result.txt"
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(message)
+    except Exception:
+        pass
 
 
 def download(url: str, dest: Path) -> bool:
@@ -35,13 +65,40 @@ def download(url: str, dest: Path) -> bool:
         return False
 
 
-def wait_for_app_exit(exe_path: Path, timeout: float = 120.0) -> bool:
-    """Ждёт, пока процесс приложения завершится.
+def _pid_alive(pid: int) -> bool:
+    """True, если процесс с таким pid ещё работает."""
+    try:
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.OpenProcess(0x1000, False, int(pid))  # QUERY_LIMITED_INFORMATION
+        if not handle:
+            return False
+        try:
+            code = ctypes.c_ulong()
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return True
+            return code.value == STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
+    except Exception:
+        return False
 
-    Возвращает True, если процесс гарантированно не запущен и файл можно
-    подменять. При неопределённости (tasklist завис) — False, чтобы не
-    перезаписывать работающий EXE.
+
+def wait_for_app_exit(exe_path: Path, pid: int | None = None,
+                      timeout: float = 30.0) -> bool:
+    """Ждёт завершения приложения.
+
+    Если известен pid — проверяет именно его (быстро и без внешних программ).
+    Иначе опрашивает tasklist (запасной путь). Возвращает True, если процесс
+    гарантированно завершился и файл можно подменять.
     """
+    if pid:
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if not _pid_alive(pid):
+                return True
+            time.sleep(0.05)
+        return False
+
     name = exe_path.name.lower()
     deadline = time.time() + timeout
     while time.time() < deadline:
@@ -53,28 +110,30 @@ def wait_for_app_exit(exe_path: Path, timeout: float = 120.0) -> bool:
                 text=True,
                 timeout=10,
             )
-            # /NH — без заголовка; если процесса нет, tasklist пишет INFO-строку,
-            # в которой имени файла нет.
             if name not in out.lower():
                 return True
         except subprocess.TimeoutExpired:
             return False
         except Exception:
             pass
-        time.sleep(1.0)
+        time.sleep(0.25)
     return False
 
 
 def replace_exe(exe: Path, new_exe: Path) -> bool:
-    """Подменяет EXE атомарно: старый файл переименовывается в .old,
-    затем на его место ставится новый. При любой ошибке старый файл
-    возвращается на место — приложение не остаётся удалённым."""
+    """Подменяет EXE: переименовывает старый в .old, ставит новый.
+
+    Если переименование невозможно (занят антивирусом, каталог только для
+    чтения), пробует перезаписать файл на месте. При любой ошибке старый
+    файл возвращается на место — приложение не остаётся удалённым.
+    """
     backup = exe.with_name(exe.name + ".old")
     try:
         if backup.exists():
             backup.unlink()
     except Exception:
         pass
+
     have_backup = False
     try:
         if exe.exists():
@@ -83,9 +142,28 @@ def replace_exe(exe: Path, new_exe: Path) -> bool:
         try:
             os.replace(new_exe, exe)
         except OSError:
-            # разные тома — переносим копированием
-            import shutil
-            shutil.move(str(new_exe), str(exe))
+            import shutil as _sh
+            _sh.move(str(new_exe), str(exe))
+        try:
+            backup.unlink()
+        except Exception:
+            pass
+        return True
+    except Exception:
+        if have_backup and not exe.exists():
+            try:
+                os.replace(backup, exe)
+                have_backup = False
+            except Exception:
+                pass
+
+    # запасной путь: перезапись на месте (файл мог быть только для чтения)
+    try:
+        try:
+            os.chmod(exe, stat.S_IWRITE)
+        except Exception:
+            pass
+        shutil.copy2(str(new_exe), str(exe))
         try:
             backup.unlink()
         except Exception:
@@ -100,6 +178,35 @@ def replace_exe(exe: Path, new_exe: Path) -> bool:
         return False
 
 
+def replace_exe_retry(exe: Path, new_exe: Path,
+                      attempts: int = 40, delay: float = 0.25) -> bool:
+    """Подменяет EXE с повторами: файл может быть ещё занят антивирусом.
+
+    Суммарное окно ожидания — около 10 секунд: это заметно быстрее прежних
+    15 секунд, но всё ещё покрывает сканирование при запуске."""
+    for i in range(attempts):
+        if replace_exe(exe, new_exe):
+            _log(f"replace ok (attempt {i + 1})")
+            return True
+        time.sleep(delay)
+    _log("replace failed after retries")
+    return False
+
+
+def launch_app(exe: Path, attempts: int = 10, delay: float = 0.3) -> bool:
+    """Запускает приложение с повторами: после подмены файл может быть
+    временно заблокирован антивирусом."""
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    for i in range(attempts):
+        try:
+            subprocess.Popen([str(exe)], cwd=str(exe.parent),
+                             creationflags=creationflags, close_fds=True)
+            _log(f"launch ok (attempt {i + 1})")
+            return True
+        except Exception as exc:
+            _log(f"launch failed: {exc}")
+            time.sleep(delay)
+    return False
 
 
 def _fix_shortcuts(exe: Path) -> None:
@@ -110,8 +217,6 @@ def _fix_shortcuts(exe: Path) -> None:
     'delfin' are removed and a fresh 'DC Tools' shortcut is created. Failures
     here are non-fatal: a failed shortcut fix must not break the update."""
     try:
-        import os
-        import subprocess
         target = str(exe.resolve())
         new_name = "DC Tools"
         home = Path(os.path.expanduser("~"))
@@ -158,8 +263,9 @@ def _fix_shortcuts(exe: Path) -> None:
     except Exception:
         pass
 
+
 def _tmp_dir_for(exe: Path) -> Path:
-    """Папка для скачивания: рядом с EXE (тот же том — быстрая атомарная
+    """Папка для нового файла: рядом с EXE (тот же том — быстрая атомарная
     подмена), иначе системная временная папка."""
     try:
         probe = exe.parent / ".dctools_write_probe"
@@ -172,51 +278,41 @@ def _tmp_dir_for(exe: Path) -> Path:
         return tmp
 
 
-def _log(message: str) -> None:
-    """Пишет строку в журнал обновления (%TEMP%\\dctools_update.log)."""
+def _fail(exe: Path, pid: int | None, message: str, code: int) -> int:
+    """Фиксирует ошибку и возвращает приложение к жизни, чтобы пользователь
+    не остался без программы из-за неудачного обновления."""
+    _log(message)
+    _result(message)
     try:
-        log = Path(tempfile.gettempdir()) / "dctools_update.log"
-        with open(log, "a", encoding="utf-8") as fh:
-            fh.write(time.strftime("%Y-%m-%d %H:%M:%S ") + message + "\n")
+        if wait_for_app_exit(exe, pid, timeout=15.0):
+            launch_app(exe)
     except Exception:
         pass
-
-
-def replace_exe_retry(exe: Path, new_exe: Path,
-                      attempts: int = 15, delay: float = 1.0) -> bool:
-    """Подменяет EXE с повторами: файл может быть ещё занят антивирусом."""
-    for i in range(attempts):
-        if replace_exe(exe, new_exe):
-            _log(f"replace ok (attempt {i + 1})")
-            return True
-        time.sleep(delay)
-    _log("replace failed after retries")
-    return False
-
-
-def launch_app(exe: Path, attempts: int = 8, delay: float = 1.5) -> bool:
-    """Запускает приложение с повторами: после подмены файл может быть
-    временно заблокирован антивирусом."""
-    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    for i in range(attempts):
-        try:
-            subprocess.Popen([str(exe)], cwd=str(exe.parent),
-                             creationflags=creationflags, close_fds=True)
-            _log(f"launch ok (attempt {i + 1})")
-            return True
-        except Exception as exc:
-            _log(f"launch failed: {exc}")
-            time.sleep(delay)
-    return False
+    return code
 
 
 def main() -> int:
+    _log("start: " + " | ".join(sys.argv[1:]))
     if len(sys.argv) < 3:
         return 1
     exe = Path(sys.argv[1])
     source = sys.argv[2]
     if exe.suffix.lower() != ".exe":
         return 1
+
+    pid: int | None = None
+    url = ""
+    for extra in sys.argv[3:]:
+        if pid is None and extra.isdigit():
+            pid = int(extra)
+        elif not url and "://" in extra:
+            url = extra
+
+    src_path = Path(source)
+    try:
+        local_ok = src_path.is_file() and src_path.stat().st_size > 1_000_000
+    except OSError:
+        local_ok = False
 
     new_exe = _tmp_dir_for(exe) / "dctools_new.exe"
     try:
@@ -225,39 +321,38 @@ def main() -> int:
     except Exception:
         pass
 
-    # источник — либо локальный уже скачанный файл, либо URL
-    src_path = Path(source)
-    if src_path.is_file():
+    if local_ok:
         try:
-            import shutil
             shutil.copy2(str(src_path), str(new_exe))
             _log(f"copied local file {src_path}")
         except Exception as exc:
-            _log(f"copy failed: {exc}")
-            return 2
+            return _fail(exe, pid, f"не удалось прочитать скачанный файл: {exc}", 2)
     else:
-        if not download(source, new_exe):
-            _log(f"download failed: {source}")
-            return 2
+        link = url or source
+        if not download(link, new_exe):
+            return _fail(exe, pid, "не удалось скачать обновление", 2)
+
     # защита от «скачался HTML/обрывок»: EXE приложения заметно больше 1 МБ
     try:
         if new_exe.stat().st_size < 1_000_000:
-            _log("downloaded file too small")
-            return 2
+            return _fail(exe, pid, "скачанный файл повреждён (слишком мал)", 2)
     except OSError:
-        return 2
+        return _fail(exe, pid, "скачанный файл не найден", 2)
 
-    if not wait_for_app_exit(exe):
+    if not wait_for_app_exit(exe, pid):
         _log("app did not exit in time")
+        _result("приложение не закрылось — обновление отменено")
         return 4
 
     if not replace_exe_retry(exe, new_exe):
-        return 3
+        return _fail(exe, pid, "не удалось заменить файл программы "
+                              "(возможно, его блокирует антивирус)", 3)
 
-    _fix_shortcuts(exe)
-
-    # перезапускаем приложение (с повторами)
-    launch_app(exe)
+    # сразу запускаем новую версию, не дожидаясь ярлыков
+    launched = launch_app(exe)
+    # ярлыки поправляем после запуска — они не должны задерживать перезапуск
+    threading.Thread(target=_fix_shortcuts, args=(exe,)).start()
+    _result("ok" if launched else "обновление установлено, но запуск не удался")
     _log("update finished")
     return 0
 

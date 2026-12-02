@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 import updater
-from updater_helper import replace_exe
+from updater_helper import _pid_alive, replace_exe, wait_for_app_exit
 
 
 class VersionCompareTests(unittest.TestCase):
@@ -61,6 +64,45 @@ class ReplaceExeTests(unittest.TestCase):
             exe.write_bytes(b"old")
             self.assertFalse(replace_exe(exe, Path(td) / "missing.exe"))
             self.assertEqual(exe.read_bytes(), b"old")
+
+
+class RunSelfUpdateTests(unittest.TestCase):
+    def test_passes_pid_and_url_to_helper(self) -> None:
+        captured: dict = {}
+
+        def fake_popen(cmd, **kwargs):
+            captured["cmd"] = cmd
+            return object()
+
+        with patch.object(updater, "helper_exe_path",
+                          return_value=Path("helper.exe")), \
+                patch.object(updater, "app_exe_path",
+                             return_value=Path("C:/apps/DCTools.exe")), \
+                patch.object(updater.subprocess, "Popen",
+                             side_effect=fake_popen):
+            err = updater.run_self_update("C:/tmp/new.exe",
+                                          "https://example.com/a.exe")
+
+        self.assertEqual(err, "")
+        cmd = captured["cmd"]
+        self.assertEqual(cmd[2], "C:/tmp/new.exe")
+        self.assertEqual(cmd[3], str(os.getpid()))
+        self.assertEqual(cmd[4], "https://example.com/a.exe")
+
+
+class WaitForAppExitTests(unittest.TestCase):
+    def test_live_process_is_not_exited(self) -> None:
+        self.assertFalse(wait_for_app_exit(Path("app.exe"), pid=os.getpid(),
+                                           timeout=0.2))
+
+    def test_finished_process_is_exited(self) -> None:
+        proc = subprocess.Popen([sys.executable, "-c", "pass"])
+        proc.wait()
+        self.assertTrue(wait_for_app_exit(Path("app.exe"), pid=proc.pid,
+                                          timeout=5.0))
+
+    def test_unknown_pid_counts_as_exited(self) -> None:
+        self.assertFalse(_pid_alive(999_999))
 
 
 if __name__ == "__main__":

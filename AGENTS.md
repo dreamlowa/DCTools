@@ -20,11 +20,16 @@
 | `build_exe.ps1` | Сборка EXE (PyInstaller) |
 | `.github/workflows/ci.yml` | CI: автотесты на push, автосборка при теге |
 | `tests/` | Юнит-тесты (unittest): `test_gui.py`, `test_converter_utils.py`, `test_converter.py` (ядро «Честного знака») |
+| `tools/update_smoke_test.py` | Смоук-тест обновления: helper реально заменяет EXE и запускает его |
 
 ## Локальные нормы (что принято в этом репозитории)
 
 - Запуск: `python main.py`. Тесты: `python -m unittest discover -s tests -v`.
 - Сборка EXE: `pwsh -ExecutionPolicy Bypass -File .\build_exe.ps1`.
+- После КАЖДОЙ сборки нового EXE обязательно прогнать тест обновления:
+  `python tools/update_smoke_test.py` — он проверяет, что helper реально
+  заменяет EXE, запускает его и пишет «ok». Релиз без зелёного теста
+  обновления не публиковать (иначе пользователи получают «не обновилась»).
 - Изменяя логику, ДОБАВЬ/ОБНОВИ юнит-тесты — тесты должны оставаться зелёными.
 - НЕ подделывай тесты под код: если тест ломается, почини код или обнови тест по смыслу.
 - Чистая логика — в модулях (converter_utils), а не в `gui.py`; UI-обёртки — в `gui.py`.
