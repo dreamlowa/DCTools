@@ -2,7 +2,7 @@
 ; Компиляция: ISCC.exe installer.iss
 
 #define AppName "DC Tools"
-#define AppVersion "1.8.94"
+#define AppVersion "1.8.95"
 #define AppExe "DCTools.exe"
 
 [Setup]

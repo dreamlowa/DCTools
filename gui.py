@@ -1493,6 +1493,9 @@ class ConverterGui:
             )
             style.map("TEntry", fieldbackground=[("focus", field)], bordercolor=[("focus", "#2CA847")])
             style.configure(
+                "Size.TCombobox", arrowcolor="#2CA847", padding=(4, 3),
+            )
+            style.configure(
                 "Treeview", background=field, fieldbackground=field,
                 foreground=fg, bordercolor=border,
             )
@@ -1570,6 +1573,9 @@ class ConverterGui:
                 "TEntry",
                 fieldbackground=[("focus", field)],
                 bordercolor=[("focus", "#2CA847")],
+            )
+            style.configure(
+                "Size.TCombobox", arrowcolor="#2CA847", padding=(4, 3),
             )
             style.configure(
                 "Treeview", background=field, fieldbackground=field,
@@ -1774,6 +1780,13 @@ class ConverterGui:
                     widget.configure(style="Error.TLabel")
                 else:
                     widget.configure(style="TLabel")
+            elif isinstance(widget, ttk.Combobox):
+                # Combobox наследует Entry: без этой ветки стиль сбрасывался
+                # на TEntry и у списков пропадала стрелка выбора.
+                if getattr(self, "dm_size_combo", None) is widget:
+                    widget.configure(style="Size.TCombobox")
+                else:
+                    widget.configure(style="TCombobox")
             elif isinstance(widget, ttk.Entry):
                 widget.configure(style="TEntry")
             elif isinstance(widget, ttk.Checkbutton):
@@ -2041,13 +2054,20 @@ class ConverterGui:
         ttk.Label(data_frame, text="Размер этикетки (мм):").grid(
             row=2, column=0, sticky="e", padx=(0, 8), pady=(0, 8)
         )
+        size_row = ttk.Frame(data_frame)
+        size_row.grid(row=2, column=1, sticky="w", pady=(0, 8))
         self.dm_size_combo = ttk.Combobox(
-            data_frame, textvariable=self.dm_label_size_var,
+            size_row, textvariable=self.dm_label_size_var,
             values=self._sizes_for_group(self.dm_group_var.get()),
-            state="readonly", width=16,
+            state="readonly", width=16, style="Size.TCombobox",
         )
-        self.dm_size_combo.grid(row=2, column=1, sticky="w", pady=(0, 8))
+        self.dm_size_combo.pack(side="left")
         self.dm_size_combo.bind("<<ComboboxSelected>>", self._on_preview_input_change)
+        self.dm_size_arrow = RoundedButton(
+            size_row, text="▼", command=self._open_size_dropdown,
+            style="Neutral", padding=(8, 5),
+        )
+        self.dm_size_arrow.pack(side="left", padx=(6, 0))
 
         # --- Строка: дата производства (поле + формат + «Жирн.» + размер) ---
         ttk.Label(data_frame, text="Дата произв.:").grid(
@@ -2055,23 +2075,23 @@ class ConverterGui:
         )
         date_row = ttk.Frame(data_frame)
         date_row.grid(row=3, column=1, sticky="w", pady=(0, 8))
-        self.dm_date_entry = ttk.Entry(date_row, textvariable=self.dm_date_var, width=15)
+        date_line = ttk.Frame(date_row)
+        date_line.pack(anchor="w")
+        self.dm_date_entry = ttk.Entry(date_line, textvariable=self.dm_date_var, width=15)
         self.dm_date_entry.pack(side="left")
         self.dm_date_entry.bind("<KeyRelease>", self._on_date_format)
         self.dm_date_fmt_combo = ttk.Combobox(
-            date_row, textvariable=self.dm_date_format_var,
+            date_line, textvariable=self.dm_date_format_var,
             values=self.DATE_FORMATS, state="readonly", width=9,
         )
         self.dm_date_fmt_combo.pack(side="left", padx=(8, 0))
         self.dm_date_fmt_combo.bind("<<ComboboxSelected>>", self._on_date_format)
         self.dm_bold_date_check = ttk.Checkbutton(
-            date_row, text="Жирн.", variable=self.dm_bold_date_var, command=self._on_show_change
+            date_line, text="Жирн.", variable=self.dm_bold_date_var, command=self._on_show_change
         )
         self.dm_bold_date_check.pack(side="left", padx=(12, 0))
-        self.dm_size_date_spin = ttk.Spinbox(
-            date_row, from_=2, to=20, increment=0.5, width=4,
-            textvariable=self.dm_size_date_var, command=self._on_show_change,
-        )
+        self.dm_size_date_spin = self._build_size_stepper(
+            date_line, self.dm_size_date_var, self._on_show_change)
         self.dm_size_date_spin.pack(side="left", padx=(8, 0))
         # подпись ошибки — в рамке фиксированной высоты, чтобы появление/исчезание
         # текста не сдвигало остальную форму
@@ -2095,25 +2115,25 @@ class ConverterGui:
         )
         expiry_row = ttk.Frame(data_frame)
         expiry_row.grid(row=4, column=1, sticky="w", pady=(0, 8))
+        expiry_line = ttk.Frame(expiry_row)
+        expiry_line.pack(anchor="w")
         self.dm_expiry_entry = ttk.Entry(
-            expiry_row, textvariable=self.dm_expiry_var, width=15
+            expiry_line, textvariable=self.dm_expiry_var, width=15
         )
         self.dm_expiry_entry.pack(side="left")
         self.dm_expiry_entry.bind("<KeyRelease>", self._on_date_format)
         self.dm_expiry_fmt_combo = ttk.Combobox(
-            expiry_row, textvariable=self.dm_expiry_format_var,
+            expiry_line, textvariable=self.dm_expiry_format_var,
             values=self.DATE_FORMATS, state="readonly", width=9,
         )
         self.dm_expiry_fmt_combo.pack(side="left", padx=(8, 0))
         self.dm_expiry_fmt_combo.bind("<<ComboboxSelected>>", self._on_date_format)
         self.dm_bold_expiry_check = ttk.Checkbutton(
-            expiry_row, text="Жирн.", variable=self.dm_bold_expiry_var, command=self._on_show_change
+            expiry_line, text="Жирн.", variable=self.dm_bold_expiry_var, command=self._on_show_change
         )
         self.dm_bold_expiry_check.pack(side="left", padx=(12, 0))
-        self.dm_size_expiry_spin = ttk.Spinbox(
-            expiry_row, from_=2, to=20, increment=0.5, width=4,
-            textvariable=self.dm_size_expiry_var, command=self._on_show_change,
-        )
+        self.dm_size_expiry_spin = self._build_size_stepper(
+            expiry_line, self.dm_size_expiry_var, self._on_show_change)
         self.dm_size_expiry_spin.pack(side="left", padx=(8, 0))
         expiry_err_holder = tk.Frame(expiry_row)
         self._lock_error_label_height(expiry_err_holder)
@@ -2142,10 +2162,8 @@ class ConverterGui:
             batch_row, text="Жирн.", variable=self.dm_bold_batch_var, command=self._on_show_change
         )
         self.dm_bold_batch_check.pack(side="left", padx=(12, 0))
-        self.dm_size_batch_spin = ttk.Spinbox(
-            batch_row, from_=2, to=20, increment=0.5, width=4,
-            textvariable=self.dm_size_batch_var, command=self._on_show_change,
-        )
+        self.dm_size_batch_spin = self._build_size_stepper(
+            batch_row, self.dm_size_batch_var, self._on_show_change)
         self.dm_size_batch_spin.pack(side="left", padx=(8, 0))
 
         # --- Строка: наименование ---
@@ -2161,10 +2179,8 @@ class ConverterGui:
             name_row, text="Жирн.", variable=self.dm_bold_name_var, command=self._on_show_change
         )
         self.dm_bold_name_check.pack(side="left", padx=(12, 0))
-        self.dm_size_name_spin = ttk.Spinbox(
-            name_row, from_=2, to=20, increment=0.5, width=4,
-            textvariable=self.dm_size_name_var, command=self._on_show_change,
-        )
+        self.dm_size_name_spin = self._build_size_stepper(
+            name_row, self.dm_size_name_var, self._on_show_change)
         self.dm_size_name_spin.pack(side="left", padx=(8, 0))
 
         # --- Строка: ручной ввод кода маркировки ---
@@ -2230,19 +2246,17 @@ class ConverterGui:
             show_opts, text="Укороченный код", variable=self.dm_show_short_var,
             command=self._on_show_change,
         )
-        self.dm_show_short_check.grid(row=0, column=3, sticky="w", pady=(4, 0))
+        self.dm_show_short_check.grid(row=0, column=3, sticky="w", padx=(0, 0), pady=(0, 0))
         self.dm_show_code_check = ttk.Checkbutton(
             show_opts, text="Код маркировки", variable=self.dm_show_code_var, command=self._on_show_change
         )
-        self.dm_show_code_check.grid(row=1, column=0, sticky="w", pady=(6, 0), padx=(0, 4))
+        self.dm_show_code_check.grid(row=1, column=0, sticky="w", pady=(6, 0), padx=(0, 16))
         self.dm_bold_code_check = ttk.Checkbutton(
             show_opts, text="жирн.", variable=self.dm_bold_code_var, command=self._on_show_change
         )
-        self.dm_bold_code_check.grid(row=1, column=1, sticky="w", pady=(6, 0), padx=(0, 4))
-        self.dm_size_code_spin = ttk.Spinbox(
-            show_opts, from_=2, to=20, increment=0.5, width=4,
-            textvariable=self.dm_size_code_var, command=self._on_show_change,
-        )
+        self.dm_bold_code_check.grid(row=1, column=1, sticky="w", pady=(6, 0), padx=(0, 8))
+        self.dm_size_code_spin = self._build_size_stepper(
+            show_opts, self.dm_size_code_var, self._on_show_change)
         self.dm_size_code_spin.grid(row=1, column=2, sticky="w", pady=(6, 0))
 
         # --- Строка: кнопки действий (две аккуратные линейки по 4, без «тофу»-эмодзи) ---
@@ -5252,6 +5266,18 @@ class ConverterGui:
                     fill=fill, outline=fill,
                 )
 
+    def _open_size_dropdown(self) -> None:
+        """Открывает список размеров этикетки по кнопке-стрелке «▼»."""
+        try:
+            self.dm_size_combo.focus_set()
+            self.dm_size_combo.tk.call(
+                "ttk::combobox::Post", str(self.dm_size_combo))
+        except Exception:
+            try:
+                self.dm_size_combo.event_generate("<Alt-Down>")
+            except Exception:
+                pass
+
     def _on_preview_input_change(self, _event=None) -> None:
         """При изменении размера/даты/партии/наименования обновляет живой
         макет этикетки (мгновенно, без тяжёлой генерации zint)."""
@@ -5796,21 +5822,15 @@ class ConverterGui:
             parts.append(best[1])
         return "\n".join(parts)
 
-    def _et_build_size_stepper(self, parent, var) -> ttk.Frame:
-        """Строит поле размера шрифта со встроенными стрелками ▲/▼.
+    def _build_size_stepper(self, parent, var, command=None) -> ttk.Frame:
+        """Поле высоты текста со встроенными стрелками ▲/▼ (5–10, шаг 1).
 
-        Используется классический tk.Spinbox — у него стрелки нарисованы
-        внутри самой строки с цифрой (как просил пользователь). Диапазон 5–10,
-        шаг 1; любое изменение запускает живой предпросмотр."""
+        Используется классический tk.Spinbox — стрелки нарисованы внутри
+        самой строки с цифрой (как в «Этикетке»). command вызывается при
+        изменении, чтобы обновить живой макет/предпросмотр."""
         st = ttk.Frame(parent)
-        spin = tk.Spinbox(
-            st, from_=5, to=10, increment=1, width=3,
-            textvariable=var, justify="center",
-            command=self._schedule_et_preview, wrap=False,
-        )
-        spin.pack(side="left")
 
-        def _clamp(_e=None) -> None:
+        def _clamp_value() -> None:
             try:
                 v = float(var.get())
             except (ValueError, TypeError):
@@ -5818,8 +5838,29 @@ class ConverterGui:
             v = max(5.0, min(10.0, round(v)))
             var.set(str(int(v)))
 
-        spin.bind("<FocusOut>", _clamp)
+        def _on_arrow() -> None:
+            _clamp_value()
+            if command:
+                command()
+
+        def _on_commit(_e=None) -> None:
+            _clamp_value()
+            if command:
+                command()
+
+        spin = tk.Spinbox(
+            st, from_=5, to=10, increment=1, width=3,
+            textvariable=var, justify="center",
+            command=_on_arrow, wrap=False,
+        )
+        spin.pack(side="left")
+        spin.bind("<FocusOut>", _on_commit)
+        spin.bind("<Return>", _on_commit)
         return st
+
+    def _et_build_size_stepper(self, parent, var) -> ttk.Frame:
+        """Степпер «Этикетки»: 5–10 с обновлением живого предпросмотра."""
+        return self._build_size_stepper(parent, var, self._schedule_et_preview)
 
     def _et_format_date(self, entry: "ttk.Entry", fmt_var: object) -> None:
         """Форматирует поле даты по маске: только цифры + автоподстановка точек.
