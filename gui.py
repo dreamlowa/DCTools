@@ -2208,6 +2208,24 @@ class ConverterGui:
             highlightbackground="#cccccc", width=320, height=480)
         self.et_preview_canvas.grid(row=1, column=0, sticky="nsew")
 
+        # --- Живой предпросмотр: перерисовка при изменении любых полей ---
+        def _ref(_e=None) -> None:
+            self._schedule_et_preview()
+        for _w in (self.et_gtin_entry, self.et_name_entry, self.et_date_entry,
+                   self.et_expiry_entry, self.et_batch_entry):
+            _w.bind("<KeyRelease>", _ref)
+        for _c in (self.et_date_format_combo, self.et_expiry_format_combo):
+            _c.bind("<<ComboboxSelected>>", _ref)
+        for _v in (self.et_show_gtin_var, self.et_bold_name_var, self.et_bold_date_var,
+                   self.et_bold_expiry_var, self.et_bold_batch_var):
+            _v.trace_add("write", lambda *a: self._schedule_et_preview())
+        for _s in (self.et_size_name_var, self.et_size_date_var,
+                   self.et_size_expiry_var, self.et_size_batch_var):
+            _s.trace_add("write", lambda *a: self._schedule_et_preview())
+        self.et_size_combo.bind("<<ComboboxSelected>>", _ref)
+        # первичная отрисовка
+        self.root.after(300, self._schedule_et_preview)
+
         # --- Вкладка Журнал: всегда добавляется ПОСЛЕДНЕЙ, чтобы она была
         #     самой правой в ленте независимо от количества вкладок. ---
         tab5 = ttk.Frame(self.notebook, padding=10)
@@ -2311,6 +2329,21 @@ class ConverterGui:
             except Exception:
                 pass
         self._preview_after_id = self.root.after(delay_ms, self._preview_dm)
+
+    def _schedule_et_preview(self, delay_ms: int = 350) -> None:
+        """Отложенная (debounce) перерисовка живого предпросмотра этикетки.
+
+        Вызывается при любом изменении полей вкладки «Этикетка». Игнорирует
+        ввод в процессе, чтобы не запускать генерацию zint на каждое нажатие
+        клавиши — ждёт небольшой паузы после последнего изменения."""
+        if not getattr(self, "_et_preview_enabled", True):
+            return
+        if hasattr(self, "_et_preview_after_id") and self._et_preview_after_id:
+            try:
+                self.root.after_cancel(self._et_preview_after_id)
+            except Exception:
+                pass
+        self._et_preview_after_id = self.root.after(delay_ms, lambda: self._et_preview(silent=True))
 
     def _select_dm_csv(self) -> None:
         selected = filedialog.askopenfilenames(
@@ -5087,11 +5120,13 @@ class ConverterGui:
             parts.append(best[1])
         return "\n".join(parts)
 
-    def _et_collect(self) -> dict | None:
+    def _et_collect(self, silent: bool = False) -> dict | None:
         """Собирает данные этикетки из полей и валидирует даты.
 
-        Возвращает словарь с параметрами или None, если есть ошибка (показывает
-        сообщение). Даты приводятся к выбранному формату (ДД.ММ.ГГГГ / ММ.ГГГГ).
+        Возвращает словарь с параметрами или None, если есть ошибка. Если
+        silent=False — показывает сообщение об ошибке. Даты приводятся к
+        выбранному формату (ДД.ММ.ГГГГ / ММ.ГГГГ). В silent-режиме (живой
+        предпросмотр) ошибки не всплывают окнами, а просто возвращают None.
         """
         gtin = self.et_gtin_var.get().strip().replace(" ", "")
         name = self.et_name_var.get().strip()
@@ -5102,15 +5137,23 @@ class ConverterGui:
         expiry_fmt = self.et_expiry_format_var.get()
 
         if gtin:
-            if not gtin.isdigit() or len(gtin) != 13:
-                messagebox.showerror(
-                    "Этикетка", "GTIN должен содержать ровно 13 цифр (EAN-13).")
+            if not gtin.isdigit() or len(gtin) not in (12, 13):
+                if not silent:
+                    messagebox.showerror(
+                        "Этикетка", "GTIN должен содержать 12 или 13 цифр (EAN-13).\n"
+                                    "Если 12 — контрольная цифра рассчитается автоматически.")
                 return None
-            from converter import ean13_is_valid
-            if not ean13_is_valid(gtin):
-                messagebox.showerror(
-                    "Этикетка", "Неверная контрольная цифра GTIN (EAN-13).")
-                return None
+            from converter import ean13_check_digit, ean13_is_valid
+            if len(gtin) == 12:
+                gtin = gtin + ean13_check_digit(gtin)
+            elif not ean13_is_valid(gtin):
+                # неверная контрольная цифра у 13-значного — пересчитываем
+                correct = ean13_check_digit(gtin[:12])
+                if not silent:
+                    messagebox.showwarning(
+                        "Этикетка", f"Неверная контрольная цифра GTIN.\n"
+                                    f"Исправлено на: {gtin[:12]}{correct}")
+                gtin = gtin[:12] + correct
 
         def _norm_date(raw: str, fmt: str) -> str:
             return normalize_date(raw, fmt)
@@ -5119,13 +5162,15 @@ class ConverterGui:
             date = _norm_date(date_raw, date_fmt) if date_raw else ""
             expiry = _norm_date(expiry_raw, expiry_fmt) if expiry_raw else ""
         except ValueError as exc:
-            messagebox.showerror("Этикетка", str(exc))
+            if not silent:
+                messagebox.showerror("Этикетка", str(exc))
             return None
 
         if not (gtin or name or date or expiry or batch):
-            messagebox.showwarning(
-                "Этикетка", "Заполните хотя бы одно поле: GTIN, наименование, "
-                            "дату производства, срок годности или партию.")
+            if not silent:
+                messagebox.showwarning(
+                    "Этикетка", "Заполните хотя бы одно поле: GTIN, наименование, "
+                                "дату производства, срок годности или партию.")
             return None
 
         def _fstr(v: str) -> float | None:
@@ -5152,13 +5197,14 @@ class ConverterGui:
             "size_batch": _fstr(self.et_size_batch_var.get()),
         }
 
-    def _et_render_to_png(self, target_png: Path, dpi: int = 170) -> str:
+    def _et_render_to_png(self, target_png: Path, dpi: int = 170, silent: bool = False) -> str:
         """Генерирует этикетку во временный PDF и рендерит её в PNG.
 
-        Возвращает пустую строку при успехе или текст ошибки."""
+        Возвращает пустую строку при успехе или текст ошибки. При silent=True
+        (живой предпросмотр) ошибки валидации не всплывают окнами."""
         import tempfile
         from converter import generate_ean_label_pdf
-        params = self._et_collect()
+        params = self._et_collect(silent=silent)
         if params is None:
             return "Данные не заполнены"
         try:
@@ -5197,12 +5243,15 @@ class ConverterGui:
             pix.save(str(target_png))
         return ""
 
-    def _et_preview(self) -> None:
-        """Показывает предпросмотр этикетки на канвасе (в фоновом потоке)."""
+    def _et_preview(self, silent: bool = False) -> None:
+        """Показывает предпросмотр этикетки на канвасе (в фоновом потоке).
+
+        При silent=True (живой предпросмотр) ошибки валидации полей не
+        всплывают окнами — канвас остаётся с прошлым содержимым."""
         # защита от повторного запуска
         if getattr(self, "_et_preview_busy", False):
             return
-        params = self._et_collect()
+        params = self._et_collect(silent=silent)
         if params is None:
             return
         self.et_status_var.set("Генерация предпросмотра...")
@@ -5217,7 +5266,7 @@ class ConverterGui:
             png = Path(__import__("tempfile").gettempdir()) / "gigatool" / "et_preview.png"
             try:
                 png.parent.mkdir(parents=True, exist_ok=True)
-                err = self._et_render_to_png(png)
+                err = self._et_render_to_png(png, silent=silent)
                 if err:
                     self.events.put(("et_preview_done", {"error": err}))
                     return

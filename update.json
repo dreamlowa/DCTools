@@ -1,5 +1,5 @@
 {
-  "version": "1.8.77",
-  "url": "https://github.com/dreamlowa/DMTools/releases/download/v1.8.77/DCTools.exe",
-  "notes": "Во вкладку CSV→DataMatrix добавлена кнопка «Этикетка без DataMatrix»: одна этикетка только из текстовых полей (дата производства, срок годности, партия, наименование) без DataMatrix."
+  "version": "1.8.78",
+  "url": "https://github.com/dreamlowa/DMTools/releases/download/v1.8.78/DCTools.exe",
+  "notes": "Вкладка «Этикетка»: живой предпросмотр — этикетка перерисовывается сама при вводе любого поля. GTIN (EAN-13): для 12 цифр контрольная рассчитывается, неверная контрольная пересчитывается автоматически."
 }
