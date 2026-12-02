@@ -939,6 +939,51 @@ class ConverterGui:
         # не произойдёт — именно из-за этого программа «не перезапускалась»)
         os._exit(0)
 
+    def _refresh_uninstall_entry(self) -> None:
+        """Обновляет запись программы в «Удаление программ».
+
+        Инсталлятор пишет версию один раз, а автообновление подменяет EXE —
+        из-за этого в списке оставалась старая версия и пропадала иконка.
+        Правим реестр при каждом запуске (установка пользовательская, права
+        администратора не нужны)."""
+        if not getattr(sys, "frozen", False):
+            return
+        try:
+            import winreg
+        except Exception:
+            return
+        try:
+            exe = Path(sys.executable).resolve()
+        except Exception:
+            return
+        values = {
+            "DisplayName": f"DC Tools {APP_VERSION}",
+            "DisplayVersion": APP_VERSION,
+            "DisplayIcon": f"{exe},0",
+            "InstallLocation": str(exe.parent) + "\\",
+            "Publisher": "ООО Дельфин центр",
+        }
+        app_id = "{9F4E2C1A-5B31-4C8E-9A2D-7F3B2C0A6D11}"
+        subkeys = [
+            rf"Software\Microsoft\Windows\CurrentVersion\Uninstall\{app_id}_is1",
+            rf"Software\Microsoft\Windows\CurrentVersion\Uninstall\{app_id}",
+        ]
+        for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+            for sub in subkeys:
+                try:
+                    with winreg.OpenKey(root, sub, 0, winreg.KEY_SET_VALUE) as key:
+                        for name, value in values.items():
+                            winreg.SetValueEx(key, name, 0, winreg.REG_SZ, value)
+                        try:
+                            size_kb = int(exe.stat().st_size / 1024)
+                            winreg.SetValueEx(key, "EstimatedSize", 0,
+                                              winreg.REG_DWORD, size_kb)
+                        except OSError:
+                            pass
+                        return
+                except OSError:
+                    continue
+
     def _open_release_page(self) -> None:
         """Открывает страницу загрузки — запасной путь, если автообновление
         не удалось."""
@@ -2798,6 +2843,8 @@ class ConverterGui:
         # в «Журнал» — централизованный перехват messagebox
         _install_centered_dialogs(self.root)
         self._install_messagebox_log_hook()
+        # версия и иконка в «Удаление программ» должны совпадать с текущими
+        self._refresh_uninstall_entry()
         # показать причину сбоя прошлого обновления, затем предложить
         # установить ранее скачанное обновление
         self.root.after(1200, self._show_update_result)
