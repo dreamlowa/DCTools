@@ -185,27 +185,44 @@ def helper_exe_path() -> Path | None:
     return None
 
 
-def download_file(url: str, dest: Path, timeout: int = 120) -> bool:
-    """Скачивает файл по URL в dest. Возвращает True при успехе."""
+def download_file(url: str, dest: Path, timeout: int = 180,
+                  progress=None) -> bool:
+    """Скачивает файл по URL в dest. Возвращает True при успехе.
+
+    progress(done, total) вызывается по мере загрузки; total может быть None,
+    если сервер не сообщил размер файла."""
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "dctools-updater"})
         with urllib.request.urlopen(req, timeout=timeout) as resp, open(
             dest, "wb"
         ) as out:
+            total = None
+            try:
+                total = int(resp.headers.get("Content-Length") or 0) or None
+            except Exception:
+                total = None
+            done = 0
             while True:
                 chunk = resp.read(65536)
                 if not chunk:
                     break
                 out.write(chunk)
+                done += len(chunk)
+                if progress is not None:
+                    try:
+                        progress(done, total)
+                    except Exception:
+                        pass
         return True
     except Exception:
         return False
 
 
-def run_self_update(url: str) -> str:
+def run_self_update(source: str) -> str:
     """Запускает вспомогательный процесс самообновления.
 
-    Возвращает пустую строку при успешном запуске helper-а, либо текст ошибки."""
+    source — URL новой версии или путь к уже скачанному файлу. Возвращает
+    пустую строку при успешном запуске helper-а, либо текст ошибки."""
     helper = helper_exe_path()
     if helper is None:
         return f"Не найден {UPDATER_HELPER} рядом с программой."
@@ -214,9 +231,7 @@ def run_self_update(url: str) -> str:
         return ("Обновление через программу доступно только для установленной "
                 "версии (DCTools.exe).")
     try:
-        # Сообщаем helper-у: путь к файлу, который нужно обновить,
-        # и URL, откуда качать новую версию.
-        cmd = [str(helper), str(exe), url]
+        cmd = [str(helper), str(exe), source]
         creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         subprocess.Popen(
             cmd,

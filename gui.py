@@ -570,6 +570,9 @@ class ConverterGui:
                              for name in self._tab_order}
         # рамки-держатели подписей ошибок дат — фон обновляется вместе с темой
         self._error_holders: list[tk.Frame] = []
+        # скачанное, но ещё не установленное обновление
+        self._pending_update_path: str | None = None
+        self._pending_update_version: str = ""
 
         self._load_config()
         self._archive_log_if_large()
@@ -796,67 +799,112 @@ class ConverterGui:
         threading.Thread(target=work, daemon=True).start()
 
     def _ask_update(self, update: dict) -> None:
-        """Спрашивает пользователя об обновлении: показывает текущую и новую
-        версию, список изменений. После подтверждения открывает окно установки."""
+        """Спрашивает, обновлять ли сейчас: «Обновить сейчас» или «Позже».
+        При согласии файл скачивается в фоне, программа не закрывается."""
         version = update.get("version", "?")
         notes = (update.get("notes") or "").strip()
         text = f"Доступна новая версия v{version} (у вас v{APP_VERSION})."
         if notes:
             text += f"\n\nЧто нового:\n{notes}"
-        text += ("\n\nОбновить сейчас? Программа закроется, установит новую "
-                 "версию и запустится заново автоматически.")
-        if not messagebox.askyesno("Обновление", text):
+        text += ("\n\nОбновить сейчас? Файл скачается в фоне, программа продолжит "
+                 "работать. Установка — после перезапуска.")
+        choice = _centered_message(
+            self.root, "question", "Обновление", text,
+            [("Обновить сейчас", "now"), ("Позже", "later")])
+        if choice != "now":
             return
-        self._show_update_progress(version, notes, update.get("url", ""))
+        self._start_update_download(version, notes, update.get("url", ""))
 
-    def _show_update_progress(self, version: str, notes: str, url: str) -> None:
-        """Окно с индикатором установки: что ставится и что нового. После
-        запуска helper-а приложение закрывается, helper подменяет EXE и
-        перезапускает его уже новой версией."""
+    def _start_update_download(self, version: str, notes: str, url: str) -> None:
+        """Скачивает обновление в фоне со шкалой прогресса. Программа остаётся
+        открытой; после загрузки спрашивает, перезапустить ли её сейчас."""
+        import tempfile
+        from updater import download_file
+        dest_dir = Path(tempfile.gettempdir()) / "dctools_update"
+        try:
+            dest_dir.mkdir(parents=True, exist_ok=True)
+        except Exception:
+            pass
+        dest = dest_dir / f"DCTools_{version}.exe"
+
         dlg = tk.Toplevel(self.root)
         dlg.title("Обновление")
         dlg.transient(self.root)
         dlg.resizable(False, False)
-        dlg.protocol("WM_DELETE_WINDOW", lambda: None)  # нельзя прервать установку
+        dlg.protocol("WM_DELETE_WINDOW", lambda: None)
         body = ttk.Frame(dlg, padding=18)
         body.pack(fill="both", expand=True)
-        ttk.Label(body, text=f"Устанавливается версия v{version}",
+        ttk.Label(body, text=f"Скачивается версия v{version}",
                   font=("Segoe UI", 11, "bold")).pack(anchor="w")
         ttk.Label(body, text=f"Текущая версия: v{APP_VERSION}",
                   foreground="#5a5a5a").pack(anchor="w", pady=(2, 0))
-        if notes:
-            ttk.Label(body, text=notes, foreground="#5a5a5a", justify="left",
-                      wraplength=460).pack(anchor="w", pady=(10, 0))
-        bar = ttk.Progressbar(body, mode="indeterminate", length=460)
+        bar = ttk.Progressbar(body, mode="determinate", maximum=100, length=460)
         bar.pack(fill="x", pady=(14, 6))
-        bar.start(12)
-        status = ttk.Label(body, text="Скачивается и устанавливается обновление…",
+        status = ttk.Label(body, text="Подключение к серверу…",
                            foreground="#5a5a5a")
         status.pack(anchor="w")
         _center_window_over(dlg, self.root)
-        self._global_log(f"Обновление: устанавливается v{version}", "info")
+        self._global_log(f"Обновление: скачивание v{version}", "info")
 
-        def finish(err: str) -> None:
-            bar.stop()
-            if err:
+        def on_progress(done: int, total: int | None) -> None:
+            def apply() -> None:
+                if not dlg.winfo_exists():
+                    return
+                if total:
+                    pct = min(100, int(done * 100 / total))
+                    bar.configure(value=pct)
+                    status.configure(
+                        text=f"Скачано {done / 1048576:.1f} из "
+                             f"{total / 1048576:.1f} МБ — {pct}%")
+                else:
+                    status.configure(text=f"Скачано {done / 1048576:.1f} МБ")
+            try:
+                self.root.after(0, apply)
+            except Exception:
+                pass
+
+        def finish(ok: bool) -> None:
+            try:
                 dlg.destroy()
-                self._global_log(f"Обновление: {err}", "error")
-                messagebox.showerror("Обновление", err)
+            except Exception:
+                pass
+            if not ok or not dest.is_file():
+                self._global_log("Обновление: не удалось скачать файл", "error")
+                messagebox.showerror(
+                    "Обновление",
+                    "Не удалось скачать обновление. Проверьте подключение "
+                    "к интернету и попробуйте ещё раз.")
                 return
-            status.configure(text="Готово. Перезапуск программы…")
-            self._global_log(f"Обновление v{version}: установка запущена, "
-                             "перезапуск приложения", "ok")
-            dlg.after(900, lambda: (dlg.destroy(), self._close_for_update()))
+            self._global_log(f"Обновление v{version}: файл скачан", "ok")
+            self._pending_update_path = str(dest)
+            self._pending_update_version = version
+            choice = _centered_message(
+                self.root, "question", "Обновление",
+                f"Версия v{version} скачана.\n\n"
+                "Перезапустить программу сейчас, чтобы установить обновление?\n"
+                "Если выбрать «Позже», обновление установится при следующем "
+                "запуске программы.",
+                [("Перезапустить", "now"), ("Позже", "later")])
+            if choice == "now":
+                err = run_self_update(str(dest))
+                if err:
+                    messagebox.showerror("Обновление", err)
+                    return
+                self.root.after(300, self._close_for_update)
+            else:
+                try:
+                    self._save_config()
+                except Exception:
+                    pass
+                self._show_toast("Обновление скачано — установится "
+                                 "при следующем запуске")
 
         def work() -> None:
+            ok = download_file(url, dest, timeout=300, progress=on_progress)
             try:
-                err = run_self_update(url)
-            except Exception as exc:
-                err = f"Не удалось установить обновление: {exc}"
-            try:
-                self.root.after(0, lambda: finish(err))
+                self.root.after(0, lambda: finish(ok))
             except Exception:
-                pass  # окно уже закрыто — обновление всё равно запущено
+                pass
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -873,6 +921,33 @@ class ConverterGui:
             self.root.destroy()
         except Exception:
             pass
+
+    def _check_pending_update(self) -> None:
+        """При запуске предлагает установить ранее скачанное обновление."""
+        path = getattr(self, "_pending_update_path", None)
+        if not path:
+            return
+        try:
+            exists = Path(path).is_file()
+        except Exception:
+            exists = False
+        if not exists:
+            self._pending_update_path = None
+            return
+        version = getattr(self, "_pending_update_version", "")
+        label = f" v{version}" if version else ""
+        choice = _centered_message(
+            self.root, "question", "Обновление",
+            f"Скачано обновление{label}.\n\nУстановить его сейчас?\n"
+            "Программа закроется и запустится заново уже новой версией.",
+            [("Установить", "now"), ("Позже", "later")])
+        if choice != "now":
+            return
+        err = run_self_update(str(path))
+        if err:
+            messagebox.showerror("Обновление", err)
+            return
+        self.root.after(300, self._close_for_update)
 
     def _show_toast(self, message: str) -> None:
         """Показывает авто-скрывающийся баннер-уведомление в правом нижнем углу."""
@@ -2597,6 +2672,8 @@ class ConverterGui:
         # в «Журнал» — централизованный перехват messagebox
         _install_centered_dialogs(self.root)
         self._install_messagebox_log_hook()
+        # предложить установить ранее скачанное обновление
+        self.root.after(1500, self._check_pending_update)
 
     def _fit_window(self) -> None:
         """Автоматически подстраивает размер окна, чтобы весь контент
@@ -7219,6 +7296,16 @@ class ConverterGui:
             self.merge_csv_var.set(bool(data.get("merge_csv", False)))
         except Exception:
             pass
+        # отложенное обновление: путь к скачанному файлу и его версия
+        try:
+            pending = data.get("pending_update")
+            if isinstance(pending, str) and pending:
+                self._pending_update_path = pending
+            pver = data.get("pending_update_version")
+            if isinstance(pver, str):
+                self._pending_update_version = pver
+        except Exception:
+            pass
 
         # выбор сканера (сохраняем между запусками)
         try:
@@ -7338,6 +7425,8 @@ class ConverterGui:
             "profiles": self._profiles,
             "scanner_mode": self.scanner_mode_var.get(),
             "scanner_port": self.scanner_port_var.get(),
+            "pending_update": self._pending_update_path or "",
+            "pending_update_version": self._pending_update_version or "",
         }
         try:
             with open(cfg, "w", encoding="utf-8") as fh:

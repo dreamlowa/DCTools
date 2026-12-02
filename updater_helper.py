@@ -172,11 +172,49 @@ def _tmp_dir_for(exe: Path) -> Path:
         return tmp
 
 
+def _log(message: str) -> None:
+    """Пишет строку в журнал обновления (%TEMP%\\dctools_update.log)."""
+    try:
+        log = Path(tempfile.gettempdir()) / "dctools_update.log"
+        with open(log, "a", encoding="utf-8") as fh:
+            fh.write(time.strftime("%Y-%m-%d %H:%M:%S ") + message + "\n")
+    except Exception:
+        pass
+
+
+def replace_exe_retry(exe: Path, new_exe: Path,
+                      attempts: int = 15, delay: float = 1.0) -> bool:
+    """Подменяет EXE с повторами: файл может быть ещё занят антивирусом."""
+    for i in range(attempts):
+        if replace_exe(exe, new_exe):
+            _log(f"replace ok (attempt {i + 1})")
+            return True
+        time.sleep(delay)
+    _log("replace failed after retries")
+    return False
+
+
+def launch_app(exe: Path, attempts: int = 8, delay: float = 1.5) -> bool:
+    """Запускает приложение с повторами: после подмены файл может быть
+    временно заблокирован антивирусом."""
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    for i in range(attempts):
+        try:
+            subprocess.Popen([str(exe)], cwd=str(exe.parent),
+                             creationflags=creationflags, close_fds=True)
+            _log(f"launch ok (attempt {i + 1})")
+            return True
+        except Exception as exc:
+            _log(f"launch failed: {exc}")
+            time.sleep(delay)
+    return False
+
+
 def main() -> int:
     if len(sys.argv) < 3:
         return 1
     exe = Path(sys.argv[1])
-    url = sys.argv[2]
+    source = sys.argv[2]
     if exe.suffix.lower() != ".exe":
         return 1
 
@@ -187,29 +225,40 @@ def main() -> int:
     except Exception:
         pass
 
-    if not download(url, new_exe):
-        return 2
+    # источник — либо локальный уже скачанный файл, либо URL
+    src_path = Path(source)
+    if src_path.is_file():
+        try:
+            import shutil
+            shutil.copy2(str(src_path), str(new_exe))
+            _log(f"copied local file {src_path}")
+        except Exception as exc:
+            _log(f"copy failed: {exc}")
+            return 2
+    else:
+        if not download(source, new_exe):
+            _log(f"download failed: {source}")
+            return 2
     # защита от «скачался HTML/обрывок»: EXE приложения заметно больше 1 МБ
     try:
         if new_exe.stat().st_size < 1_000_000:
+            _log("downloaded file too small")
             return 2
     except OSError:
         return 2
 
     if not wait_for_app_exit(exe):
+        _log("app did not exit in time")
         return 4
 
-    if not replace_exe(exe, new_exe):
+    if not replace_exe_retry(exe, new_exe):
         return 3
 
     _fix_shortcuts(exe)
 
-    # перезапускаем приложение
-    try:
-        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-        subprocess.Popen([str(exe)], creationflags=creationflags, close_fds=True)
-    except Exception:
-        pass
+    # перезапускаем приложение (с повторами)
+    launch_app(exe)
+    _log("update finished")
     return 0
 
 
