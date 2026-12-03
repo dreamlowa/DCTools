@@ -919,8 +919,12 @@ def build_label_page(
     size_expiry: float | None = None,
     size_batch: float | None = None,
     size_code: float | None = None,
+    code_pos: str = "center",
 ) -> bool:
-    """Рендерит одну этикетку нужного размера с DataMatrix по центру.
+    """Рендерит одну этикетку нужного размера.
+
+    code_pos="center" — DataMatrix сверху, текст под ним (по умолчанию);
+    "left"/"right" — DataMatrix сбоку, текст в оставшейся колонке.
 
     use_short=True — DataMatrix строится из укороченного кода идентификации
     (01+GTIN+21+серия, без криптохвоста 91/92), а не из полного.
@@ -1080,6 +1084,94 @@ def build_label_page(
         else:
             code_with_sub = []
 
+        # Боковая раскладка для неквадратных этикеток: DataMatrix слева или
+        # справа, весь текст — в оставшейся колонке.
+        margin = 4
+        if code_pos in ("left", "right"):
+            avail_h = max(h_pt - 2 * margin, 8)
+            avail_w = max(w_pt - 2 * margin, 8)
+            dm_h = min(avail_h, avail_w * 0.52)
+            dm_w = min(dm_h * aspect, avail_w * 0.55)
+            text_w = max(avail_w - dm_w - 6, 8)
+
+            def _side_fs(manual, strings):
+                if manual and manual >= 2:
+                    return float(manual)
+                size = 6.5
+                while size > 3 and strings and any(_tw(s, size) > text_w for s in strings):
+                    size -= 0.5
+                return size
+
+            fs_date = _side_fs(size_date, date_lines)
+            fs_expiry = _side_fs(size_expiry, expiry_lines)
+            fs_batch = _side_fs(size_batch, batch_lines)
+            if size_date is None and size_expiry is None and size_batch is None:
+                common_fs = min(fs_date, fs_expiry, fs_batch)
+                fs_date = fs_expiry = fs_batch = common_fs
+            fs_name = _side_fs(size_name, name_lines)
+            fs_code = _side_fs(size_code, code_with_sub)
+
+            def _wrap_side(text: str, fsize: float) -> list[str]:
+                if _tw(text, fsize) <= text_w:
+                    return [text]
+                chunks: list[str] = []
+                cur = ""
+                for char in text:
+                    if _tw(cur + char, fsize) > text_w and cur:
+                        chunks.append(cur)
+                        cur = char
+                    else:
+                        cur += char
+                if cur:
+                    chunks.append(cur)
+                return chunks
+
+            side_rows: list[tuple[str, float, str]] = []
+            for text_line in name_lines:
+                side_rows.extend(
+                    (chunk, fs_name, bold_font if bold_name else use_font)
+                    for chunk in _wrap_side(text_line, fs_name)
+                )
+            side_rows.extend((t, fs_date, bold_font if bold_date else use_font) for t in date_lines)
+            side_rows.extend((t, fs_expiry, bold_font if bold_expiry else use_font) for t in expiry_lines)
+            side_rows.extend((t, fs_batch, bold_font if bold_batch else use_font) for t in batch_lines)
+            for text_line in code_with_sub:
+                side_rows.extend(
+                    (chunk, fs_code, bold_font if bold_code else use_font)
+                    for chunk in _wrap_side(text_line, fs_code)
+                )
+
+            line_h = 10.0
+            if side_rows:
+                line_h = min(line_h, max(avail_h / len(side_rows), 5.5))
+            block_h = len(side_rows) * line_h
+            start_top = margin + max((avail_h - block_h) / 2, 0)
+
+            if code_pos == "left":
+                text_cx = margin + dm_w + 6 + text_w / 2
+                code_x = margin
+            else:
+                text_cx = margin + text_w / 2
+                code_x = w_pt - margin - dm_w
+
+            for row_index, (chnk, fsize, fname) in enumerate(side_rows):
+                baseline = start_top + (row_index + 1) * line_h - 2.5
+                if baseline > h_pt - margin + 1:
+                    break
+                text_w_px = _tw(chnk, fsize)
+                page.insert_text(
+                    (text_cx - text_w_px / 2, baseline), chnk,
+                    fontsize=fsize, fontname=fname,
+                )
+
+            if dm_w >= 6 and dm_h >= 6:
+                code_top = (h_pt - dm_h) / 2
+                page.insert_image(
+                    pymupdf.Rect(code_x, code_top, code_x + dm_w, code_top + dm_h),
+                    filename=str(png_path),
+                )
+            return _code_ok
+
         # ЕДИНЫЙ шрифт для даты/партии/наименования. Если задан ручной размер
         # (size_date и т.п.) — используем его; иначе автоподбор, чтобы дата и
         # партия влезали в ширину без переноса (минимум 3pt).
@@ -1227,6 +1319,7 @@ def generate_label_pdf(
     size_expiry: float | None = None,
     size_batch: float | None = None,
     size_code: float | None = None,
+    code_pos: str = "center",
     progress_cb=None,
     cancel_event=None,
 ) -> tuple[int, str, Path]:
@@ -1287,6 +1380,7 @@ def generate_label_pdf(
                     size_expiry=size_expiry,
                     size_batch=size_batch,
                     size_code=size_code,
+                    code_pos=code_pos,
                 )
                 ok_count += 1
                 if not ok:
@@ -1436,6 +1530,7 @@ def export_labels_png(
     size_expiry: float | None = None,
     size_batch: float | None = None,
     size_code: float | None = None,
+    code_pos: str = "center",
     progress_cb=None,
     cancel_event=None,
 ) -> tuple[int, str]:
@@ -1479,6 +1574,7 @@ def export_labels_png(
         size_expiry=size_expiry,
         size_batch=size_batch,
         size_code=size_code,
+        code_pos=code_pos,
         progress_cb=progress_cb,
         cancel_event=cancel_event,
     )

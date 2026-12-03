@@ -501,6 +501,7 @@ class ConverterGui:
         self.dm_show_short_var = tk.BooleanVar(value=False)
         self.dm_status_var = tk.StringVar(value="Выберите CSV или PDF с кодами маркировки")
         self.dm_label_size_var = tk.StringVar(value="25 × 25")
+        self.dm_code_pos_var = tk.StringVar(value="По центру")
         self.dm_group_var = tk.StringVar(value="— без группы —")
         self.dm_date_var = tk.StringVar()
         self.dm_batch_var = tk.StringVar()
@@ -2054,6 +2055,18 @@ class ConverterGui:
         self.dm_size_combo.grid(row=2, column=1, sticky="w", pady=(0, 8))
         self.dm_size_combo.bind("<<ComboboxSelected>>", self._on_preview_input_change)
 
+        # --- Расположение DataMatrix на этикетке (для неквадратных) ---
+        ttk.Label(data_frame, text="Код на этикетке:").grid(
+            row=2, column=2, sticky="e", padx=(14, 6), pady=(0, 8)
+        )
+        self.dm_code_pos_combo = ttk.Combobox(
+            data_frame, textvariable=self.dm_code_pos_var,
+            values=("По центру", "Слева", "Справа"),
+            state="readonly", width=12,
+        )
+        self.dm_code_pos_combo.grid(row=2, column=3, sticky="w", pady=(0, 8))
+        self.dm_code_pos_combo.bind("<<ComboboxSelected>>", self._on_preview_input_change)
+
         # --- Строка: дата производства (поле + формат + «Жирн.» + размер) ---
         ttk.Label(data_frame, text="Дата произв.:").grid(
             row=3, column=0, sticky="ne", padx=(0, 8), pady=(0, 8)
@@ -2906,11 +2919,26 @@ class ConverterGui:
         self._update_live_mock()
 
     @staticmethod
-    def _dm_default_output(source: Path) -> Path:
-        """Имя итогового PDF: для PDF-источника не перезаписываем исходник."""
-        if source.suffix.lower() == ".pdf":
-            return source.with_name(source.stem + "_этикетки.pdf")
-        return source.with_suffix(".pdf")
+    def _sanitize_filename_part(value: str, limit: int = 60) -> str:
+        """Убирает из части имени файла символы, запрещённые в Windows."""
+        cleaned = "".join(" " if char in '<>:"/\\|?*' else char for char in value)
+        cleaned = " ".join(cleaned.split())
+        return cleaned[:limit].strip()
+
+    def _dm_default_output(self, source: Path) -> Path:
+        """Имя итогового PDF: «Наименование 30x20_этикетки.pdf».
+
+        Наименование берётся из поля «Наименование», размер — из выбранного
+        размера этикетки. Суффикс «_этикетки» не даёт перезаписать исходный
+        заказ, если источником был PDF."""
+        try:
+            size_w, size_h = self._parse_label_size(self.dm_label_size_var.get())
+            size_part = f"{size_w:g}x{size_h:g}"
+        except Exception:
+            size_part = ""
+        base = self._sanitize_filename_part(self.dm_name_var.get().strip()) or source.stem
+        parts = [base] + ([size_part] if size_part else [])
+        return source.with_name(" ".join(parts) + "_этикетки.pdf")
 
     def _schedule_preview(self, delay_ms: int = 30) -> None:
         """Отложенный запуск предпросмотра — чтобы канвас успел получить
@@ -3125,6 +3153,7 @@ class ConverterGui:
             "show_batch": bool(self.dm_show_batch_var.get()),
             "show_code": bool(self.dm_show_code_var.get()),
             "use_short": bool(self.dm_show_short_var.get()),
+            "code_pos": self._code_pos_value(),
             "bold_name": bool(self.dm_bold_name_var.get()),
             "bold_date": bool(self.dm_bold_date_var.get()),
             "bold_expiry": bool(self.dm_bold_expiry_var.get()),
@@ -3166,6 +3195,7 @@ class ConverterGui:
                     size_expiry=settings["size_expiry"],
                     size_batch=settings["size_batch"],
                     size_code=settings["size_code"],
+                    code_pos=settings["code_pos"],
                     progress_cb=lambda done, total: self._on_progress_state(done, total),
                     cancel_event=self._cancel_event,
                 )
@@ -3490,6 +3520,7 @@ class ConverterGui:
             "show_batch": bool(self.dm_show_batch_var.get()),
             "show_code": bool(self.dm_show_code_var.get()),
             "use_short": bool(self.dm_show_short_var.get()),
+            "code_pos": self._code_pos_value(),
             "bold_name": bool(self.dm_bold_name_var.get()),
             "bold_date": bool(self.dm_bold_date_var.get()),
             "bold_expiry": bool(self.dm_bold_expiry_var.get()),
@@ -3510,6 +3541,7 @@ class ConverterGui:
                 "show_batch": bool(self.dm_show_batch_var.get()),
                 "show_code": bool(self.dm_show_code_var.get()),
                 "use_short": bool(self.dm_show_short_var.get()),
+            "code_pos": self._code_pos_value(),
                 "codes": total_codes,
             },
         }
@@ -3545,6 +3577,7 @@ class ConverterGui:
                     size_expiry=settings["size_expiry"],
                     size_batch=settings["size_batch"],
                     size_code=settings["size_code"],
+                    code_pos=settings["code_pos"],
                     progress_cb=_on_progress,
                     cancel_event=self._cancel_event,
                 )
@@ -3789,6 +3822,14 @@ class ConverterGui:
         """Масштаб Zint (множитель модуля) под ширину этикетки."""
         return dm_scale_for(size_w)
 
+    def _code_pos_value(self) -> str:
+        """Расположение DataMatrix на этикетке: center / left / right."""
+        return {
+            "По центру": "center",
+            "Слева": "left",
+            "Справа": "right",
+        }.get(self.dm_code_pos_var.get(), "center")
+
     def _on_dm_group_change(self, _event=None) -> None:
         """Подсказка по требуемому размеру/элементу кода и подбор размеров."""
         group = self.dm_group_var.get()
@@ -3866,6 +3907,7 @@ class ConverterGui:
             "show_batch": bool(self.dm_show_batch_var.get()),
             "show_code": bool(self.dm_show_code_var.get()),
             "use_short": bool(self.dm_show_short_var.get()),
+            "code_pos": self._code_pos_value(),
         }
 
         def work() -> None:
@@ -3894,6 +3936,7 @@ class ConverterGui:
                     show_code=settings["show_code"],
                     use_short=settings["use_short"],
                     scale=settings["scale"],
+                    code_pos=settings["code_pos"],
                 )
                 actual = _save_path or tmp_pdf
                 self.events.put(("dm_printed", {
@@ -4782,6 +4825,7 @@ class ConverterGui:
             "show_batch": bool(self.dm_show_batch_var.get()),
             "show_code": bool(self.dm_show_code_var.get()),
             "use_short": bool(self.dm_show_short_var.get()),
+            "code_pos": self._code_pos_value(),
         }
 
     def _preview_dm(self) -> None:
@@ -4977,6 +5021,7 @@ class ConverterGui:
         show_batch = params["show_batch"]
         show_code = params["show_code"]
         use_short = bool(params.get("use_short", False))
+        code_pos = params.get("code_pos", "center")
 
         canvas_w = display_width
         if canvas_w < 100:
@@ -5020,20 +5065,7 @@ class ConverterGui:
                     label = Image.new("RGBA", (disp_w, disp_h), "white")
                     draw = ImageDraw.Draw(label)
 
-                    # DataMatrix — в верхней части этикетки (крупный)
-                    m = 8
-                    top_margin = 10  # небольшой отступ сверху
-                    top_area_h = int(disp_h * 0.50)
-                    dm_w = disp_w - 2 * m
-                    dm_h = int(dm_w * dm.height / dm.width)
-                    if dm_h > top_area_h - top_margin:
-                        dm_h = top_area_h - top_margin
-                        dm_w = int(dm_h * dm.width / dm.height)
-                    dm_resized = dm.resize((dm_w, dm_h), Image.LANCZOS)
-                    label.paste(dm_resized, ((disp_w - dm_w) // 2, top_margin), dm_resized)
-
-                    # текст под штрихкодом — по центру этикетки (как в макете)
-                    y_text = top_margin + dm_h + 6
+                    # текст этикетки: дата, срок, партия, наименование, код
                     lines = []
                     if show_date and production_date:
                         lines.append(f"Дата производства: {production_date}")
@@ -5045,10 +5077,48 @@ class ConverterGui:
                         lines.append(name)
                     if show_code:
                         lines.append(code.replace("\x1d", "\u29f8"))
-                    for line in lines:
-                        line_w = draw.textlength(line, font=font)
-                        draw.text(((disp_w - line_w) / 2, y_text), line, fill="black", font=font)
-                        y_text += 11
+
+                    m = 8
+                    if code_pos in ("left", "right"):
+                        # DataMatrix сбоку, текст — в оставшейся колонке
+                        dm_h = min(disp_h - 2 * m, int((disp_w - 2 * m) * 0.52))
+                        dm_w = int(dm_h * dm.width / dm.height)
+                        dm_resized = dm.resize((dm_w, dm_h), Image.LANCZOS)
+                        dm_y = (disp_h - dm_h) // 2
+                        if code_pos == "left":
+                            dm_x = m
+                            text_x0 = m + dm_w + 6
+                            text_x1 = disp_w - m
+                        else:
+                            dm_x = disp_w - m - dm_w
+                            text_x0 = m
+                            text_x1 = disp_w - m - dm_w - 6
+                        label.paste(dm_resized, (dm_x, dm_y), dm_resized)
+                        line_h = 11
+                        y_text = max((disp_h - len(lines) * line_h) // 2, m)
+                        text_cx = (text_x0 + text_x1) / 2
+                        for line in lines:
+                            line_w = draw.textlength(line, font=font)
+                            draw.text((text_cx - line_w / 2, y_text), line, fill="black", font=font)
+                            y_text += line_h
+                    else:
+                        # DataMatrix — в верхней части этикетки (крупный)
+                        top_margin = 10  # небольшой отступ сверху
+                        top_area_h = int(disp_h * 0.50)
+                        dm_w = disp_w - 2 * m
+                        dm_h = int(dm_w * dm.height / dm.width)
+                        if dm_h > top_area_h - top_margin:
+                            dm_h = top_area_h - top_margin
+                            dm_w = int(dm_h * dm.width / dm.height)
+                        dm_resized = dm.resize((dm_w, dm_h), Image.LANCZOS)
+                        label.paste(dm_resized, ((disp_w - dm_w) // 2, top_margin), dm_resized)
+
+                        # текст под штрихкодом — по центру этикетки (как в макете)
+                        y_text = top_margin + dm_h + 6
+                        for line in lines:
+                            line_w = draw.textlength(line, font=font)
+                            draw.text(((disp_w - line_w) / 2, y_text), line, fill="black", font=font)
+                            y_text += 11
                     labels.append(label)
             except Exception:
                 # ошибочный код (некорректный формат) — пропускаем, не срывая весь предпросмотр
@@ -5138,9 +5208,25 @@ class ConverterGui:
 
         # реальный первый код из выбранного CSV (если есть)
         first_code = self._first_csv_code()
-        dm_size = min(lbl_w * 0.62, lbl_h * 0.62)
-        dm_x = x0 + (lbl_w - dm_size) / 2
-        dm_y = y0 + 26
+        code_pos = self._code_pos_value()
+        if code_pos in ("left", "right"):
+            # код сбоку: квадрат по высоте этикетки, текст — в свободной колонке
+            dm_size = max(min(lbl_h - 34, (lbl_w - 24) * 0.52), 10)
+            dm_y = y0 + (lbl_h - dm_size) / 2
+            dm_x = x0 + 10 if code_pos == "left" else x0 + lbl_w - 10 - dm_size
+            if code_pos == "left":
+                text_cx = (x0 + 10 + dm_size + 8 + x0 + lbl_w - 10) / 2
+            else:
+                text_cx = (x0 + 10 + x0 + lbl_w - 10 - dm_size - 8) / 2
+            ty = y0 + 12
+            mini = max(5, int(5 * (max(lbl_w - dm_size - 20, 40) / 90)))
+        else:
+            dm_size = min(lbl_w * 0.62, lbl_h * 0.62)
+            dm_x = x0 + (lbl_w - dm_size) / 2
+            dm_y = y0 + 26
+            text_cx = x0 + lbl_w / 2
+            ty = dm_y + dm_size + 10
+            mini = max(5, int(5 * (lbl_w / 150)))
 
         if first_code:
             # Настоящий DataMatrix (по стандарту GS1/ECC200) подгружается
@@ -5177,13 +5263,10 @@ class ConverterGui:
                 text="Загрузите файл", fill="#999999", font=("Arial", 9),
             )
 
-        # текст под кодом: наименование, дата, партия, первый код
-        tx = x0
-        ty = dm_y + dm_size + 10
-        mini = max(5, int(5 * (lbl_w / 150)))
+        # текст рядом с кодом (или под ним при центрировании)
         def line(s, bold=False):
             canvas.create_text(
-                x0 + lbl_w / 2, ty, text=s or " ", fill="#333333",
+                text_cx, ty, text=s or " ", fill="#333333",
                 font=("Arial", mini, "bold" if bold else "normal"), anchor="n"
             )
         if self.dm_show_date_var.get() and self.dm_date_var.get().strip():
@@ -7446,6 +7529,7 @@ class ConverterGui:
         """Собирает текущие настройки этикетки в dict для шаблона."""
         return {
             "label_size": self.dm_label_size_var.get(),
+            "code_pos": self.dm_code_pos_var.get(),
             "group": self.dm_group_var.get(),
             "show_date": bool(self.dm_show_date_var.get()),
             "show_expiry": bool(self.dm_show_expiry_var.get()),
@@ -7476,6 +7560,7 @@ class ConverterGui:
             return
         mapping = {
             "label_size": (self.dm_label_size_var, str),
+            "code_pos": (self.dm_code_pos_var, str),
             "group": (self.dm_group_var, str),
             "name": (self.dm_name_var, str),
             "date": (self.dm_date_var, str),
@@ -7807,6 +7892,7 @@ class ConverterGui:
             "escape_mode": self.escape_mode_var.get(),
             "merge_csv": bool(self.merge_csv_var.get()),
             "dm_label_size": self.dm_label_size_var.get(),
+            "dm_code_pos": self.dm_code_pos_var.get(),
             "dm_group": self.dm_group_var.get(),
             "dm_show_date": bool(self.dm_show_date_var.get()),
             "dm_show_expiry": bool(self.dm_show_expiry_var.get()),
@@ -7853,6 +7939,7 @@ class ConverterGui:
             "scanner_mode": self.scanner_mode_var.get(),
             "scanner_port": self.scanner_port_var.get(),
             "dm_label_size": self.dm_label_size_var.get(),
+            "dm_code_pos": self.dm_code_pos_var.get(),
             "dm_group": self.dm_group_var.get(),
             "dm_show_date": bool(self.dm_show_date_var.get()),
             "dm_show_expiry": bool(self.dm_show_expiry_var.get()),
@@ -7963,6 +8050,12 @@ class ConverterGui:
         try:
             if isinstance(settings.get("dm_label_size"), str):
                 self.dm_label_size_var.set(settings["dm_label_size"])
+        except Exception:
+            pass
+        try:
+            code_pos = settings.get("dm_code_pos")
+            if code_pos in ("По центру", "Слева", "Справа"):
+                self.dm_code_pos_var.set(code_pos)
         except Exception:
             pass
         try:

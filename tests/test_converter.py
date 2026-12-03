@@ -211,7 +211,8 @@ class WriteCodesCsvTest(unittest.TestCase):
             target = Path(td) / "codes.csv"
             cv.write_codes_csv(target, codes, escape_csv=False)
             # newline="" — не перекодируем CRLF в LF (как делают universal newlines)
-            content = target.read_text(encoding="utf-8-sig", newline="")
+            with open(target, encoding="utf-8-sig", newline="") as fh:
+                content = fh.read()
             self.assertIn(_full_code_str(), content)
             self.assertIn(_full_code_str(serial="SER555"), content)
             # строки разделены CRLF
@@ -223,6 +224,48 @@ class WriteCodesCsvTest(unittest.TestCase):
             cv.write_codes_csv(target, [_make_marking_code(_full_code_str())],
                                escape_csv=True)
             self.assertTrue(target.exists())
+
+
+@unittest.skipUnless(cv.find_zint_exe() is not None, "нужен zint.exe")
+class LabelPlacementTest(unittest.TestCase):
+    """DataMatrix на этикетке: по центру сверху, слева или справа."""
+
+    def _render(self, code_pos: str):
+        import pymupdf
+
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / f"{code_pos}.pdf"
+            pages, err, saved = cv.generate_label_pdf(
+                _full_code_str(),
+                out,
+                label_w_mm=30,
+                label_h_mm=20,
+                production_date="12.2026",
+                expiry="12.2028",
+                code_pos=code_pos,
+            )
+            self.assertEqual(pages, 1)
+            self.assertEqual(err, "")
+            with pymupdf.open(saved) as doc:
+                page = doc[0]
+                images = page.get_image_info()
+                self.assertTrue(images, "DataMatrix не найден на этикетке")
+                return images[0]["bbox"], page.rect.width, page.rect.height
+
+    def test_center_code_on_top(self) -> None:
+        bbox, width, height = self._render("center")
+        self.assertAlmostEqual((bbox[0] + bbox[2]) / 2, width / 2, delta=width * 0.15)
+        self.assertLess(bbox[3], height * 0.65)
+
+    def test_left_code_on_left(self) -> None:
+        bbox, width, _height = self._render("left")
+        self.assertLess(bbox[0], width * 0.15)
+        self.assertLess(bbox[2], width * 0.65)
+
+    def test_right_code_on_right(self) -> None:
+        bbox, width, _height = self._render("right")
+        self.assertGreater(bbox[0], width * 0.35)
+        self.assertGreater(bbox[2], width * 0.85)
 
 
 if __name__ == "__main__":
