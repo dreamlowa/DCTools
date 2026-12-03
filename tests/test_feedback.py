@@ -127,5 +127,37 @@ class SendFeedbackSplitTest(unittest.TestCase):
         self.assertEqual(sent[1][1][0]["payload"]["token"], "tok-log.txt")
 
 
+class UserIdFromUpdateTest(unittest.TestCase):
+    def test_bot_started(self) -> None:
+        self.assertEqual(
+            feedback.user_id_from_update({"user": {"user_id": 123}}), "123")
+
+    def test_message_sender(self) -> None:
+        self.assertEqual(
+            feedback.user_id_from_update(
+                {"message": {"sender": {"user_id": 777}}}),
+            "777",
+        )
+
+    def test_unknown_update(self) -> None:
+        self.assertEqual(
+            feedback.user_id_from_update({"update_type": "dialog_cleared"}), "")
+
+
+class WaitForUserIdTest(unittest.TestCase):
+    def test_requires_token(self) -> None:
+        with self.assertRaises(feedback.FeedbackError):
+            feedback.wait_for_user_id("")
+
+    def test_returns_id_from_updates(self) -> None:
+        payload = {"marker": "m", "updates": [{"user": {"user_id": 42}}]}
+        with patch.object(feedback, "_api_request", return_value=payload):
+            self.assertEqual(feedback.wait_for_user_id("token", timeout=5), "42")
+
+    def test_timeout_raises(self) -> None:
+        with self.assertRaises(feedback.FeedbackError):
+            feedback.wait_for_user_id("token", timeout=0)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -82,6 +82,50 @@ def check_token(token: str) -> str:
     return str(name)
 
 
+def user_id_from_update(update: dict) -> str:
+    """Достаёт user_id отправителя из обновления MAX (bot_started/message_created)."""
+    if not isinstance(update, dict):
+        return ""
+    user = update.get("user") or {}
+    if isinstance(user, dict) and user.get("user_id"):
+        return str(user["user_id"])
+    message = update.get("message") or {}
+    sender = message.get("sender") or {}
+    if isinstance(sender, dict) and sender.get("user_id"):
+        return str(sender["user_id"])
+    return ""
+
+
+def wait_for_user_id(token: str, timeout: float = 120.0, progress=None) -> str:
+    """Ждёт сообщение боту (например, /start) и возвращает user_id отправителя.
+
+    Позволяет получить ID прямо из формы, без запуска отдельного скрипта:
+    пользователь вставляет токен, нажимает «Получить ID» и отправляет боту
+    /start. Время ожидания ограничено timeout секундами.
+    """
+    token = (token or "").strip()
+    if not token:
+        raise FeedbackError("Не задан токен бота MAX.")
+    deadline = time.time() + timeout
+    marker = ""
+    while time.time() < deadline:
+        params: dict[str, object] = {"timeout": 30, "limit": 100}
+        if marker:
+            params["marker"] = marker
+        query = urllib.parse.urlencode(params)
+        payload = _api_request(
+            f"{MAX_API}/updates?{query}", token=token, method="GET")
+        marker = str(payload.get("marker") or marker)
+        for update in payload.get("updates") or []:
+            user_id = user_id_from_update(update)
+            if user_id:
+                return user_id
+        if progress:
+            progress("Жду /start от вас в MAX…")
+    raise FeedbackError(
+        "Не дождался сообщения от вас. Отправьте боту /start и повторите.")
+
+
 def _api_request(url: str, *, token: str, data: bytes | None = None,
                  headers: dict | None = None, method: str = "POST") -> dict:
     request_headers = {"Authorization": token}

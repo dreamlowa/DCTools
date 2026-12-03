@@ -1,5 +1,5 @@
 {
-  "version": "1.9.3",
-  "url": "https://github.com/dreamlowa/DMTools/releases/download/v1.9.3/DCTools.exe",
-  "notes": "Форма «Сообщить об ошибке»: кнопка «Проверить подключение» (показывает имя бота MAX), запасная кнопка «Открыть GitHub», оформление в текущей теме и закруглённые кнопки."
+  "version": "1.9.4",
+  "url": "https://github.com/dreamlowa/DMTools/releases/download/v1.9.4/DCTools.exe",
+  "notes": "Форма «Сообщить об ошибке»: кнопка «Получить ID» — вставьте токен, нажмите её и отправьте боту /start, ID подставится и сохранится автоматически. Тесты: 130."
 }

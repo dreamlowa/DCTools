@@ -7170,6 +7170,18 @@ class ConverterGui:
                             self._feedback_check_button.configure(state="normal")
                         except Exception:
                             pass
+                elif event_type == "feedback_user_id":
+                    if getattr(self, "max_user_id_var", None) is not None:
+                        self.max_user_id_var.set(str(payload))
+                    if getattr(self, "_feedback_status_var", None) is not None:
+                        self._feedback_status_var.set(f"ID получателя: {payload}")
+                    self._save_config()
+                elif event_type == "feedback_id_done":
+                    if getattr(self, "_feedback_id_button", None) is not None:
+                        try:
+                            self._feedback_id_button.configure(state="normal")
+                        except Exception:
+                            pass
                 elif event_type == "live_preview":
                     self._draw_live_image(payload)
                 elif event_type == "et_preview_done":
@@ -8354,12 +8366,42 @@ class ConverterGui:
             row=5, column=1, sticky="ew", pady=(8, 0)
         )
 
+        def fetch_id() -> None:
+            """Ждёт /start от пользователя и подставляет его user_id."""
+            token = self.max_token_var.get().strip()
+            if not token:
+                messagebox.showerror("MAX", "Сначала вставьте токен бота.", parent=win)
+                return
+            self._feedback_status_var.set("Отправьте /start боту в MAX…")
+            self._feedback_id_button.configure(state="disabled")
+
+            def work() -> None:
+                try:
+                    user_id = feedback.wait_for_user_id(
+                        token, timeout=120,
+                        progress=lambda message: self.events.put(
+                            ("feedback_status", message)))
+                    self.events.put(("feedback_user_id", user_id))
+                except Exception as exc:
+                    self.events.put(("feedback_error", str(exc)))
+                finally:
+                    self.events.put(("feedback_id_done", None))
+
+            threading.Thread(target=work, daemon=True).start()
+
         ttk.Label(frame, text="ID получателя:").grid(
             row=6, column=0, sticky="e", padx=(0, 8), pady=(4, 0)
         )
-        ttk.Entry(frame, textvariable=self.max_user_id_var).grid(
-            row=6, column=1, sticky="ew", pady=(4, 0)
+        id_row = ttk.Frame(frame)
+        id_row.grid(row=6, column=1, sticky="ew", pady=(4, 0))
+        id_row.columnconfigure(0, weight=1)
+        ttk.Entry(id_row, textvariable=self.max_user_id_var).grid(
+            row=0, column=0, sticky="ew"
         )
+        self._feedback_id_button = self._rbtn(
+            id_row, text="Получить ID", command=fetch_id,
+            style="Info", padding=(10, 5))
+        self._feedback_id_button.grid(row=0, column=1, padx=(6, 0))
 
         self._feedback_status_var = tk.StringVar(value="Готово к отправке")
         ttk.Label(
