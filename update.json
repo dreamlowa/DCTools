@@ -1,5 +1,5 @@
 {
-  "version": "1.8.97",
-  "url": "https://github.com/dreamlowa/DMTools/releases/download/v1.8.97/DCTools.exe",
-  "notes": "Этикетки DataMatrix: источником кодов теперь может быть не только CSV, но и PDF — программа сама находит DataMatrix в заказе и строит этикетки с датами. Вкладка «CSV → DataMatrix» переименована в «Этикетки DataMatrix». Исправлено кодирование кодов с AI 93: раньше на этикетке получался другой код."
+  "version": "1.8.98",
+  "url": "https://github.com/dreamlowa/DMTools/releases/download/v1.8.98/DCTools.exe",
+  "notes": "Сборка подписана сертификатом ООО «Дельфин центр»: EXE и установщик имеют цифровую подпись с меткой времени. Для организаций добавлены tools/make_signing_cert.ps1 и ключи -PfxPath/-BuildInstaller в build_exe.ps1; на ПК с установленным сертификатом (GPO: Trusted Root и Trusted Publishers) предупреждение «Неизвестный издатель» больше не появляется."
 }
