@@ -226,6 +226,73 @@ def full_code_str(mc: MarkingCode) -> str:
     return mc.raw.decode("ascii")
 
 
+def decode_pdf_codes(
+    pdf_path: Path,
+    *,
+    dpis: tuple[int, ...] = DEFAULT_DPIS,
+    cancel_event: threading.Event | None = None,
+) -> list[str]:
+    """Извлекает все DataMatrix-коды из PDF как строки (GS = "\\x1d").
+
+    В отличие от decode_pdf не проверяет структуру «Честного знака»: для
+    повторной генерации этикеток код нужен ровно таким, каким он напечатан,
+    даже если в нём нет AI 91/92 или используется другой набор AI.
+    """
+    pdf_path = pdf_path.resolve()
+    if not pdf_path.is_file():
+        raise ConversionError(f"PDF file not found: {pdf_path}")
+
+    try:
+        document = pymupdf.open(pdf_path)
+    except Exception as exc:
+        raise ConversionError(f"cannot open PDF: {exc}") from exc
+
+    codes: list[str] = []
+    with document:
+        for page in document:
+            if cancel_event is not None and cancel_event.is_set():
+                raise ConversionCancelled("conversion cancelled")
+            codes.extend(_decode_page_codes(page, dpis, cancel_event))
+    return codes
+
+
+def _decode_page_codes(
+    page: pymupdf.Page,
+    dpis: tuple[int, ...],
+    cancel_event: threading.Event | None,
+) -> list[str]:
+    for dpi in dpis:
+        if cancel_event is not None and cancel_event.is_set():
+            raise ConversionCancelled("conversion cancelled")
+
+        image = render_page(page, dpi)
+        found: list[tuple[float, float, str]] = []
+        seen: set[tuple[int, int, bytes]] = set()
+        for result in zxingcpp.read_barcodes(image):
+            if not result.valid or result.symbology_identifier != "]d2":
+                continue
+            payload = bytes(result.bytes or b"")
+            if not payload:
+                continue
+            point = result.position.top_left
+            key = (round(point.x / 8), round(point.y / 8), payload)
+            if key in seen:
+                continue
+            seen.add(key)
+            try:
+                text = payload.decode("ascii")
+            except UnicodeDecodeError:
+                text = payload.decode("latin-1")
+            if text:
+                found.append((point.y, point.x, text))
+
+        if found:
+            found.sort(key=lambda item: (item[0], item[1]))
+            return [text for _y, _x, text in found]
+
+    return []
+
+
 def apply_escape_mode(value: str, escape_mode: str) -> str:
     # "ozon" keeps the real GS symbol (ASCII 29) — Ozon requires it.
     # "1c" replaces it with visible text \x1d.
@@ -599,6 +666,55 @@ def parse_csv_codes(csv_text: str) -> list[str]:
     return lines
 
 
+_GS1_AI_LENGTHS: dict[str, int | None] = {
+    "00": 18, "01": 14, "02": 14,
+    "10": None, "11": 6, "12": 6, "13": 6, "15": 6, "16": 6, "17": 6,
+    "20": 2, "21": None, "22": None,
+    "30": None, "37": None,
+    **{f"9{i}": None for i in range(0, 10)},
+}
+
+
+def _split_gs1_ais(full_code: str) -> list[tuple[str, str]] | None:
+    """Разбирает сырой GS1-код на пары «AI — значение».
+
+    Возвращает None, если структуру распознать не удалось (тогда вызывающий
+    использует прежний жёсткий разбор 01/21/91/92)."""
+    if not full_code.startswith("01") or len(full_code) < 16:
+        return None
+
+    parts: list[tuple[str, str]] = []
+    index = 0
+    length = len(full_code)
+    while index < length:
+        if full_code[index] == GS_CHAR:
+            index += 1
+            continue
+        ai = ""
+        for size in (4, 3, 2):
+            candidate = full_code[index:index + size]
+            if len(candidate) == size and candidate in _GS1_AI_LENGTHS:
+                ai = candidate
+                break
+        if not ai:
+            return None
+        index += len(ai)
+        fixed = _GS1_AI_LENGTHS[ai]
+        if fixed is None:
+            end = full_code.find(GS_CHAR, index)
+            value = full_code[index:] if end == -1 else full_code[index:end]
+            index = length if end == -1 else end
+        else:
+            value = full_code[index:index + fixed]
+            if len(value) < fixed:
+                return None
+            index += fixed
+        if not value:
+            return None
+        parts.append((ai, value))
+    return parts or None
+
+
 def gs1data_to_zint_data(full_code: str) -> str:
     """Convert a raw Honest Sign code (with GS separators) into Zint GS1
     input using SQUARE brackets as AI delimiters: [01]GTIN[21]SER[91]KEY[92]SIG.
@@ -606,7 +722,17 @@ def gs1data_to_zint_data(full_code: str) -> str:
     Square brackets are Zint's default AI delimiters and do NOT conflict with
     round parentheses that may legally appear inside serial numbers (AI 21) —
     unlike `--gs1parens`, which misinterprets data parentheses as AI delimiters.
+
+    Набор AI берётся из кода как есть: если вместо 91/92 стоит другой AI
+    (например 93), он сохраняется — иначе этикетка получила бы другой код.
     """
+    parsed = _split_gs1_ais(full_code)
+    if parsed:
+        return "".join(f"[{ai}]{value}" for ai, value in parsed)
+    return _gs1data_to_zint_legacy(full_code)
+
+
+def _gs1data_to_zint_legacy(full_code: str) -> str:
     parts = full_code.split(GS_CHAR)
     gtin = ""
     serial = ""

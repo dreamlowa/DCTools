@@ -173,10 +173,19 @@ class Gs1ToZintTest(unittest.TestCase):
             f"[01]{GTIN}[21]SER123[91]KEY[92]SIG",
         )
 
-    def test_zint_data_empty_91_92(self) -> None:
+    def test_zint_data_without_crypto_keeps_ais(self) -> None:
         code = f"01{GTIN}21SER"
         out = cv.gs1data_to_zint_data(code)
-        self.assertIn(f"[01]{GTIN}[21]SER", out)
+        self.assertEqual(out, f"[01]{GTIN}[21]SER")
+        self.assertNotIn("[91]", out)
+        self.assertNotIn("[92]", out)
+
+    def test_zint_data_keeps_ai_93(self) -> None:
+        # в PDF «Честного знака» вместо 91/92 может встретиться AI 93 —
+        # его нельзя терять, иначе этикетка получит другой код
+        code = f"01{GTIN}21SER{cv.GS_CHAR}93wGCF"
+        out = cv.gs1data_to_zint_data(code)
+        self.assertEqual(out, f"[01]{GTIN}[21]SER[93]wGCF")
 
     def test_zint_from_short(self) -> None:
         short = cv.code_identification(_full_code_str())

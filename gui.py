@@ -499,7 +499,7 @@ class ConverterGui:
         self.dm_show_batch_var = tk.BooleanVar(value=True)
         self.dm_show_code_var = tk.BooleanVar(value=True)
         self.dm_show_short_var = tk.BooleanVar(value=False)
-        self.dm_status_var = tk.StringVar(value="Выберите CSV с кодами маркировки")
+        self.dm_status_var = tk.StringVar(value="Выберите CSV или PDF с кодами маркировки")
         self.dm_label_size_var = tk.StringVar(value="25 × 25")
         self.dm_group_var = tk.StringVar(value="— без группы —")
         self.dm_date_var = tk.StringVar()
@@ -564,7 +564,7 @@ class ConverterGui:
         self._et_preview_image: object | None = None
 
         # видимость вкладок (галочки в меню «Вид»)
-        self._tab_order = ["PDF → CSV", "CSV → DataMatrix",
+        self._tab_order = ["PDF → CSV", "Этикетки DataMatrix",
                            "Быстрый DataMatrix", "Сканер", "Конвертер", "Этикетка", "Журнал"]
         self._tab_visible = {name: tk.BooleanVar(value=True)
                              for name in self._tab_order}
@@ -632,7 +632,7 @@ class ConverterGui:
         tools_dm.add_command(label="Печать", command=self._print_dm_pdf)
         tools_dm.add_command(label="Экспорт PNG", command=self._export_dm_png)
         tools_dm.add_command(label="Открыть папку", command=self._open_dm_output_folder)
-        tools_menu.add_cascade(label="CSV → этикетки", menu=tools_dm)
+        tools_menu.add_cascade(label="Этикетки DataMatrix", menu=tools_dm)
         tools_menu.add_separator()
         tools_menu.add_command(label="Слияние CSV (дедупликация)…",
                                command=self._merge_csv_dialog)
@@ -652,8 +652,8 @@ class ConverterGui:
             label="PDF → CSV", variable=self._tab_visible["PDF → CSV"],
             command=lambda: self._toggle_tab("PDF → CSV"))
         view_menu.add_checkbutton(
-            label="CSV → DataMatrix", variable=self._tab_visible["CSV → DataMatrix"],
-            command=lambda: self._toggle_tab("CSV → DataMatrix"))
+            label="Этикетки DataMatrix", variable=self._tab_visible["Этикетки DataMatrix"],
+            command=lambda: self._toggle_tab("Этикетки DataMatrix"))
         view_menu.add_checkbutton(
             label="Быстрый DataMatrix", variable=self._tab_visible["Быстрый DataMatrix"],
             command=lambda: self._toggle_tab("Быстрый DataMatrix"))
@@ -724,7 +724,7 @@ class ConverterGui:
 
         title = f"DC Tools\nверсия {APP_VERSION}"
         desc = ("Конвертация кодов маркировки GS1 DataMatrix «Честный знак»:\n"
-                "PDF → CSV и CSV → этикетки с DataMatrix.")
+                "PDF → CSV и этикетки DataMatrix из CSV или PDF.")
 
         header = tk.Label(win, text=title, font=("Arial", 12, "bold"),
                           justify="center")
@@ -774,7 +774,7 @@ class ConverterGui:
             "v1.1.0 — дизайнер этикеток, проверка кодов, предпросмотр,\n"
             "        профили, печать, прогресс-бар.\n"
             "\n"
-            "v1.0.0 — первая версия: PDF → CSV, CSV → этикетки.\n"
+            "v1.0.0 — первая версия: PDF → CSV, этикетки с DataMatrix.\n"
         )
 
     def _check_updates_manual(self) -> None:
@@ -1975,9 +1975,9 @@ class ConverterGui:
         self.progress = ttk.Progressbar(outer, mode="determinate")
         self.progress.grid(row=9, column=0, columnspan=3, sticky="ew", pady=(0, 10))
 
-        # --- Вкладка 2: CSV -> DataMatrix ---
+        # --- Вкладка 2: этикетки DataMatrix (коды из CSV или PDF) ---
         tab2 = ttk.Frame(self.notebook, padding=10)
-        self.notebook.add(tab2, text="CSV → DataMatrix")
+        self.notebook.add(tab2, text="Этикетки DataMatrix")
         tab2.columnconfigure(0, weight=1)
 
         # Внутренняя панель: слева — ввод, справа — предпросмотр
@@ -2011,7 +2011,7 @@ class ConverterGui:
             data_frame.columnconfigure(_c, weight=0)
 
         # --- Строка: файл CSV ---
-        ttk.Label(data_frame, text="Файл CSV (по одному коду\nв строке):").grid(
+        ttk.Label(data_frame, text="Файл CSV или PDF\n(по одному коду\nв строке):").grid(
             row=0, column=0, sticky="e", padx=(0, 8), pady=(0, 8)
         )
         self.dm_csv_entry = ttk.Entry(data_frame, textvariable=self.dm_csv_var)
@@ -2246,7 +2246,7 @@ class ConverterGui:
         )
         self.dm_generate_button.grid(row=0, column=0, padx=(0, 6), pady=2)
         self.dm_generate_tooltip = _make_tooltip(
-            self.dm_generate_button, "Создать PDF с этикетками из выбранного CSV."
+            self.dm_generate_button, "Создать PDF с этикетками из выбранных CSV или PDF."
         )
         self.dm_preview_button = RoundedButton(
             dm_actions, text="Предпросмотр", command=self._open_full_preview,
@@ -2871,7 +2871,7 @@ class ConverterGui:
             pass
 
     def _set_dm_csv_files(self, files: list[Path]) -> None:
-        """Сохраняет список CSV-файлов и обновляет поле выбора и предпросмотр."""
+        """Сохраняет список CSV/PDF-файлов и обновляет поле выбора и предпросмотр."""
         self._dm_csv_files = list(files)
         self._dm_cached_first_code = None
         if not files:
@@ -2880,22 +2880,37 @@ class ConverterGui:
         # обновлении живого макета (это и было причиной сильных тормозов)
         try:
             from converter import parse_csv_codes
-            text = self._collect_dm_csv_text()
+            if any(f.suffix.lower() == ".pdf" for f in files):
+                # декодирование PDF заметно дольше чтения текста — показываем
+                # курсор ожидания, чтобы выбор файла не выглядел зависшим
+                self.root.configure(cursor="watch")
+                self.root.update_idletasks()
+            try:
+                text = self._collect_dm_csv_text()
+            finally:
+                self.root.configure(cursor="")
             codes = parse_csv_codes(text)
             self._dm_cached_first_code = codes[0] if codes else None
         except Exception:
             self._dm_cached_first_code = None
         if len(files) == 1:
             self.dm_csv_var.set(str(files[0]))
-            self.dm_pdf_var.set(str(files[0].with_suffix(".pdf")))
+            self.dm_pdf_var.set(str(self._dm_default_output(files[0])))
         else:
             self.dm_csv_var.set(
                 f"{len(files)} файлов: "
                 + "; ".join(str(p) for p in files[:2])
                 + (" ..." if len(files) > 2 else "")
             )
-            self.dm_pdf_var.set(str(files[0].with_suffix(".pdf")))
+            self.dm_pdf_var.set(str(self._dm_default_output(files[0])))
         self._update_live_mock()
+
+    @staticmethod
+    def _dm_default_output(source: Path) -> Path:
+        """Имя итогового PDF: для PDF-источника не перезаписываем исходник."""
+        if source.suffix.lower() == ".pdf":
+            return source.with_name(source.stem + "_этикетки.pdf")
+        return source.with_suffix(".pdf")
 
     def _schedule_preview(self, delay_ms: int = 30) -> None:
         """Отложенный запуск предпросмотра — чтобы канвас успел получить
@@ -2924,9 +2939,14 @@ class ConverterGui:
 
     def _select_dm_csv(self) -> None:
         selected = filedialog.askopenfilenames(
-            title="Выберите один или несколько CSV-файлов с кодами",
+            title="Выберите файлы с кодами (CSV или PDF)",
             initialdir=self._dialog_initial_dir(),
-            filetypes=(("CSV files", "*.csv"), ("Text files", "*.txt"), ("All files", "*.*")),
+            filetypes=(
+                ("CSV, TXT и PDF", "*.csv *.txt *.pdf"),
+                ("CSV files", "*.csv"),
+                ("PDF files", "*.pdf"),
+                ("All files", "*.*"),
+            ),
         )
         if selected:
             self._set_dm_csv_files([Path(p) for p in selected])
@@ -2951,7 +2971,7 @@ class ConverterGui:
 
     def _select_dm_folder(self) -> None:
         folder = filedialog.askdirectory(
-            title="Выберите папку с CSV-файлами кодов",
+            title="Выберите папку с файлами кодов (CSV/PDF)",
             initialdir=self._dialog_initial_dir(),
         )
         if not folder:
@@ -2959,10 +2979,10 @@ class ConverterGui:
         root = Path(folder)
         files = [
             p for p in root.rglob("*")
-            if p.is_file() and p.suffix.lower() in (".csv", ".txt")
+            if p.is_file() and p.suffix.lower() in (".csv", ".txt", ".pdf")
         ]
         if not files:
-            messagebox.showerror("Ошибка", f"В папке не найдено CSV/TXT-файлов:\n{folder}")
+            messagebox.showerror("Ошибка", f"В папке не найдено CSV/TXT/PDF-файлов:\n{folder}")
             return
         self._set_dm_csv_files(sorted(files, key=lambda p: str(p).casefold()))
         self._remember_dir(folder)
@@ -3053,11 +3073,11 @@ class ConverterGui:
             if single:
                 files = [Path(single)]
         if not files:
-            messagebox.showerror("Ошибка", "Сначала выберите CSV-файл(ы)")
+            messagebox.showerror("Ошибка", "Сначала выберите файл(ы) с кодами")
             return
         missing = [str(f) for f in files if not f.is_file()]
         if missing:
-            messagebox.showerror("Ошибка", f"CSV-файл не найден:\n" + "\n".join(missing))
+            messagebox.showerror("Ошибка", f"Файл не найден:\n" + "\n".join(missing))
             return
         out_dir = filedialog.askdirectory(
             title="Куда сохранить PNG-этикетки",
@@ -3080,7 +3100,7 @@ class ConverterGui:
         try:
             csv_text = self._collect_dm_csv_text()
         except Exception as exc:
-            messagebox.showerror("Ошибка", f"Не удалось прочитать CSV:\n{exc}")
+            messagebox.showerror("Ошибка", f"Не удалось прочитать файлы с кодами:\n{exc}")
             return
         total_codes = len(parse_csv_codes(csv_text))
 
@@ -3168,17 +3188,17 @@ class ConverterGui:
         threading.Thread(target=work, daemon=True).start()
 
     def _check_dm_codes(self) -> None:
-        """Проверяет коды из выбранных CSV: структуру, дубликаты.
+        """Проверяет коды из выбранных CSV/PDF: структуру, дубликаты.
         Показывает результат в журнале и всплывающим окном."""
         from converter import parse_csv_codes
         try:
             csv_text = self._collect_dm_csv_text()
         except Exception as exc:
-            messagebox.showerror("Ошибка", f"Не удалось прочитать CSV:\n{exc}")
+            messagebox.showerror("Ошибка", f"Не удалось прочитать файлы с кодами:\n{exc}")
             return
         codes = parse_csv_codes(csv_text)
         if not codes:
-            messagebox.showinfo("Проверка кодов", "В выбранных CSV-файлах нет кодов.")
+            messagebox.showinfo("Проверка кодов", "В выбранных файлах нет кодов.")
             return
 
         details = validate_codes(codes)
@@ -3341,7 +3361,7 @@ class ConverterGui:
         self._quick_generate()
 
     def _collect_dm_csv_text(self) -> str:
-        """Возвращает объединённый текст кодов из всех выбранных CSV-файлов."""
+        """Возвращает объединённый текст кодов из выбранных CSV/PDF-файлов."""
         files = getattr(self, "_dm_csv_files", None) or []
         if not files:
             single = self.dm_csv_var.get().strip()
@@ -3349,10 +3369,35 @@ class ConverterGui:
                 files = [Path(single)]
         parts = []
         for f in files:
-            text = f.read_text(encoding="utf-8-sig", errors="replace").rstrip("\r\n")
+            if f.suffix.lower() == ".pdf":
+                text = self._codes_text_from_pdf(f)
+            else:
+                text = f.read_text(encoding="utf-8-sig", errors="replace").rstrip("\r\n")
             if text:
                 parts.append(text)
         return "\n".join(parts)
+
+    def _codes_text_from_pdf(self, pdf_path: Path) -> str:
+        """Декодирует DataMatrix-коды из PDF и возвращает их построчно.
+
+        Результат кешируется по пути, размеру и дате изменения файла:
+        предпросмотр запрашивает коды часто, а декодировать PDF каждый раз
+        слишком долго."""
+        try:
+            stat = pdf_path.stat()
+            key = (str(pdf_path), stat.st_size, stat.st_mtime_ns)
+        except OSError:
+            key = (str(pdf_path), 0, 0)
+        cache = getattr(self, "_dm_pdf_text_cache", None)
+        if cache is None:
+            cache = self._dm_pdf_text_cache = {}
+        if key in cache:
+            return cache[key]
+        from converter import decode_pdf_codes
+        codes = decode_pdf_codes(pdf_path)
+        text = "\n".join(codes)
+        cache[key] = text
+        return text
 
     def _check_bad_date(self) -> str:
         """Возвращает текст ошибки, если поле даты производства или срока
@@ -3374,7 +3419,7 @@ class ConverterGui:
             if single:
                 files = [Path(single)]
         if not files:
-            messagebox.showerror("Ошибка", "Не выбран ни один CSV-файл")
+            messagebox.showerror("Ошибка", "Не выбран ни один файл с кодами")
             return
         if not out_path:
             messagebox.showerror("Ошибка", "Не указан путь для PDF")
@@ -3383,7 +3428,7 @@ class ConverterGui:
         missing = [str(f) for f in files if not f.is_file()]
         if missing:
             messagebox.showerror(
-                "Ошибка", f"CSV-файл не найден:\n" + "\n".join(missing)
+                "Ошибка", f"Файл не найден:\n" + "\n".join(missing)
             )
             return
         bad_date = self._check_bad_date()
@@ -3403,7 +3448,7 @@ class ConverterGui:
         try:
             csv_text = self._collect_dm_csv_text()
         except Exception as exc:
-            messagebox.showerror("Ошибка", f"Не удалось прочитать CSV:\n{exc}")
+            messagebox.showerror("Ошибка", f"Не удалось прочитать файлы с кодами:\n{exc}")
             return
 
         from converter import parse_csv_codes
@@ -3777,18 +3822,18 @@ class ConverterGui:
             if single:
                 files = [Path(single)]
         if not files:
-            messagebox.showerror("Ошибка", "Сначала выберите CSV-файл(ы)")
+            messagebox.showerror("Ошибка", "Сначала выберите файл(ы) с кодами")
             return
         missing = [str(f) for f in files if not f.is_file()]
         if missing:
-            messagebox.showerror("Ошибка", f"CSV-файл не найден:\n" + "\n".join(missing))
+            messagebox.showerror("Ошибка", f"Файл не найден:\n" + "\n".join(missing))
             return
         try:
-            # читаем CSV в главном потоке: из фонового потока Tk-переменные
+            # читаем файлы в главном потоке: из фонового потока Tk-переменные
             # (dm_csv_var) читать нельзя
             csv_text = self._collect_dm_csv_text()
         except Exception as exc:
-            messagebox.showerror("Ошибка", f"Не удалось прочитать CSV:\n{exc}")
+            messagebox.showerror("Ошибка", f"Не удалось прочитать файлы с кодами:\n{exc}")
             return
         bad_date = self._check_bad_date()
         if bad_date:
@@ -3880,7 +3925,7 @@ class ConverterGui:
     def _is_short_code(self, code: str) -> bool:
         """Проверяет, является ли код укороченным кодом идентификации:
         ровно 01+GTIN(14)+21+серия без криптохвоста 91/92 и без разделителей GS
-        (обычный формат кодов из этикеток CSV → DataMatrix)."""
+        (обычный формат кодов из этикеток вкладки «Этикетки DataMatrix»)."""
         text = code.strip()
         if not text.startswith("01"):
             return False
@@ -5214,9 +5259,9 @@ class ConverterGui:
         return "\x1d"
 
     def _first_csv_code(self) -> str:
-        """Возвращает первый реальный код из выбранных CSV-файлов (если есть).
+        """Возвращает первый реальный код из выбранных CSV/PDF-файлов (если есть).
         Использует кеш, вычисленный при выборе файлов, чтобы не перечитывать
-        большой CSV при каждом обновлении живого макета."""
+        большой файл при каждом обновлении живого макета."""
         cached = getattr(self, "_dm_cached_first_code", None)
         if cached is not None:
             return cached
