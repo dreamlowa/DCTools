@@ -39,10 +39,12 @@ function Get-SigningCertificate {
             [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure))
     }
 
-    $cert = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2
-    $cert.Import((Resolve-Path -LiteralPath $Path).Path, $plain,
-        [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::EphemeralKeySet)
-    return $cert
+    # PowerShell 7 / .NET: X509Certificate неизменяем ("is immutable on this
+    # platform"), поэтому загружаем PFX через конструктор X509Certificate2.
+    $flags = [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::Exportable
+    $resolved = (Resolve-Path -LiteralPath $Path).Path
+    return [System.Security.Cryptography.X509Certificates.X509Certificate2]::new(
+        $resolved, $plain, $flags)
 }
 
 function Invoke-CodeSign {
@@ -65,6 +67,7 @@ function Invoke-CodeSign {
 function Find-Iscc {
     $candidates = @(
         (Join-Path $env:LOCALAPPDATA "Programs\Inno\ISCC.exe"),
+        (Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe"),
         (Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"),
         (Join-Path $env:ProgramFiles "Inno Setup 6\ISCC.exe")
     )
