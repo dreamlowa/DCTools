@@ -1094,23 +1094,6 @@ def build_label_page(
             dm_w = min(dm_h * aspect, avail_w * 0.55)
             text_w = max(avail_w - dm_w - 6, 8)
 
-            def _side_fs(manual, strings):
-                if manual and manual >= 2:
-                    return float(manual)
-                size = 6.5
-                while size > 3 and strings and any(_tw(s, size) > text_w for s in strings):
-                    size -= 0.5
-                return size
-
-            fs_date = _side_fs(size_date, date_lines)
-            fs_expiry = _side_fs(size_expiry, expiry_lines)
-            fs_batch = _side_fs(size_batch, batch_lines)
-            if size_date is None and size_expiry is None and size_batch is None:
-                common_fs = min(fs_date, fs_expiry, fs_batch)
-                fs_date = fs_expiry = fs_batch = common_fs
-            fs_name = _side_fs(size_name, name_lines)
-            fs_code = _side_fs(size_code, code_with_sub)
-
             def _wrap_side(text: str, fsize: float) -> list[str]:
                 if _tw(text, fsize) <= text_w:
                     return [text]
@@ -1126,24 +1109,78 @@ def build_label_page(
                     chunks.append(cur)
                 return chunks
 
-            side_rows: list[tuple[str, float, str]] = []
+            def _fit_field(text: str, max_lines: int, manual) -> tuple[float, list[str]]:
+                """Подбирает максимальный читаемый шрифт, при котором текст
+                влезает в колонку за max_lines строк. Лучше перенести строку,
+                чем ужимать текст до 3 pt — иначе на печати его не видно."""
+                if manual and manual >= 2:
+                    fsize = float(manual)
+                    return fsize, _wrap_side(text, fsize)
+                for fsize in (6.5, 6.0, 5.5, 5.0, 4.5, 4.0, 3.6):
+                    lines = _wrap_side(text, fsize)
+                    if len(lines) <= max_lines:
+                        return fsize, lines
+                return 3.4, _wrap_side(text, 3.4)
+
+            name_rows: list[tuple[str, float, str]] = []
             for text_line in name_lines:
-                side_rows.extend(
-                    (chunk, fs_name, bold_font if bold_name else use_font)
-                    for chunk in _wrap_side(text_line, fs_name)
+                fsize, chunks = _fit_field(text_line, 3, size_name)
+                name_rows.extend(
+                    (chunk, fsize, bold_font if bold_name else use_font)
+                    for chunk in chunks
                 )
-            side_rows.extend((t, fs_date, bold_font if bold_date else use_font) for t in date_lines)
-            side_rows.extend((t, fs_expiry, bold_font if bold_expiry else use_font) for t in expiry_lines)
-            side_rows.extend((t, fs_batch, bold_font if bold_batch else use_font) for t in batch_lines)
+            date_rows: list[tuple[str, float, str]] = []
+            for text_line in date_lines:
+                fsize, chunks = _fit_field(text_line, 2, size_date)
+                date_rows.extend(
+                    (chunk, fsize, bold_font if bold_date else use_font)
+                    for chunk in chunks
+                )
+            expiry_rows: list[tuple[str, float, str]] = []
+            for text_line in expiry_lines:
+                fsize, chunks = _fit_field(text_line, 2, size_expiry)
+                expiry_rows.extend(
+                    (chunk, fsize, bold_font if bold_expiry else use_font)
+                    for chunk in chunks
+                )
+            batch_rows: list[tuple[str, float, str]] = []
+            for text_line in batch_lines:
+                fsize, chunks = _fit_field(text_line, 2, size_batch)
+                batch_rows.extend(
+                    (chunk, fsize, bold_font if bold_batch else use_font)
+                    for chunk in chunks
+                )
+            code_rows: list[tuple[str, float, str]] = []
             for text_line in code_with_sub:
-                side_rows.extend(
-                    (chunk, fs_code, bold_font if bold_code else use_font)
-                    for chunk in _wrap_side(text_line, fs_code)
+                fsize, chunks = _fit_field(text_line, 4, size_code)
+                code_rows.extend(
+                    (chunk, fsize, bold_font if bold_code else use_font)
+                    for chunk in chunks
                 )
 
-            line_h = 10.0
-            if side_rows:
-                line_h = min(line_h, max(avail_h / len(side_rows), 5.5))
+            mandatory_rows = date_rows + expiry_rows + batch_rows
+            optional_name = list(name_rows)
+            optional_code = list(code_rows)
+
+            def _rows_height(rows: list[tuple[str, float, str]]) -> tuple[list[tuple[str, float, str]], float]:
+                if not rows:
+                    return [], 10.0
+                line_h = min(10.0, max(avail_h / len(rows), 5.0))
+                return rows, line_h
+
+            rows, line_h = _rows_height(optional_name + mandatory_rows + optional_code)
+            # если текст не помещается по высоте — сначала убираем подпись кода,
+            # затем наименование (дата, срок и партия остаются всегда)
+            while rows and len(rows) * line_h > avail_h:
+                if optional_code:
+                    optional_code.pop()
+                elif optional_name:
+                    optional_name.pop()
+                else:
+                    break
+                rows, line_h = _rows_height(optional_name + mandatory_rows + optional_code)
+
+            side_rows = rows
             block_h = len(side_rows) * line_h
             start_top = margin + max((avail_h - block_h) / 2, 0)
 

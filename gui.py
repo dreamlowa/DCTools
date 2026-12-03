@@ -495,6 +495,8 @@ class ConverterGui:
         self.dm_csv_var = tk.StringVar()
         self.dm_pdf_var = tk.StringVar()
         self.dm_label_var = tk.BooleanVar(value=True)
+        self.max_token_var = tk.StringVar()
+        self.max_user_id_var = tk.StringVar()
         self.dm_show_date_var = tk.BooleanVar(value=True)
         self.dm_show_batch_var = tk.BooleanVar(value=True)
         self.dm_show_code_var = tk.BooleanVar(value=True)
@@ -688,8 +690,11 @@ class ConverterGui:
         help_menu = tk.Menu(menubar, tearoff=0)
         help_menu.add_command(label="Проверить обновления", command=self._check_updates_manual)
         help_menu.add_separator()
-        help_menu.add_command(label="Сообщить об ошибке", command=lambda: self._open_github_issue("bug"))
-        help_menu.add_command(label="Предложить улучшение", command=lambda: self._open_github_issue("feature"))
+        help_menu.add_command(label="Сообщить об ошибке", command=self._open_feedback_dialog)
+        help_menu.add_command(
+            label="Предложить улучшение",
+            command=lambda: self._open_feedback_dialog("Предложение"),
+        )
         help_menu.add_separator()
         help_menu.add_command(label="О программе", command=self._show_about)
         menubar.add_cascade(label="Справка", menu=help_menu)
@@ -2047,24 +2052,24 @@ class ConverterGui:
         ttk.Label(data_frame, text="Размер этикетки (мм):").grid(
             row=2, column=0, sticky="e", padx=(0, 8), pady=(0, 8)
         )
+        size_row = ttk.Frame(data_frame)
+        size_row.grid(row=2, column=1, sticky="w", pady=(0, 8))
         self.dm_size_combo = ttk.Combobox(
-            data_frame, textvariable=self.dm_label_size_var,
+            size_row, textvariable=self.dm_label_size_var,
             values=self._sizes_for_group(self.dm_group_var.get()),
-            state="readonly", width=16,
+            state="readonly", width=10,
         )
-        self.dm_size_combo.grid(row=2, column=1, sticky="w", pady=(0, 8))
+        self.dm_size_combo.pack(side="left")
         self.dm_size_combo.bind("<<ComboboxSelected>>", self._on_preview_input_change)
 
         # --- Расположение DataMatrix на этикетке (для неквадратных) ---
-        ttk.Label(data_frame, text="Код на этикетке:").grid(
-            row=2, column=2, sticky="e", padx=(14, 6), pady=(0, 8)
-        )
+        ttk.Label(size_row, text="Код на этикетке:").pack(side="left", padx=(12, 4))
         self.dm_code_pos_combo = ttk.Combobox(
-            data_frame, textvariable=self.dm_code_pos_var,
+            size_row, textvariable=self.dm_code_pos_var,
             values=("По центру", "Слева", "Справа"),
-            state="readonly", width=12,
+            state="readonly", width=11,
         )
-        self.dm_code_pos_combo.grid(row=2, column=3, sticky="w", pady=(0, 8))
+        self.dm_code_pos_combo.pack(side="left")
         self.dm_code_pos_combo.bind("<<ComboboxSelected>>", self._on_preview_input_change)
 
         # --- Строка: дата производства (поле + формат + «Жирн.» + размер) ---
@@ -2080,7 +2085,7 @@ class ConverterGui:
         self.dm_date_entry.bind("<KeyRelease>", self._on_date_format)
         self.dm_date_fmt_combo = ttk.Combobox(
             date_line, textvariable=self.dm_date_format_var,
-            values=self.DATE_FORMATS, state="readonly", width=9,
+            values=self.DATE_FORMATS, state="readonly", width=12,
         )
         self.dm_date_fmt_combo.pack(side="left", padx=(8, 0))
         self.dm_date_fmt_combo.bind("<<ComboboxSelected>>", self._on_date_format)
@@ -2117,7 +2122,7 @@ class ConverterGui:
         self.dm_expiry_entry.bind("<KeyRelease>", self._on_date_format)
         self.dm_expiry_fmt_combo = ttk.Combobox(
             expiry_line, textvariable=self.dm_expiry_format_var,
-            values=self.DATE_FORMATS, state="readonly", width=9,
+            values=self.DATE_FORMATS, state="readonly", width=12,
         )
         self.dm_expiry_fmt_combo.pack(side="left", padx=(8, 0))
         self.dm_expiry_fmt_combo.bind("<<ComboboxSelected>>", self._on_date_format)
@@ -2234,9 +2239,16 @@ class ConverterGui:
         self.dm_show_batch_check.grid(row=0, column=2, sticky="w", padx=(0, 16))
         self.dm_show_short_check = ttk.Checkbutton(
             show_opts, text="Укороченный код", variable=self.dm_show_short_var,
-            command=self._on_show_change,
+            command=self._on_show_change, state="disabled",
         )
         self.dm_show_short_check.grid(row=0, column=3, sticky="w", padx=(0, 0), pady=(0, 0))
+        self.dm_show_short_tooltip = _make_tooltip(
+            self.dm_show_short_check,
+            "Временно отключено: укороченный код (01+GTIN+21 без криптохвоста) "
+            "работает некорректно — печатайте полный код.",
+        )
+        # режим отключён: даже сохранённый конфиг не должен его включать
+        self.dm_show_short_var.set(False)
         self.dm_show_code_check = ttk.Checkbutton(
             show_opts, text="Код маркировки", variable=self.dm_show_code_var, command=self._on_show_change
         )
@@ -2306,6 +2318,47 @@ class ConverterGui:
             style="Neutral", padding=(12, 6),
         )
         self.dm_batchreport_button.grid(row=1, column=5, padx=(0, 6), pady=2)
+
+        self.dm_help_button = RoundedButton(
+            dm_actions, text="Что делают кнопки?", command=self._show_dm_help,
+            style="Neutral", padding=(12, 6),
+        )
+        self.dm_help_button.grid(row=0, column=5, padx=(0, 6), pady=2)
+
+        self.dm_clear_button = RoundedButton(
+            dm_actions, text="Очистить поля", command=self._clear_input_fields,
+            style="Neutral", padding=(12, 6),
+        )
+        self.dm_clear_button.grid(row=0, column=6, padx=(0, 6), pady=2)
+
+        # короткие подсказки при наведении на каждую кнопку
+        self._dm_action_tooltips = []
+        for widget, hint in (
+            (self.dm_generate_button,
+             "Собрать PDF с этикетками из выбранных CSV/PDF: DataMatrix плюс дата, "
+             "срок, партия и наименование. Каждый код после генерации проверяется "
+             "обратным декодированием."),
+            (self.dm_preview_button,
+             "Показать первые 30 этикеток, собранных тем же генератором, что и "
+             "печать: видны переносы строк и положение кода."),
+            (self.dm_print_button,
+             "Построить этикетки во временном PDF и открыть системный диалог "
+             "выбора принтера."),
+            (self.dm_exportpng_button,
+             "Сохранить каждую этикетку отдельным PNG 300 dpi в выбранную папку — "
+             "для макетов и типографии."),
+            (self.dm_openpdf_button,
+             "Открыть последний созданный PDF в системном просмотрщике."),
+            (self.dm_openfolder_button,
+             "Открыть папку с результатом."),
+            (self.dm_checkcodes_button,
+             "Проверить структуру кодов: GTIN и контрольная цифра, серия (AI 21), "
+             "криптохвост 91/92, дубликаты. Ничего не печатает и не меняет."),
+            (self.dm_batchreport_button,
+             "Выгрузить Excel-сводку по партии: сколько кодов, уникальных GTIN, "
+             "серий и дубликатов."),
+        ):
+            self._dm_action_tooltips.append(_make_tooltip(widget, hint))
 
         self.dm_action_row = dm_actions
 
@@ -4982,6 +5035,63 @@ class ConverterGui:
 
         threading.Thread(target=work, daemon=True).start()
 
+    def _label_pdf_kwargs(self, params: dict) -> dict:
+        """Общие параметры генератора: предпросмотр и живой макет должны
+        собираться ровно так же, как печать."""
+        return dict(
+            heading=params.get("name", ""),
+            production_date=params["production_date"],
+            expiry=params["expiry"],
+            batch=params["batch"],
+            show_date=params["show_date"],
+            show_expiry=params["show_expiry"],
+            show_batch=params["show_batch"],
+            show_code=params["show_code"],
+            use_short=params.get("use_short", False),
+            code_pos=params.get("code_pos", "center"),
+            scale=4,
+            bold_name=bool(params.get("bold_name", False)),
+            bold_date=bool(params.get("bold_date", False)),
+            bold_expiry=bool(params.get("bold_expiry", False)),
+            bold_batch=bool(params.get("bold_batch", False)),
+            bold_code=bool(params.get("bold_code", False)),
+            size_name=params.get("size_name"),
+            size_date=params.get("size_date"),
+            size_expiry=params.get("size_expiry"),
+            size_batch=params.get("size_batch"),
+            size_code=params.get("size_code"),
+        )
+
+    def _build_single_label_image(
+        self, csv_text: str, *, display_width: int, params: dict
+    ):
+        """Рендерит одну этикетку из настоящего PDF в картинку для канваса."""
+        import tempfile
+
+        import pymupdf
+        from PIL import Image
+        from converter import generate_label_pdf, parse_csv_codes
+
+        codes = parse_csv_codes(csv_text)
+        if not codes:
+            raise RuntimeError("В выбранных файлах нет кодов")
+        with tempfile.TemporaryDirectory() as td:
+            tmp_pdf = Path(td) / "live.pdf"
+            pages, err, saved = generate_label_pdf(
+                codes[0],
+                tmp_pdf,
+                label_w_mm=params["size_w"],
+                label_h_mm=params["size_h"],
+                **self._label_pdf_kwargs(params),
+            )
+            if pages == 0 or saved is None:
+                raise RuntimeError(err or "Не удалось построить макет")
+            with pymupdf.open(str(saved)) as doc:
+                page = doc[0]
+                zoom = display_width / page.rect.width
+                pix = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False)
+                return Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+
     def _build_preview_images(
         self,
         csv_text: str,
@@ -4990,150 +5100,53 @@ class ConverterGui:
         display_width: int,
         params: dict,
     ) -> tuple[object, int]:
-        """Генерирует ОДНО общее изображение этикеток в фоновом потоке.
-
-        Возвращает (комбинированное PIL-изображение, число этикеток).
-        Компоновка в одно изображение позволяет показать результат одним
-        кадром без мерцания канваса. НЕ трогает Tk-виджеты: все настройки
-        и ширина канваса передаются параметрами, собранными в главном потоке.
-        """
-        import subprocess
+        """Готовит предпросмотр из настоящего PDF-генератора, поэтому он
+        совпадает с печатью 1:1 — включая переносы строк и расположение кода."""
         import tempfile
-        from converter import (parse_csv_codes, gs1data_to_zint_data,
-                               find_zint_exe, code_identification,
-                               gs1data_to_zint_from_short)
-        from PIL import Image, ImageDraw, ImageFont
 
-        codes = parse_csv_codes(csv_text)
-        codes = codes[:max_codes]
-        zint_exe = find_zint_exe()
-        if zint_exe is None:
-            raise RuntimeError("Не найден zint.exe")
+        import pymupdf
+        from PIL import Image
+        from converter import generate_label_pdf, parse_csv_codes
+
+        codes = parse_csv_codes(csv_text)[:max_codes]
+        if not codes:
+            raise RuntimeError("В выбранных файлах нет кодов")
 
         size_w = params["size_w"]
         size_h = params["size_h"]
-        production_date = params["production_date"]
-        expiry = params["expiry"]
-        batch = params["batch"]
-        name = params["name"]
-        show_date = params["show_date"]
-        show_expiry = params["show_expiry"]
-        show_batch = params["show_batch"]
-        show_code = params["show_code"]
-        use_short = bool(params.get("use_short", False))
-        code_pos = params.get("code_pos", "center")
+        canvas_w = display_width if display_width >= 100 else 300
+        disp_w = max(min(340, canvas_w - 24), 80)
 
-        canvas_w = display_width
-        if canvas_w < 100:
-            canvas_w = 300
-        max_display_w = canvas_w - 24
-        disp_w = min(int(340), max_display_w)
-        disp_h = int(round(disp_w * size_h / size_w))  # сохраняем пропорции (мм)
-        if disp_h > 460:
-            factor = 460 / disp_h
-            disp_h = 460
-            disp_w = int(disp_w * factor)
-        scale = 1 + int(disp_w // 60)  # масштаб zint под размер кода
+        with tempfile.TemporaryDirectory() as td:
+            tmp_pdf = Path(td) / "preview.pdf"
+            pages, err, saved = generate_label_pdf(
+                "\n".join(codes),
+                tmp_pdf,
+                label_w_mm=size_w,
+                label_h_mm=size_h,
+                **self._label_pdf_kwargs(params),
+            )
+            if pages == 0 or saved is None:
+                raise RuntimeError(err or "Не удалось построить предпросмотр")
 
-        try:
-            font = ImageFont.truetype("arial.ttf", 11)
-        except Exception:
-            font = ImageFont.load_default()
+            labels: list[Image.Image] = []
+            with pymupdf.open(str(saved)) as doc:
+                for page in doc:
+                    zoom = disp_w / page.rect.width
+                    pix = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False)
+                    labels.append(Image.frombytes("RGB", (pix.width, pix.height), pix.samples))
 
-        labels: list[Image.Image] = []
-        for idx, code in enumerate(codes[:max_codes]):
-            try:
-                if use_short:
-                    zint_data = gs1data_to_zint_from_short(code_identification(code))
-                else:
-                    zint_data = gs1data_to_zint_data(code)
-                with tempfile.TemporaryDirectory() as td:
-                    png_path = Path(td) / f"{idx}.png"
-                    proc = subprocess.run(
-                        [str(zint_exe), "-b", "DATAMATRIX", "--gs1", "--gssep",
-                         "--square", f"--scale={scale}", "-d", zint_data,
-                         "-o", str(png_path)],
-                        capture_output=True, text=True, timeout=30,
-                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                    )
-                    if proc.returncode != 0 or not png_path.exists():
-                        continue
-                    from converter import add_dm_quiet_zone
-                    add_dm_quiet_zone(png_path, scale)
-
-                    dm = Image.open(str(png_path)).convert("RGBA")
-                    label = Image.new("RGBA", (disp_w, disp_h), "white")
-                    draw = ImageDraw.Draw(label)
-
-                    # текст этикетки: дата, срок, партия, наименование, код
-                    lines = []
-                    if show_date and production_date:
-                        lines.append(f"Дата производства: {production_date}")
-                    if show_expiry and expiry:
-                        lines.append(f"Годен до: {expiry}")
-                    if show_batch and batch:
-                        lines.append(f"Партия: {batch}")
-                    if name:
-                        lines.append(name)
-                    if show_code:
-                        lines.append(code.replace("\x1d", "\u29f8"))
-
-                    m = 8
-                    if code_pos in ("left", "right"):
-                        # DataMatrix сбоку, текст — в оставшейся колонке
-                        dm_h = min(disp_h - 2 * m, int((disp_w - 2 * m) * 0.52))
-                        dm_w = int(dm_h * dm.width / dm.height)
-                        dm_resized = dm.resize((dm_w, dm_h), Image.LANCZOS)
-                        dm_y = (disp_h - dm_h) // 2
-                        if code_pos == "left":
-                            dm_x = m
-                            text_x0 = m + dm_w + 6
-                            text_x1 = disp_w - m
-                        else:
-                            dm_x = disp_w - m - dm_w
-                            text_x0 = m
-                            text_x1 = disp_w - m - dm_w - 6
-                        label.paste(dm_resized, (dm_x, dm_y), dm_resized)
-                        line_h = 11
-                        y_text = max((disp_h - len(lines) * line_h) // 2, m)
-                        text_cx = (text_x0 + text_x1) / 2
-                        for line in lines:
-                            line_w = draw.textlength(line, font=font)
-                            draw.text((text_cx - line_w / 2, y_text), line, fill="black", font=font)
-                            y_text += line_h
-                    else:
-                        # DataMatrix — в верхней части этикетки (крупный)
-                        top_margin = 10  # небольшой отступ сверху
-                        top_area_h = int(disp_h * 0.50)
-                        dm_w = disp_w - 2 * m
-                        dm_h = int(dm_w * dm.height / dm.width)
-                        if dm_h > top_area_h - top_margin:
-                            dm_h = top_area_h - top_margin
-                            dm_w = int(dm_h * dm.width / dm.height)
-                        dm_resized = dm.resize((dm_w, dm_h), Image.LANCZOS)
-                        label.paste(dm_resized, ((disp_w - dm_w) // 2, top_margin), dm_resized)
-
-                        # текст под штрихкодом — по центру этикетки (как в макете)
-                        y_text = top_margin + dm_h + 6
-                        for line in lines:
-                            line_w = draw.textlength(line, font=font)
-                            draw.text(((disp_w - line_w) / 2, y_text), line, fill="black", font=font)
-                            y_text += 11
-                    labels.append(label)
-            except Exception:
-                # ошибочный код (некорректный формат) — пропускаем, не срывая весь предпросмотр
-                continue
-
-        # компонуем все этикетки в одно вертикальное изображение
         if not labels:
-            return Image.new("RGBA", (400, 100), "white"), 0
+            return Image.new("RGB", (400, 100), "white"), 0
         gap = 8
-        combined_h = sum(l.height for l in labels) + gap * (len(labels))
-        combined = Image.new("RGBA", (max(l.width for l in labels) + 40, combined_h), "#f0f0f0")
+        combined_h = sum(label.height for label in labels) + gap * len(labels) + 14
+        combined = Image.new(
+            "RGB", (max(label.width for label in labels) + 40, combined_h), "#f0f0f0"
+        )
         y_off = 14
-        for i, lab in enumerate(labels):
-            combined.paste(lab, (20, y_off), lab)
-            y_off += lab.height + gap
+        for label in labels:
+            combined.paste(label, (20, y_off))
+            y_off += label.height + gap
         return combined, len(labels)
 
     def _draw_preview(self, combined: object, code_count: int) -> None:
@@ -5176,118 +5189,91 @@ class ConverterGui:
         self._update_live_mock()
 
     def _update_live_mock(self) -> None:
-        """Рисует схематичный макет одной этикетки по текущим настройкам.
-        Мгновенно обновляется при любом изменении полей."""
+        """Планирует перерисовку живого макета из настоящего PDF.
+
+        Макет собирается тем же генератором, что и печать, поэтому переносы
+        строк, размеры шрифтов и положение кода видны сразу. Перерисовка с
+        задержкой — чтобы не запускать zint на каждое нажатие клавиши."""
+        if getattr(self, "_live_render_after_id", None):
+            try:
+                self.root.after_cancel(self._live_render_after_id)
+            except Exception:
+                pass
+        self._live_render_after_id = self.root.after(250, self._render_live_preview)
+
+    def _render_live_preview(self) -> None:
+        """Строит одну этикетку из настоящего PDF и рисует её на канвасе."""
         canvas = getattr(self, "dm_live_canvas", None)
         if canvas is None:
             return
-        canvas.delete("all")
-        w = canvas.winfo_width()
-        if w < 50:
-            w = 300
-        h = canvas.winfo_height()
-        if h < 50:
-            h = 340
+        try:
+            if not canvas.winfo_exists():
+                return
+        except Exception:
+            return
 
+        width = canvas.winfo_width() or 300
+        height = canvas.winfo_height() or 340
         try:
             size_w, size_h = self._parse_label_size(self.dm_label_size_var.get())
         except ValueError:
             size_w, size_h = 25, 25
-        # масштаб: вписать этикетку в канвас с отступами
-        scale = min((w - 40) / size_w, (h - 40) / size_h)
-        lbl_w = size_w * scale
-        lbl_h = size_h * scale
-        x0 = (w - lbl_w) / 2
-        y0 = 20
+        disp_w = max(min(width - 40, (height - 40) * size_w / size_h), 40)
 
-        # контур этикетки
-        canvas.create_rectangle(
-            x0, y0, x0 + lbl_w, y0 + lbl_h,
-            outline="#555555", width=2, fill="#ffffff",
-        )
+        code = self._first_csv_code()
+        if not code:
+            lbl_w = disp_w
+            lbl_h = lbl_w * size_h / size_w
+            x0 = (width - lbl_w) / 2
+            y0 = (height - lbl_h) / 2
+            canvas.delete("all")
+            canvas.create_rectangle(
+                x0, y0, x0 + lbl_w, y0 + lbl_h,
+                outline="#555555", width=2, fill="#ffffff",
+            )
+            canvas.create_text(
+                width / 2, height / 2, text="Загрузите файл",
+                fill="#999999", font=("Arial", 10),
+            )
+            return
 
-        # реальный первый код из выбранного CSV (если есть)
-        first_code = self._first_csv_code()
-        code_pos = self._code_pos_value()
-        if code_pos in ("left", "right"):
-            # код сбоку: квадрат по высоте этикетки, текст — в свободной колонке
-            dm_size = max(min(lbl_h - 34, (lbl_w - 24) * 0.52), 10)
-            dm_y = y0 + (lbl_h - dm_size) / 2
-            dm_x = x0 + 10 if code_pos == "left" else x0 + lbl_w - 10 - dm_size
-            if code_pos == "left":
-                text_cx = (x0 + 10 + dm_size + 8 + x0 + lbl_w - 10) / 2
-            else:
-                text_cx = (x0 + 10 + x0 + lbl_w - 10 - dm_size - 8) / 2
-            ty = y0 + 12
-            mini = max(5, int(5 * (max(lbl_w - dm_size - 20, 40) / 90)))
-        else:
-            dm_size = min(lbl_w * 0.62, lbl_h * 0.62)
-            dm_x = x0 + (lbl_w - dm_size) / 2
-            dm_y = y0 + 26
-            text_cx = x0 + lbl_w / 2
-            ty = dm_y + dm_size + 10
-            mini = max(5, int(5 * (lbl_w / 150)))
+        params = self._preview_params()
 
-        if first_code:
-            # Настоящий DataMatrix (по стандарту GS1/ECC200) подгружается
-            # асинхронно через zint — с задержкой (debounce), чтобы не запускать
-            # процесс на каждое нажатие клавиши при быстром вводе.
-            def _launch_dm():
-                self._insert_real_dm_async(
-                    first_code, dm_x, dm_y, int(dm_size),
-                    use_short=bool(self.dm_show_short_var.get()),
+        def work() -> None:
+            try:
+                image = self._build_single_label_image(
+                    code, display_width=int(disp_w), params=params
                 )
-            if getattr(self, "_live_dm_after_id", None):
-                try:
-                    self.root.after_cancel(self._live_dm_after_id)
-                except Exception:
-                    pass
-            self._live_dm_after_id = self.root.after(200, _launch_dm)
-            # пока картинка не готова — placeholder-рамка
-            canvas.create_rectangle(
-                dm_x, dm_y, dm_x + dm_size, dm_y + dm_size,
-                outline="#cccccc", width=1, fill="#f8f8f8",
-            )
-            canvas.create_text(
-                dm_x + dm_size / 2, dm_y + dm_size / 2,
-                text="Загрузка...", fill="#999999", font=("Arial", 9),
-            )
-        else:
-            # файл не загружен — место под код
-            canvas.create_rectangle(
-                dm_x, dm_y, dm_x + dm_size, dm_y + dm_size,
-                outline="#cccccc", width=1, fill="#f8f8f8",
-            )
-            canvas.create_text(
-                dm_x + dm_size / 2, dm_y + dm_size / 2,
-                text="Загрузите файл", fill="#999999", font=("Arial", 9),
-            )
+                self.events.put(("live_preview", image))
+            except Exception:
+                self.events.put(("live_preview", None))
 
-        # текст рядом с кодом (или под ним при центрировании)
-        def line(s, bold=False):
-            canvas.create_text(
-                text_cx, ty, text=s or " ", fill="#333333",
-                font=("Arial", mini, "bold" if bold else "normal"), anchor="n"
-            )
-        if self.dm_show_date_var.get() and self.dm_date_var.get().strip():
-            line(f"Дата производства: {self.dm_date_var.get().strip()}", bold=self.dm_bold_date_var.get())
-            ty += mini + 2
-        if self.dm_show_expiry_var.get() and self.dm_expiry_var.get().strip():
-            line(f"Годен до: {self.dm_expiry_var.get().strip()}", bold=self.dm_bold_expiry_var.get())
-            ty += mini + 2
-        if self.dm_show_batch_var.get() and self.dm_batch_var.get().strip():
-            line(f"Партия: {self.dm_batch_var.get().strip()}", bold=self.dm_bold_batch_var.get())
-            ty += mini + 2
-        if self.dm_name_var.get().strip():
-            line(self.dm_name_var.get().strip(), bold=self.dm_bold_name_var.get())
-            ty += mini + 2
-        if self.dm_show_code_var.get() and first_code:
-            shown = first_code.replace("\x1d", " / ")[:40]
-            line(shown, bold=self.dm_bold_code_var.get())
-            ty += mini + 2
-        if not first_code:
-            line("(файл не загружен)")
-            ty += mini + 2
+        threading.Thread(target=work, daemon=True).start()
+
+    def _draw_live_image(self, image) -> None:
+        """Рисует готовую картинку этикетки на канвасе живого макета."""
+        from PIL import ImageTk
+
+        canvas = getattr(self, "dm_live_canvas", None)
+        if canvas is None:
+            return
+        try:
+            if not canvas.winfo_exists():
+                return
+        except Exception:
+            return
+        if image is None:
+            return
+        width = canvas.winfo_width() or 300
+        height = canvas.winfo_height() or 340
+        self._live_photo = ImageTk.PhotoImage(image)
+        canvas.delete("all")
+        canvas.create_image(
+            max((width - image.width) / 2, 0),
+            max((height - image.height) / 2, 0),
+            image=self._live_photo,
+            anchor="nw",
+        )
 
     def _insert_real_dm_async(self, code: str, x, y, size: int, use_short: bool = False) -> None:
         """Генерирует настоящий GS1 DataMatrix через zint в фоновом потоке
@@ -7117,6 +7103,29 @@ class ConverterGui:
                     self._global_log(f"Ошибка предпросмотра: {payload}")
                     messagebox.showerror("Ошибка", str(payload))
                     self.dm_status_var.set("Ошибка")
+                elif event_type == "feedback_status":
+                    if getattr(self, "_feedback_status_var", None) is not None:
+                        self._feedback_status_var.set(str(payload))
+                elif event_type == "feedback_done":
+                    if getattr(self, "_feedback_send_button", None) is not None:
+                        try:
+                            self._feedback_send_button.configure(state="normal")
+                        except Exception:
+                            pass
+                    if getattr(self, "_feedback_status_var", None) is not None:
+                        self._feedback_status_var.set(str(payload))
+                    messagebox.showinfo("Сообщить об ошибке", str(payload))
+                elif event_type == "feedback_error":
+                    if getattr(self, "_feedback_send_button", None) is not None:
+                        try:
+                            self._feedback_send_button.configure(state="normal")
+                        except Exception:
+                            pass
+                    if getattr(self, "_feedback_status_var", None) is not None:
+                        self._feedback_status_var.set(str(payload))
+                    messagebox.showerror("Сообщить об ошибке", str(payload))
+                elif event_type == "live_preview":
+                    self._draw_live_image(payload)
                 elif event_type == "et_preview_done":
                     # предпросмотр этикетки EAN-13
                     self._et_preview_busy = False
@@ -7605,6 +7614,8 @@ class ConverterGui:
             self.dm_size_combo.configure(values=sizes)
         if self.dm_label_size_var.get() not in sizes:
             self.dm_label_size_var.set(sizes[0] if sizes else "58 × 40")
+        # укороченный код временно отключён
+        self.dm_show_short_var.set(False)
         self._update_live_mock()
 
     def _apply_selected_profile(self, _event=None) -> None:
@@ -7879,6 +7890,8 @@ class ConverterGui:
                 for name, profile in saved_profiles.items()
                 if isinstance(profile, dict)
             }
+        # укороченный код временно отключён — не включаем из конфига
+        self.dm_show_short_var.set(False)
 
     def _save_config(self) -> None:
         cfg = config_path()
@@ -7916,6 +7929,8 @@ class ConverterGui:
             "scanner_port": self.scanner_port_var.get(),
             "pending_update": self._pending_update_path or "",
             "pending_update_version": self._pending_update_version or "",
+            "max_token": self.max_token_var.get(),
+            "max_user_id": self.max_user_id_var.get(),
             "pending_update_url": getattr(self, "_pending_update_url", "") or "",
             "recent_loaded": list(self.recent_loaded),
             "recent_generated": list(self.recent_generated),
@@ -7940,6 +7955,8 @@ class ConverterGui:
             "scanner_port": self.scanner_port_var.get(),
             "dm_label_size": self.dm_label_size_var.get(),
             "dm_code_pos": self.dm_code_pos_var.get(),
+            "max_token": self.max_token_var.get(),
+            "max_user_id": self.max_user_id_var.get(),
             "dm_group": self.dm_group_var.get(),
             "dm_show_date": bool(self.dm_show_date_var.get()),
             "dm_show_expiry": bool(self.dm_show_expiry_var.get()),
@@ -8048,6 +8065,15 @@ class ConverterGui:
         except Exception:
             pass
         try:
+            token = settings.get("max_token")
+            if isinstance(token, str):
+                self.max_token_var.set(token)
+            user_id = settings.get("max_user_id")
+            if isinstance(user_id, str):
+                self.max_user_id_var.set(user_id)
+        except Exception:
+            pass
+        try:
             if isinstance(settings.get("dm_label_size"), str):
                 self.dm_label_size_var.set(settings["dm_label_size"])
         except Exception:
@@ -8106,6 +8132,242 @@ class ConverterGui:
                 for name, profile in saved_profiles.items()
                 if isinstance(profile, dict)
             }
+
+    def _clear_input_fields(self) -> None:
+        """Очищает текстовые поля на всех вкладках, где есть ввод.
+
+        Файлы, размеры и тумблеры не трогаем — сбрасываем только введённый
+        текст, чтобы случайно не потерять выбранные источники."""
+        cleared = 0
+        for var in (
+            self.dm_date_var, self.dm_expiry_var, self.dm_batch_var, self.dm_name_var,
+            self.et_gtin_var, self.et_name_var, self.et_date_var, self.et_expiry_var,
+            self.et_batch_var, self.et_heading_var,
+            self.quick_code_var, self.conv_file_var, self.conv_folder_var,
+        ):
+            try:
+                if var.get():
+                    var.set("")
+                    cleared += 1
+            except Exception:
+                pass
+        try:
+            self.quick_status_var.set("Вставьте код маркировки и нажмите «Проверить»")
+        except Exception:
+            pass
+        self._update_live_mock()
+        self._global_log(f"Очищено полей ввода: {cleared}")
+        self.dm_status_var.set("Поля очищены — выберите файл с кодами")
+
+    def _show_dm_help(self) -> None:
+        """Пояснения к кнопкам вкладки «Этикетки DataMatrix»."""
+        help_text = (
+            "«Сгенерировать PDF»\n"
+            "Берёт коды из выбранных CSV или PDF (DataMatrix читается со страниц "
+            "заказа), для каждого кода строит GS1 DataMatrix через zint и кладёт его "
+            "на этикетку выбранного размера вместе с датой производства, сроком "
+            "годности, партией и наименованием. После сборки каждый код "
+            "декодируется обратно: если DataMatrix не совпал с исходным, вы "
+            "получите предупреждение, а не молча испорченную этикетку.\n\n"
+            "«Предпросмотр»\n"
+            "Показывает первые 30 этикеток, собранных тем же генератором, что и "
+            "печать (в основе — настоящий PDF). Поэтому переносы строк, размер "
+            "шрифта и положение кода видны ровно так, как напечатается.\n\n"
+            "«Печать»\n"
+            "Строит те же этикетки во временный PDF и открывает системный диалог "
+            "выбора принтера. После закрытия диалога временный файл удаляется.\n\n"
+            "«Экспорт PNG»\n"
+            "Сохраняет каждую этикетку отдельным PNG-файлом 300 dpi в выбранную "
+            "папку — удобно для вставки в макеты и передачи в типографию.\n\n"
+            "«Проверить коды»\n"
+            "Проверяет только структуру кодов: GTIN и контрольную цифру, наличие "
+            "серии (AI 21), криптохвост 91/92 и дубликаты. Ничего не печатает и не "
+            "изменяет файлы.\n\n"
+            "«Отчёт о партии»\n"
+            "Выгружает Excel-сводку: сколько всего кодов, сколько уникальных GTIN и "
+            "серий, есть ли дубликаты.\n\n"
+            "«Этикетка без DataMatrix»\n"
+            "Печатает одну этикетку только из текстовых полей (дата, срок, партия, "
+            "наименование) — без кода маркировки.\n\n"
+            "«Открыть PDF» / «Открыть папку»\n"
+            "Открывают последний созданный PDF или папку с результатом.\n\n"
+            "«Очистить поля»\n"
+            "Сбрасывает введённые дату, срок, партию и наименование, оставляя "
+            "выбранный файл и размер этикетки."
+        )
+
+        win = tk.Toplevel(self.root)
+        win.title("Что делают кнопки")
+        win.geometry("620x520")
+        win.transient(self.root)
+        body = ttk.Frame(win)
+        body.pack(fill="both", expand=True, padx=8, pady=8)
+        text = tk.Text(body, wrap="word", font=("Segoe UI", 9), padx=8, pady=6)
+        scrollbar = ttk.Scrollbar(body, orient="vertical", command=text.yview)
+        text.configure(yscrollcommand=scrollbar.set)
+        scrollbar.pack(side="right", fill="y")
+        text.pack(side="left", fill="both", expand=True)
+        text.insert("1.0", help_text)
+        text.configure(state="disabled")
+        RoundedButton(
+            win, text="Закрыть", command=win.destroy,
+            style="Neutral", padding=(12, 6),
+        ).pack(pady=(0, 10))
+        win.update_idletasks()
+        _center_window_over(win, self.root)
+
+    def _open_feedback_dialog(self, topic: str = "Ошибка") -> None:
+        """Форма «Сообщить об ошибке»: текст и вложения уходят в MAX ботом."""
+        import feedback
+        from version import APP_VERSION
+
+        win = tk.Toplevel(self.root)
+        win.title("Сообщить об ошибке")
+        win.geometry("660x640")
+        win.transient(self.root)
+        frame = ttk.Frame(win, padding=12)
+        frame.pack(fill="both", expand=True)
+        frame.columnconfigure(1, weight=1)
+
+        ttk.Label(frame, text="Тема:").grid(row=0, column=0, sticky="e", padx=(0, 8))
+        topic_var = tk.StringVar(value=topic)
+        ttk.Combobox(
+            frame, textvariable=topic_var,
+            values=("Ошибка", "Предложение", "Вопрос"),
+            state="readonly", width=16,
+        ).grid(row=0, column=1, sticky="w")
+
+        ttk.Label(frame, text="Описание:").grid(
+            row=1, column=0, sticky="ne", padx=(0, 8), pady=(8, 0)
+        )
+        desc = tk.Text(frame, height=9, wrap="word")
+        desc.grid(row=1, column=1, sticky="ew", pady=(8, 0))
+
+        ttk.Label(frame, text="Контакт:").grid(
+            row=2, column=0, sticky="e", padx=(0, 8), pady=(8, 0)
+        )
+        contact_var = tk.StringVar()
+        ttk.Entry(frame, textvariable=contact_var).grid(
+            row=2, column=1, sticky="ew", pady=(8, 0)
+        )
+
+        ttk.Label(frame, text="Вложения:").grid(
+            row=3, column=0, sticky="ne", padx=(0, 8), pady=(8, 0)
+        )
+        files_frame = ttk.Frame(frame)
+        files_frame.grid(row=3, column=1, sticky="ew", pady=(8, 0))
+        files_list = tk.Listbox(files_frame, height=4)
+        files_list.pack(side="left", fill="both", expand=True)
+        attachments: list[Path] = []
+
+        def refresh_files() -> None:
+            files_list.delete(0, "end")
+            for path in attachments:
+                kind = "картинка" if feedback.attachment_kind(path) == "image" else "файл"
+                size_mb = path.stat().st_size / (1024 * 1024)
+                files_list.insert("end", f"{path.name}  ({kind}, {size_mb:.1f} МБ)")
+
+        def add_files() -> None:
+            selected = filedialog.askopenfilenames(
+                parent=win,
+                title="Прикрепить файлы",
+                filetypes=(
+                    ("Изображения и документы",
+                     "*.png *.jpg *.jpeg *.pdf *.txt *.docx *.xlsx *.log *.zip"),
+                    ("Все файлы", "*.*"),
+                ),
+            )
+            for item in selected:
+                path = Path(item)
+                if path not in attachments:
+                    attachments.append(path)
+            refresh_files()
+
+        def remove_file() -> None:
+            selection = files_list.curselection()
+            if selection:
+                attachments.pop(selection[0])
+                refresh_files()
+
+        ttk.Button(files_frame, text="Добавить…", command=add_files).pack(
+            side="left", padx=(6, 0)
+        )
+        ttk.Button(files_frame, text="Убрать", command=remove_file).pack(
+            side="left", padx=(6, 0)
+        )
+
+        ttk.Label(
+            frame,
+            text="Лимиты MAX: изображения до 50 МБ, документы до 4 ГБ, "
+                 "не больше 12 вложений. Токен и ID выдаёт бот MAX.",
+            foreground="#666666", wraplength=560, justify="left",
+        ).grid(row=4, column=0, columnspan=2, sticky="w", pady=(6, 0))
+
+        ttk.Label(frame, text="Токен бота MAX:").grid(
+            row=5, column=0, sticky="e", padx=(0, 8), pady=(8, 0)
+        )
+        ttk.Entry(frame, textvariable=self.max_token_var, show="*").grid(
+            row=5, column=1, sticky="ew", pady=(8, 0)
+        )
+
+        ttk.Label(frame, text="ID получателя:").grid(
+            row=6, column=0, sticky="e", padx=(0, 8), pady=(4, 0)
+        )
+        ttk.Entry(frame, textvariable=self.max_user_id_var).grid(
+            row=6, column=1, sticky="ew", pady=(4, 0)
+        )
+
+        self._feedback_status_var = tk.StringVar(value="Готово к отправке")
+        ttk.Label(
+            frame, textvariable=self._feedback_status_var,
+            foreground="#666666", wraplength=560, justify="left",
+        ).grid(row=7, column=0, columnspan=2, sticky="w", pady=(8, 0))
+
+        def send() -> None:
+            text_body = desc.get("1.0", "end").strip()
+            if not text_body:
+                messagebox.showerror("Сообщить об ошибке", "Опишите проблему.", parent=win)
+                return
+            problems = feedback.validate_attachments(attachments)
+            if problems:
+                messagebox.showerror("Сообщить об ошибке", "\n".join(problems), parent=win)
+                return
+            self._save_config()
+            report = feedback.build_report(
+                topic_var.get(), text_body, contact_var.get(), APP_VERSION
+            )
+            paths = list(attachments)
+            token = self.max_token_var.get().strip()
+            user_id = self.max_user_id_var.get().strip()
+            send_button.configure(state="disabled")
+            self._feedback_status_var.set("Отправка…")
+
+            def work() -> None:
+                try:
+                    sent = feedback.send_feedback(
+                        token, user_id, report, paths,
+                        progress=lambda message: self.events.put(
+                            ("feedback_status", message)
+                        ),
+                    )
+                    self.events.put(
+                        ("feedback_done", f"Сообщение отправлено в MAX ({sent} сообщ.).")
+                    )
+                except Exception as exc:
+                    self.events.put(("feedback_error", str(exc)))
+
+            threading.Thread(target=work, daemon=True).start()
+
+        btn_row = ttk.Frame(frame)
+        btn_row.grid(row=8, column=0, columnspan=2, sticky="ew", pady=(10, 0))
+        send_button = ttk.Button(btn_row, text="Отправить", command=send)
+        send_button.pack(side="right")
+        self._feedback_send_button = send_button
+        ttk.Button(btn_row, text="Закрыть", command=win.destroy).pack(
+            side="right", padx=(0, 8)
+        )
+        win.update_idletasks()
+        _center_window_over(win, self.root)
 
     def _export_batch_report(self) -> None:
         """Сохраняет текстовый отчёт о партии этикеток (.txt) в главном потоке."""
