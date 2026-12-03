@@ -72,6 +72,16 @@ def build_report(topic: str, description: str, contact: str, app_version: str) -
     return text[:TEXT_LIMIT]
 
 
+def check_token(token: str) -> str:
+    """Проверяет токен бота MAX (GET /me). Возвращает имя бота."""
+    token = (token or "").strip()
+    if not token:
+        raise FeedbackError("Не задан токен бота MAX.")
+    data = _api_request(f"{MAX_API}/me", token=token, method="GET")
+    name = data.get("name") or data.get("username") or "бот MAX"
+    return str(name)
+
+
 def _api_request(url: str, *, token: str, data: bytes | None = None,
                  headers: dict | None = None, method: str = "POST") -> dict:
     request_headers = {"Authorization": token}

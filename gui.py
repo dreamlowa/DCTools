@@ -1777,9 +1777,11 @@ class ConverterGui:
             # RoundedButton.set_theme()
             if cls == "Canvas" and isinstance(widget.master, RoundedButton):
                 return
-            if cls in ("Canvas", "Text"):
+            if cls in ("Canvas", "Text", "Listbox"):
                 try:
                     widget.configure(bg=field)
+                    if cls in ("Text", "Listbox"):
+                        widget.configure(fg=fg)
                 except tk.TclError:
                     pass
             elif cls in ("Frame", "Label") and not isinstance(widget, ttk.Frame):
@@ -7158,6 +7160,16 @@ class ConverterGui:
                     if getattr(self, "_feedback_status_var", None) is not None:
                         self._feedback_status_var.set(str(payload))
                     messagebox.showerror("Сообщить об ошибке", str(payload))
+                elif event_type == "feedback_check_ok":
+                    if getattr(self, "_feedback_status_var", None) is not None:
+                        self._feedback_status_var.set(f"Бот на связи: {payload}")
+                    messagebox.showinfo("MAX", f"Подключение работает. Бот: {payload}")
+                elif event_type == "feedback_check_done":
+                    if getattr(self, "_feedback_check_button", None) is not None:
+                        try:
+                            self._feedback_check_button.configure(state="normal")
+                        except Exception:
+                            pass
                 elif event_type == "live_preview":
                     self._draw_live_image(payload)
                 elif event_type == "et_preview_done":
@@ -8323,12 +8335,10 @@ class ConverterGui:
                 attachments.pop(selection[0])
                 refresh_files()
 
-        ttk.Button(files_frame, text="Добавить…", command=add_files).pack(
-            side="left", padx=(6, 0)
-        )
-        ttk.Button(files_frame, text="Убрать", command=remove_file).pack(
-            side="left", padx=(6, 0)
-        )
+        self._rbtn(files_frame, text="Добавить…", command=add_files,
+                   style="Neutral", padding=(10, 5)).pack(side="left", padx=(6, 0))
+        self._rbtn(files_frame, text="Убрать", command=remove_file,
+                   style="Neutral", padding=(10, 5)).pack(side="left", padx=(6, 0))
 
         ttk.Label(
             frame,
@@ -8392,14 +8402,44 @@ class ConverterGui:
 
             threading.Thread(target=work, daemon=True).start()
 
+        def check() -> None:
+            """Проверяет токен бота отдельным запросом GET /me."""
+            token = self.max_token_var.get().strip()
+            self._feedback_status_var.set("Проверка подключения к MAX…")
+            self._feedback_check_button.configure(state="disabled")
+
+            def work() -> None:
+                try:
+                    name = feedback.check_token(token)
+                    self.events.put(("feedback_check_ok", name))
+                except Exception as exc:
+                    self.events.put(("feedback_error", str(exc)))
+                finally:
+                    self.events.put(("feedback_check_done", None))
+
+            threading.Thread(target=work, daemon=True).start()
+
         btn_row = ttk.Frame(frame)
         btn_row.grid(row=8, column=0, columnspan=2, sticky="ew", pady=(10, 0))
-        send_button = ttk.Button(btn_row, text="Отправить", command=send)
+        send_button = self._rbtn(btn_row, text="Отправить", command=send,
+                                 style="Accent", padding=(14, 6))
         send_button.pack(side="right")
         self._feedback_send_button = send_button
-        ttk.Button(btn_row, text="Закрыть", command=win.destroy).pack(
+        self._rbtn(btn_row, text="Закрыть", command=win.destroy,
+                   style="Neutral", padding=(12, 6)).pack(
             side="right", padx=(0, 8)
         )
+        self._feedback_check_button = self._rbtn(
+            btn_row, text="Проверить подключение", command=check,
+            style="Info", padding=(12, 6))
+        self._feedback_check_button.pack(side="left")
+        self._rbtn(
+            btn_row, text="Открыть GitHub",
+            command=lambda: self._open_github_issue(
+                "bug" if topic_var.get() == "Ошибка" else "feature"),
+            style="Neutral", padding=(12, 6),
+        ).pack(side="left", padx=(8, 0))
+        self._theme_dialog(win)
         win.update_idletasks()
         _center_window_over(win, self.root)
 

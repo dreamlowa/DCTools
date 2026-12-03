@@ -4,6 +4,7 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import feedback
 
@@ -67,6 +68,63 @@ class SendFeedbackValidationTest(unittest.TestCase):
         with self.assertRaises(feedback.FeedbackError) as ctx:
             feedback.send_feedback("token", "", "text", [])
         self.assertIn("id", str(ctx.exception).lower())
+
+
+class CheckTokenTest(unittest.TestCase):
+    def test_empty_token_rejected(self) -> None:
+        with self.assertRaises(feedback.FeedbackError):
+            feedback.check_token("   ")
+
+    def test_returns_bot_name(self) -> None:
+        with patch.object(feedback, "_api_request",
+                          return_value={"name": "DC Bot"}) as request:
+            self.assertEqual(feedback.check_token(" token "), "DC Bot")
+        args, kwargs = request.call_args
+        self.assertEqual(kwargs.get("method"), "GET")
+        self.assertEqual(kwargs.get("token"), "token")
+
+    def test_username_fallback(self) -> None:
+        with patch.object(feedback, "_api_request",
+                          return_value={"username": "dc_bot"}):
+            self.assertEqual(feedback.check_token("t"), "dc_bot")
+
+
+class SendFeedbackSplitTest(unittest.TestCase):
+    def test_images_go_with_text_documents_separate(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            image = Path(td) / "screen.png"
+            image.write_bytes(b"img")
+            document = Path(td) / "log.txt"
+            document.write_text("log", encoding="utf-8")
+            uploaded: list[str] = []
+            sent: list[tuple[str, object]] = []
+
+            def fake_upload(token: str, path: Path):
+                uploaded.append(path.name)
+                kind = "image" if path.suffix == ".png" else "file"
+                return kind, f"tok-{path.name}"
+
+            def fake_send(token: str, user_id: str, text: str,
+                          attachments=None) -> None:
+                sent.append((text, attachments))
+
+            with patch.object(feedback, "upload_attachment",
+                              side_effect=fake_upload), \
+                 patch.object(feedback, "send_message", side_effect=fake_send), \
+                 patch.object(feedback.time, "sleep", return_value=None):
+                count = feedback.send_feedback(
+                    "t", "u", "report", [image, document])
+
+        self.assertEqual(count, 2)
+        self.assertEqual(uploaded, ["screen.png", "log.txt"])
+        self.assertEqual(len(sent), 2)
+        self.assertEqual(sent[0][0], "report")
+        self.assertEqual(
+            sent[0][1],
+            [{"type": "image", "payload": {"token": "tok-screen.png"}}],
+        )
+        self.assertIn("log.txt", sent[1][0])
+        self.assertEqual(sent[1][1][0]["payload"]["token"], "tok-log.txt")
 
 
 if __name__ == "__main__":
