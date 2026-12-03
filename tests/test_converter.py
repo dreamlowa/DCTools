@@ -268,5 +268,66 @@ class LabelPlacementTest(unittest.TestCase):
         self.assertGreater(bbox[2], width * 0.85)
 
 
+@unittest.skipUnless(cv.find_zint_exe() is not None, "нужен zint.exe")
+class LabelAdaptiveLayoutTest(unittest.TestCase):
+    """Текст не вылезает за край, код остаётся, строки идут компактно."""
+
+    def _render(self, **overrides):
+        import pymupdf
+
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "label.pdf"
+            params = dict(
+                label_w_mm=30,
+                label_h_mm=20,
+                heading="Крем для рук",
+                production_date="05.2025",
+                expiry="05.2027",
+                batch="AB-1234",
+            )
+            params.update(overrides)
+            pages, err, saved = cv.generate_label_pdf(_full_code_str(), out, **params)
+            self.assertEqual(pages, 1)
+            self.assertEqual(err, "")
+            with pymupdf.open(saved) as doc:
+                page = doc[0]
+                spans = [
+                    span
+                    for block in page.get_text("dict")["blocks"]
+                    for line in block.get("lines", [])
+                    for span in line["spans"]
+                ]
+                baselines = sorted(span["origin"][1] for span in spans)
+                return spans, baselines, page.get_image_info(), page.rect
+
+    def test_bold_text_fits_inside_label(self) -> None:
+        spans, _baselines, _images, rect = self._render(
+            bold_name=True,
+            bold_date=True,
+            bold_expiry=True,
+            bold_batch=True,
+            size_date=7,
+            size_expiry=7,
+            size_batch=7,
+        )
+        self.assertTrue(spans)
+        for span in spans:
+            self.assertGreaterEqual(span["bbox"][0], -0.5, span["text"])
+            self.assertLessEqual(span["bbox"][2], rect.width + 0.5, span["text"])
+
+    def test_code_stays_on_small_label(self) -> None:
+        _spans, _baselines, images, rect = self._render(bold_date=True)
+        self.assertTrue(images, "DataMatrix пропал с этикетки")
+        bbox = images[0]["bbox"]
+        self.assertGreater(bbox[3] - bbox[1], rect.height * 0.2)
+
+    def test_lines_are_close_but_not_overlapping(self) -> None:
+        _spans, baselines, _images, _rect = self._render()
+        self.assertGreater(len(baselines), 1)
+        gaps = [later - earlier for earlier, later in zip(baselines, baselines[1:])]
+        self.assertLess(max(gaps), 9.5)
+        self.assertGreater(min(gaps), 3.0)
+
+
 if __name__ == "__main__":
     unittest.main()

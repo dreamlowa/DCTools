@@ -1045,10 +1045,13 @@ def build_label_page(
         import pymupdf as _mu
         # для точного измерения используем тот же шрифт, что и для печати (F0-Arial)
         _metric = _mu.Font(fontfile=fontfile) if fontfile else None
+        _metric_bold = _mu.Font(fontfile=arialbd) if arialbd else _metric
 
-        def _tw(text, fs):
-            if _metric is not None:
-                return _metric.text_length(text, fontsize=fs)
+        def _tw(text, fs, bold=False):
+            # жирный шрифт шире обычного — измеряем тем же шрифтом, которым печатаем
+            metric = _metric_bold if bold else _metric
+            if metric is not None:
+                return metric.text_length(text, fontsize=fs)
             return _mu.get_text_length(text, fontname='helv', fontsize=fs)
 
         margin = 4  # отступ по краям этикетки, pt
@@ -1212,96 +1215,157 @@ def build_label_page(
         # ЕДИНЫЙ шрифт для даты/партии/наименования. Если задан ручной размер
         # (size_date и т.п.) — используем его; иначе автоподбор, чтобы дата и
         # партия влезали в ширину без переноса (минимум 3pt).
-        def _pick(manual, strings):
+        def _wrap_to_width(text: str, fsize: float, bold: bool = False) -> list[str]:
+            """Перенос по словам; текст не должен вылезать за край этикетки."""
+            limit = box_w * 0.97  # небольшой запас на кернинг и пробелы
+            if _tw(text, fsize, bold) <= limit:
+                return [text]
+            lines: list[str] = []
+            cur = ""
+            for word in text.split(" "):
+                trial = f"{cur} {word}".strip()
+                if not cur or _tw(trial, fsize, bold) <= limit:
+                    if _tw(trial, fsize, bold) <= limit:
+                        cur = trial
+                        continue
+                if cur:
+                    lines.append(cur)
+                if _tw(word, fsize, bold) <= limit:
+                    cur = word
+                    continue
+                # слово шире строки — режем по символам
+                part = ""
+                for ch in word:
+                    if _tw(part + ch, fsize, bold) > limit and part:
+                        lines.append(part)
+                        part = ch
+                    else:
+                        part += ch
+                cur = part
+            if cur:
+                lines.append(cur)
+            return lines
+
+        def _pick_fs(strings: list[str], manual, bold: bool, max_lines: int = 2) -> float:
+            """Ручной размер уважаем, иначе берём максимальный, при котором
+            строки переносятся не более чем на max_lines строк."""
             if manual and manual >= 2:
                 return float(manual)
-            fs = 6.5
-            while fs > 3 and strings and any(_tw(s, fs) > box_w for s in strings):
-                fs -= 0.5
-            return fs
+            if not strings:
+                return 7.0
+            fs = 7.0
+            while fs >= 3.4:
+                if all(len(_wrap_to_width(s, fs, bold)) <= max_lines for s in strings):
+                    return round(fs, 1)
+                fs -= 0.2
+            return 3.4
 
-        info_fs_date = _pick(size_date, date_lines)
-        info_fs_expiry = _pick(size_expiry, expiry_lines)
-        info_fs_batch = _pick(size_batch, batch_lines)
+        fs_date = _pick_fs(date_lines, size_date, bold_date)
+        fs_expiry = _pick_fs(expiry_lines, size_expiry, bold_expiry)
+        fs_batch = _pick_fs(batch_lines, size_batch, bold_batch)
         # если размеры заданы порознь и они различаются — это ок;
-        # если нет — стараемся сделать общий размер для даты, срока и партии
+        # если нет — общий размер для даты, срока и партии
         if size_date is None and size_expiry is None and size_batch is None:
-            info_fs = min(info_fs_date, info_fs_expiry, info_fs_batch)
-            info_fs_date = info_fs_expiry = info_fs_batch = info_fs
-        name_fs = _pick(size_name, name_lines)
-        code_fs = _pick(size_code, code_with_sub)
+            fs_date = fs_expiry = fs_batch = min(fs_date, fs_expiry, fs_batch)
+        fs_name = _pick_fs(name_lines, size_name, bold_name, 3)
+        fs_code = _pick_fs(code_with_sub, size_code, bold_code, 3)
 
-        def _wrap(text: str, ffs: float) -> list[tuple[str, float]]:
-            if _tw(text, ffs) > box_w:
-                chunks = []
-                cur = ""
-                for ch in text:
-                    trial = cur + ch
-                    if _tw(trial, ffs) > box_w and cur:
-                        chunks.append(cur)
-                        cur = ch
-                    else:
-                        cur = trial
-                if cur:
-                    chunks.append(cur)
-                return [(c, ffs) for c in chunks]
-            return [(text, ffs)]
-
-        # дата, срок и партия — одна строка (без переноса) с общим шрифтом
-        date_rows: list[tuple[str, float, str]] = [(t, info_fs_date, bold_font if bold_date else use_font) for t in date_lines]
-        expiry_rows: list[tuple[str, float, str]] = [(t, info_fs_expiry, bold_font if bold_expiry else use_font) for t in expiry_lines]
-        batch_rows: list[tuple[str, float, str]] = [(t, info_fs_batch, bold_font if bold_batch else use_font) for t in batch_lines]
-        # наименование — тот же шрифт, но может переноситься на несколько строк
-        name_rows: list[tuple[str, float, str]] = [(c, fs, bold_font if bold_name else use_font) for c, fs in [r for t in name_lines for r in _wrap(t, name_fs)]]
-        # подпись кода — может переноситься
-        code_rows: list[tuple[str, float, str]] = [(c, fs, bold_font if bold_code else use_font) for c, fs in [r for t in code_with_sub for r in _wrap(t, code_fs)]]
-
-        line_h = 10  # межстрочный интервал между базовыми линиями (компактнее 12)
         margin = 4
         bottom_limit = h_pt - margin
-        # Зазор между низом DataMatrix и первой строкой текста. Должен быть
-        # заметно больше высоты надстрочной части шрифта (примерно 0.8*fs),
-        # иначе верхние выносные буквы («Д» в «Дата», «П» в «Партия») визуально
-        # наезжают на нижние ряды кода. Для fs вплоть до 8pt достаточно 8pt.
-        gap_code_text = 8
         avail_w = w_pt - 2 * margin
         code_top = margin
 
-        mandatory_date = date_rows  # всегда
-        mandatory_expiry = expiry_rows  # всегда
-        mandatory_batch = batch_rows  # всегда
-        optional_name = name_rows
-        optional_code = code_rows
+        group_gap = 1.2  # небольшой зазор между разными полями
+        gap_code_text = 6.0
+        min_code_h = max(14.0, h_pt * 0.26)
 
-        # сколько ещё строк поместится поверх даты, срока и партии
-        block_mand = len(mandatory_date) + len(mandatory_expiry) + len(mandatory_batch)
-        min_code_est = 18
-        max_est_lines = max(int((bottom_limit - margin - min_code_est - gap_code_text) // line_h), 1)
-        extra_slots = max_est_lines - block_mand
+        def _leading(fsize: float) -> float:
+            # строки рядом, но не слипаются: чуть больше кегля
+            return fsize * 1.12 + 0.8
 
-        # строим итоговый список сверху вниз: наименование, дата, срок, партия, подпись кода
-        top_extra: list[tuple[str, float, str]] = []
-        bottom_extra: list[tuple[str, float, str]] = []
-        for item in optional_name:
-            if len(top_extra) + len(bottom_extra) < extra_slots:
-                top_extra.append(item)
-        for item in optional_code:
-            if len(top_extra) + len(bottom_extra) < extra_slots:
-                bottom_extra.append(item)
+        def _groups_at(scale: float) -> list[list[tuple[str, float, str]]]:
+            """Строки текста для выбранного масштаба шрифтов.
 
-        # итоговый порядок сверху вниз: наименование, дата, срок, партия, подпись кода
-        selected: list[tuple[str, float, str]] = top_extra + mandatory_date + mandatory_expiry + mandatory_batch + bottom_extra
+            При уменьшении масштаба строки заново переносятся по ширине —
+            часть из них может снова собраться в одну.
+            """
+            def make(texts: list[str], fsize: float, bold: bool) -> list[tuple[str, float, str]]:
+                fs = max(fsize * scale, 2.8)
+                fname = bold_font if bold else use_font
+                return [
+                    (chunk, fs, fname)
+                    for text_line in texts
+                    for chunk in _wrap_to_width(text_line, fs, bold)
+                ]
 
-        # позиции базовых линий снизу вверх
-        baseline_list: list[float] = []
-        cur_y = bottom_limit
-        for _ in range(len(selected)):
-            baseline_list.append(cur_y - 3)
-            cur_y -= line_h
-        baseline_list.reverse()
+            return [
+                make(name_lines, fs_name, bold_name),
+                make(date_lines, fs_date, bold_date),
+                make(expiry_lines, fs_expiry, bold_expiry),
+                make(batch_lines, fs_batch, bold_batch),
+                make(code_with_sub, fs_code, bold_code),
+            ]
+
+        def _block_height(items: list[list[tuple[str, float, str]]]) -> float:
+            heights = [sum(_leading(fs) for _, fs, _ in group) for group in items if group]
+            return sum(heights) + group_gap * max(len(heights) - 1, 0)
+
+        limit = bottom_limit - margin - min_code_h - gap_code_text
+
+        # Порядок ужимания: подпись кода (дублирует штрихкод) → лёгкое
+        # уменьшение шрифтов (не мельче ~4 pt) → наименование → уже крайний
+        # случай, мелкий шрифт. Так код остаётся крупным и читаемым.
+        scale = 1.0
+        groups = _groups_at(scale)
+        while _block_height(groups) > limit and groups[4]:
+            groups[4].pop()
+        # ужимаем до тех пор, пока строки даты/срока/партии не соберутся
+        # в одну строку — рвать их переносом некрасиво и съедает место коду
+        while scale > 0.7 and (
+            _block_height(groups) > limit
+            or len(groups[1]) > len(date_lines)
+            or len(groups[2]) > len(expiry_lines)
+            or len(groups[3]) > len(batch_lines)
+        ):
+            scale = round(max(scale - 0.05, 0.7), 2)
+            groups = _groups_at(scale)
+            while _block_height(groups) > limit and groups[4]:
+                groups[4].pop()
+        while _block_height(groups) > limit and groups[0]:
+            groups[0].pop()
+        while _block_height(groups) > limit and groups[0]:
+            groups[0].pop()
+        if os.environ.get("DM_LAYOUT_DEBUG"):
+            print("DEBUG after name", scale, _block_height(groups), limit,
+                  [len(g) for g in groups])
+        while _block_height(groups) > limit and scale > 0.45:
+            scale = round(scale - 0.05, 2)
+            groups = _groups_at(scale)
+            while _block_height(groups) > limit and groups[4]:
+                groups[4].pop()
+            while _block_height(groups) > limit and groups[0]:
+                groups[0].pop()
+
+        block_h = _block_height(groups)
+        top_start = max(bottom_limit - block_h, margin)
+
+        y = top_start
+        for rows in groups:
+            if not rows:
+                continue
+            for chnk, fsize, fname in rows:
+                leading = _leading(fsize)
+                baseline = y + leading - fsize * 0.28
+                cw = _tw(chnk, fsize, fname == bold_font)
+                page.insert_text(
+                    ((w_pt - cw) / 2, baseline), chnk,
+                    fontsize=fsize, fontname=fname,
+                )
+                y += leading
+            y += group_gap
 
         # код занимает всё свободное место от верха до начала текста
-        first_text_top = baseline_list[0] if baseline_list else bottom_limit
+        first_text_top = top_start if block_h else bottom_limit
         code_bottom = first_text_top - gap_code_text
         code_h = int(code_bottom - code_top)
         code_by_w = int(avail_w / aspect) if avail_w > 0 else code_h
@@ -1318,14 +1382,6 @@ def build_label_page(
             page.insert_image(
                 pymupdf.Rect(code_left, code_top, code_left + code_w, code_top + code_h),
                 filename=str(png_path),
-            )
-        else:
-            code_h = 0
-
-        for ((chnk, ffs, fname), bl) in zip(selected, baseline_list):
-            cw = _tw(chnk, ffs)
-            page.insert_text(
-                ((w_pt - cw) / 2, bl), chnk, fontsize=ffs, fontname=fname,
             )
         return _code_ok
 

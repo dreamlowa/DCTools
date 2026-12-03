@@ -4903,6 +4903,16 @@ class ConverterGui:
             "show_code": bool(self.dm_show_code_var.get()),
             "use_short": bool(self.dm_show_short_var.get()),
             "code_pos": self._code_pos_value(),
+            "bold_name": bool(self.dm_bold_name_var.get()),
+            "bold_date": bool(self.dm_bold_date_var.get()),
+            "bold_expiry": bool(self.dm_bold_expiry_var.get()),
+            "bold_batch": bool(self.dm_bold_batch_var.get()),
+            "bold_code": bool(self.dm_bold_code_var.get()),
+            "size_name": _float_or_none(self.dm_size_name_var.get()),
+            "size_date": _float_or_none(self.dm_size_date_var.get()),
+            "size_expiry": _float_or_none(self.dm_size_expiry_var.get()),
+            "size_batch": _float_or_none(self.dm_size_batch_var.get()),
+            "size_code": _float_or_none(self.dm_size_code_var.get()),
         }
 
     def _preview_dm(self) -> None:
