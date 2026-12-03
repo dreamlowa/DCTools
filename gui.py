@@ -433,21 +433,44 @@ def default_combined_output_path(source: Path) -> Path:
     return source.with_suffix(".csv")
 
 
-def config_path() -> Path:
+CONFIG_NAME = "DCTools_config.json"
+LOG_NAME = "DCTools_log.txt"
+LEGACY_CONFIG_NAME = "PDFDataMatrixToCSV_config.json"
+LEGACY_LOG_NAME = "PDFDataMatrixToCSV_log.txt"
+
+
+def _app_base_dir() -> Path:
+    """Папка рядом с EXE (или с исходниками при запуске из Python)."""
     if getattr(sys, "frozen", False):
-        base = Path(sys.executable).resolve().parent
-    else:
-        base = Path(__file__).resolve().parent
-    return base / "PDFDataMatrixToCSV_config.json"
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent
+
+
+def config_path() -> Path:
+    return _app_base_dir() / CONFIG_NAME
 
 
 def log_file_path() -> Path:
     """Файл журнала операций — рядом с конфигом."""
-    if getattr(sys, "frozen", False):
-        base = Path(sys.executable).resolve().parent
-    else:
-        base = Path(__file__).resolve().parent
-    return base / "PDFDataMatrixToCSV_log.txt"
+    return _app_base_dir() / LOG_NAME
+
+
+def migrate_legacy_files() -> None:
+    """Переименовывает файлы старых имён (PDFDataMatrixToCSV_*) в DCTools_*.
+
+    Имена остались с прежнего названия программы; переносим их один раз при
+    запуске, чтобы настройки и журнал не потерялись.
+    """
+    base = _app_base_dir()
+    pairs = ((LEGACY_CONFIG_NAME, CONFIG_NAME), (LEGACY_LOG_NAME, LOG_NAME))
+    for old_name, new_name in pairs:
+        old = base / old_name
+        new = base / new_name
+        if old.is_file() and not new.exists():
+            try:
+                old.rename(new)
+            except OSError:
+                pass
 
 
 def _split_drop_paths(data: str) -> list[str]:
@@ -583,6 +606,7 @@ class ConverterGui:
         self.recent_loaded: list[str] = []
         self.recent_generated: list[str] = []
 
+        migrate_legacy_files()
         self._load_config()
         self._archive_log_if_large()
         self._build_menu()
@@ -7709,7 +7733,7 @@ class ConverterGui:
     def _archive_log_if_large(self, max_bytes: int = 1_000_000) -> None:
         """Архивирует файл журнала, если он вырос больше max_bytes.
 
-        Переименовывает PDFDataMatrixToCSV_log.txt в PDFDataMatrixToCSV_log.old.txt
+        Переименовывает DCTools_log.txt в DCTools_log.old.txt
         (однократно за запуск), не давая журналу разрастаться вечно.
         """
         if getattr(self, "_log_rotated", False):
@@ -7722,7 +7746,7 @@ class ConverterGui:
             if log_file.stat().st_size < max_bytes:
                 return
             import datetime
-            old = log_file.with_name("PDFDataMatrixToCSV_log.old.txt")
+            old = log_file.with_name("DCTools_log.old.txt")
             if old.exists():
                 try:
                     old.unlink()
