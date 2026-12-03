@@ -613,6 +613,7 @@ class ConverterGui:
         self._archive_log_if_large()
         self._build_menu()
         self._build_ui()
+        self._select_tab("PDF → CSV")
         self._apply_theme()
         self._setup_dnd()
         self._setup_hotkeys()
@@ -677,27 +678,11 @@ class ConverterGui:
         view_menu.add_checkbutton(label="Тёмная тема", variable=self.dark_var,
                                   command=self._apply_theme)
         view_menu.add_separator()
-        view_menu.add_checkbutton(
-            label="PDF → CSV", variable=self._tab_visible["PDF → CSV"],
-            command=lambda: self._toggle_tab("PDF → CSV"))
-        view_menu.add_checkbutton(
-            label="Этикетки DataMatrix", variable=self._tab_visible["Этикетки DataMatrix"],
-            command=lambda: self._toggle_tab("Этикетки DataMatrix"))
-        view_menu.add_checkbutton(
-            label="Быстрый DataMatrix", variable=self._tab_visible["Быстрый DataMatrix"],
-            command=lambda: self._toggle_tab("Быстрый DataMatrix"))
-        view_menu.add_checkbutton(
-            label="Сканер", variable=self._tab_visible["Сканер"],
-            command=lambda: self._toggle_tab("Сканер"))
-        view_menu.add_checkbutton(
-            label="Журнал", variable=self._tab_visible["Журнал"],
-            command=lambda: self._toggle_tab("Журнал"))
-        view_menu.add_checkbutton(
-            label="Конвертер", variable=self._tab_visible["Конвертер"],
-            command=lambda: self._toggle_tab("Конвертер"))
-        view_menu.add_checkbutton(
-            label="Этикетка", variable=self._tab_visible["Этикетка"],
-            command=lambda: self._toggle_tab("Этикетка"))
+        for _name in ("PDF → CSV", "Этикетки DataMatrix", "Быстрый DataMatrix",
+                      "Сканер", "Конвертер", "Этикетка", "Журнал"):
+            view_menu.add_command(
+                label=_name,
+                command=lambda n=_name: self._select_tab(n))
         menubar.add_cascade(label="Вид", menu=view_menu)
 
         scanner_menu = tk.Menu(menubar, tearoff=0)
@@ -1801,11 +1786,6 @@ class ConverterGui:
                 self._header_logo.configure(bg=bg)
             except Exception:
                 pass
-        if hasattr(self, "_header_max"):
-            try:
-                self._header_max.configure(bg=bg)
-            except Exception:
-                pass
 
         for widget in self.root.winfo_children():
             self._refresh_style(widget)
@@ -1816,6 +1796,8 @@ class ConverterGui:
         # Обновляем все закруглённые кнопки под текущую тему
         for widget in self.root.winfo_children():
             self._refresh_rounded(self.root, dark)
+        # Навигационные кнопки отмечаем активную страницу
+        self._refresh_nav_active()
 
     def _refresh_rounded(self, widget, dark: bool) -> None:
         """Обновляет все RoundedButton под текущую тему."""
@@ -1918,19 +1900,109 @@ class ConverterGui:
             bg=hdr_bg, fg=hdr_fg,
         )
         self._header_title.grid(row=0, column=1, sticky="w")
-        self._header_max = tk.Label(
-            header, text="MAX", font=("Segoe UI", 10, "bold"),
-            bg=hdr_bg, fg="#4C6FFF", cursor="hand2", padx=8,
-        )
-        self._header_max.grid(row=0, column=2, sticky="e", padx=(8, 2))
-        self._header_max.bind("<Button-1>", lambda _e: self._open_max())
-        try:
-            _make_tooltip(
-                self._header_max,
-                "Мессенджер MAX — сюда уходят сообщения об ошибках",
+
+    def _build_nav(self, parent: ttk.Frame) -> None:
+        """Верхняя навигация (вместо вкладок): кнопки перехода по страницам."""
+        self._nav_frame = ttk.Frame(parent)
+        self._nav_frame.grid(row=1, column=0, sticky="ew", pady=(4, 0))
+        self._nav_buttons: dict[str, RoundedButton] = {}
+        for name in ("PDF → CSV", "Этикетки DataMatrix", "Быстрый DataMatrix",
+                     "Сканер", "Конвертер", "Этикетка", "Журнал"):
+            btn = RoundedButton(
+                self._nav_frame, text=name,
+                command=lambda n=name: self._select_tab(n),
+                style="Neutral", padding=(10, 5),
             )
-        except Exception:
-            pass
+            btn.pack(side="left", padx=(0, 6))
+            self._nav_buttons[name] = btn
+
+    def _quick_action_defs(self) -> dict[str, tuple[str, object]]:
+        """Реестр доступных быстрых действий: ключ → (подпись, команда)."""
+        return {
+            "select_pdf": ("Выбрать PDF", self._select_pdf),
+            "select_folder": ("Выбрать папку", self._select_source_folder),
+            "convert": ("Начать конвертацию", self._start),
+            "stop": ("Остановить", self._stop),
+            "dm_generate": ("Сгенерировать PDF", self._generate_dm_pdf),
+            "dm_print": ("Печать", self._print_dm_pdf),
+            "dm_png": ("Экспорт PNG", self._export_dm_png),
+            "dm_check": ("Проверить коды", self._check_dm_codes),
+            "excel": ("Выгрузить Excel", self._export_excel),
+            "open_folder": ("Открыть папку", self._open_output_folder),
+            "journal": ("Журнал", lambda: self._select_tab("Журнал")),
+            "feedback": ("Сообщить об ошибке", self._open_feedback_dialog),
+        }
+
+    def _build_quick_bar(self, parent: ttk.Frame) -> None:
+        """Панель быстрых кнопок как в 1С — под шапкой, настраивается.
+
+        Правый клик по панели — меню «Настроить». Состав хранится в конфиге
+        (quick_actions), у каждого пользователя свой.
+        """
+        self._quick_frame = ttk.Frame(parent)
+        self._quick_frame.grid(row=2, column=0, sticky="ew", pady=(4, 0))
+        self._quick_frame.bind("<Button-3>", lambda e: self._quick_customize_menu(e))
+        saved = getattr(self, "_quick_keys", None)
+        self._quick_keys: list[str] = list(saved) if saved else [
+            "select_pdf", "convert", "stop", "journal", "feedback",
+        ]
+        self._rebuild_quick_bar()
+
+    def _rebuild_quick_bar(self) -> None:
+        """Перерисовывает быстрые кнопки по текущему составу _quick_keys."""
+        for child in self._quick_frame.winfo_children():
+            child.destroy()
+        defs = self._quick_action_defs()
+        for key in self._quick_keys:
+            item = defs.get(key)
+            if item is None:
+                continue
+            label, command = item
+            btn = RoundedButton(
+                self._quick_frame, text=label, command=command,
+                style="Accent", padding=(10, 5),
+            )
+            btn.pack(side="left", padx=(0, 6))
+
+    def _quick_customize_menu(self, event=None) -> None:
+        """Меню правой кнопки: показать/скрыть быстрые кнопки."""
+        menu = tk.Menu(self._quick_frame, tearoff=0)
+        defs = self._quick_action_defs()
+        for key, (label, _cmd) in defs.items():
+            menu.add_checkbutton(
+                label=label,
+                variable=tk.BooleanVar(value=key in self._quick_keys),
+                command=lambda k=key: self._toggle_quick_action(k),
+            )
+        try:
+            menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            menu.grab_release()
+
+    def _toggle_quick_action(self, key: str) -> None:
+        """Выключает/включает быструю кнопку и сохраняет состав в конфиг."""
+        if key in self._quick_keys:
+            self._quick_keys.remove(key)
+        else:
+            self._quick_keys.append(key)
+        self._save_config()
+        self._rebuild_quick_bar()
+
+    def _refresh_nav_active(self) -> None:
+        """Подсвечивает активную страницу в навигации (строго серым, без цвета)."""
+        current = getattr(self, "_current_page", None)
+        dark = self.dark_var.get()
+        active_bg = "#333333" if not dark else "#9a9a9a"
+        for name, btn in getattr(self, "_nav_buttons", {}).items():
+            try:
+                if not btn.winfo_exists():
+                    continue
+                btn.set_theme(dark)
+                if name == current:
+                    btn._cfg["base"] = active_bg
+                    btn._redraw()
+            except Exception:
+                pass
 
     def _build_ui(self) -> None:
         root_container = ttk.Frame(self.root, padding=8)
@@ -1942,13 +2014,22 @@ class ConverterGui:
         self._build_header(root_container)
         self.dark_check = None
 
-        self.notebook = ttk.Notebook(root_container)
-        self.notebook.grid(row=1, column=0, sticky="nsew")
-        root_container.rowconfigure(1, weight=1)
+        # Вместо «вкладок» — страницы внутри одного контейнера: показывается
+        # только одна (переключение через шапку/быструю панель).
+        self.page_container = ttk.Frame(root_container)
+        self.page_container.grid(row=3, column=0, sticky="nsew")
+        root_container.rowconfigure(3, weight=1)
+        self.pages: dict[str, ttk.Frame] = {}
 
-        # --- Вкладка 1: PDF -> CSV ---
-        tab1 = ttk.Frame(self.notebook, padding=10)
-        self.notebook.add(tab1, text="PDF → CSV")
+        self._build_nav(root_container)
+        self._build_quick_bar(root_container)
+        ttk.Separator(root_container, orient="horizontal").grid(
+            row=4, column=0, sticky="ew", pady=(4, 0))
+
+        # --- Страница 1: PDF -> CSV ---
+        tab1 = ttk.Frame(self.page_container, padding=10)
+        self.pages["PDF → CSV"] = tab1
+        tab1.grid(row=0, column=0, sticky="nsew")
 
         outer = ttk.Frame(tab1)
         self.outer = outer
@@ -2078,9 +2159,10 @@ class ConverterGui:
         self.progress = ttk.Progressbar(outer, mode="determinate")
         self.progress.grid(row=9, column=0, columnspan=3, sticky="ew", pady=(0, 10))
 
-        # --- Вкладка 2: этикетки DataMatrix (коды из CSV или PDF) ---
-        tab2 = ttk.Frame(self.notebook, padding=10)
-        self.notebook.add(tab2, text="Этикетки DataMatrix")
+        # --- Страница 2: этикетки DataMatrix (коды из CSV или PDF) ---
+        tab2 = ttk.Frame(self.page_container, padding=10)
+        self.pages["Этикетки DataMatrix"] = tab2
+        tab2.grid(row=0, column=0, sticky="nsew")
         tab2.columnconfigure(0, weight=1)
 
         # Внутренняя панель: слева — ввод, справа — предпросмотр
@@ -2512,9 +2594,10 @@ class ConverterGui:
         # отдельным модальным окном по кнопке «Предпросмотр» (_open_full_preview).
         # Канвас для него создаётся внутри модального окна.
 
-        # --- Вкладка 4: Быстрый DataMatrix (одиночный код для проверки) ---
-        tab4 = ttk.Frame(self.notebook, padding=10)
-        self.notebook.add(tab4, text="Быстрый DataMatrix")
+        # --- Страница 4: Быстрый DataMatrix (одиночный код для проверки) ---
+        tab4 = ttk.Frame(self.page_container, padding=10)
+        self.pages["Быстрый DataMatrix"] = tab4
+        tab4.grid(row=0, column=0, sticky="nsew")
         tab4.columnconfigure(0, weight=1)
         tab4.rowconfigure(3, weight=1)
 
@@ -2554,8 +2637,9 @@ class ConverterGui:
         self.quick_preview_canvas.grid(row=3, column=0, sticky="nsew")
 
         # --- Вкладка 7: Сканер (аккумуляция кодов в список + сохранение) ---
-        tab7 = ttk.Frame(self.notebook, padding=10)
-        self.notebook.add(tab7, text="Сканер")
+        tab7 = ttk.Frame(self.page_container, padding=10)
+        self.pages["Сканер"] = tab7
+        tab7.grid(row=0, column=0, sticky="nsew")
         tab7.columnconfigure(0, weight=1)
         tab7.rowconfigure(2, weight=1)
 
@@ -2593,8 +2677,9 @@ class ConverterGui:
         # добавляются в _on_scanner_code.
 
         # --- Вкладка 6: Конвертер файлов ---
-        tab6 = ttk.Frame(self.notebook, padding=12)
-        self.notebook.add(tab6, text="Конвертер")
+        tab6 = ttk.Frame(self.page_container, padding=12)
+        self.pages["Конвертер"] = tab6
+        tab6.grid(row=0, column=0, sticky="nsew")
         tab6.columnconfigure(0, weight=1)
         tab6.rowconfigure(1, weight=1)
 
@@ -2702,8 +2787,9 @@ class ConverterGui:
 
         # --- Вкладка Этикетка (EAN-13 + дата производства + срок годности) ---
         # Вставляется перед Журналом, который всегда должен оставаться последним.
-        et_tab = ttk.Frame(self.notebook, padding=10)
-        self.notebook.add(et_tab, text="Этикетка")
+        et_tab = ttk.Frame(self.page_container, padding=10)
+        self.pages["Этикетка"] = et_tab
+        et_tab.grid(row=0, column=0, sticky="nsew")
         et_tab.columnconfigure(0, weight=1)
         et_tab.rowconfigure(0, weight=1)
 
@@ -2927,8 +3013,9 @@ class ConverterGui:
 
         # --- Вкладка Журнал: всегда добавляется ПОСЛЕДНЕЙ, чтобы она была
         #     самой правой в ленте независимо от количества вкладок. ---
-        tab5 = ttk.Frame(self.notebook, padding=10)
-        self.notebook.add(tab5, text="Журнал")
+        tab5 = ttk.Frame(self.page_container, padding=10)
+        self.pages["Журнал"] = tab5
+        tab5.grid(row=0, column=0, sticky="nsew")
         tab5.columnconfigure(0, weight=1)
         tab5.rowconfigure(2, weight=1)
 
@@ -4226,62 +4313,20 @@ class ConverterGui:
         self.quick_preview_canvas.configure(scrollregion=(0, 0, img.width, img.height))
 
     def _toggle_tab(self, tab_text: str) -> None:
-        """Показывает/скрывает вкладку по галочке в меню «Вид».
+        """Открывает страницу по её имени (навигация из шапки/меню «Вид»)."""
+        self._select_tab(tab_text)
 
-        Нельзя скрыть последнюю видимую вкладку — иначе окно останется пустым.
-        """
-        var = self._tab_visible.get(tab_text)
-        if var is None:
+    def _select_tab(self, tab_text: str) -> None:
+        """Показывает страницу и поднимает её (переход из меню и кнопок)."""
+        if not hasattr(self, "pages"):
+            return
+        page = self.pages.get(tab_text)
+        if page is None:
             return
         try:
-            shown = [t for t in self._tab_order if self._tab_visible[t].get()]
-            if not var.get() and len(shown) <= 1:
-                # не даём снять последнюю видимую вкладку
-                var.set(True)
-                return
-            # находим id вкладки по тексту
-            tab_id = None
-            for tid in self.notebook.tabs():
-                if self.notebook.tab(tid, "text") == tab_text:
-                    tab_id = tid
-                    break
-            if tab_id is None:
-                return
-            if var.get():
-                # показываем: возвращаем вкладку и раскладываем все видимые
-                # вкладки в порядке self._tab_order (а не просто в конец)
-                self.notebook.add(tab_id)
-                self._restore_tab_order()
-                self.notebook.select(tab_id)
-            else:
-                self.notebook.hide(tab_id)
-                if self.notebook.select():
-                    self.root.after(0, self._fit_window)
-        except Exception:
-            pass
-
-    def _restore_tab_order(self) -> None:
-        """Переставляет видимые вкладки в порядке self._tab_order,
-        чтобы после показа скрытая вкладка вернулась на исходное место.
-
-        ttk.Notebook.tabs() всегда возвращает и скрытые вкладки (hide() лишь
-        ставит state='hidden'), поэтому видимость проверяем по state, а скрытые
-        не трогаем: insert() сохраняет их скрытость."""
-        try:
-            for tab_text in self._tab_order:
-                if not self._tab_visible[tab_text].get():
-                    continue
-                tid = None
-                for token in self.notebook.tabs():
-                    if self.notebook.tab(token, "text") == tab_text:
-                        tid = token
-                        break
-                if tid is None:
-                    continue
-                state = self.notebook.tab(tid, "state") or ""
-                if "hidden" in state:
-                    continue
-                self.notebook.insert("end", tid)
+            page.tkraise()
+            self._current_page = tab_text
+            self._refresh_nav_active()
         except Exception:
             pass
 
@@ -4876,76 +4921,17 @@ class ConverterGui:
         )
         return all(ch in allowed for ch in val)
 
-    def _select_tab(self, tab_text: str) -> None:
-        """Активирует (показывает и переключает) вкладку по её тексту."""
-        try:
-            self._tab_visible[tab_text].set(True)
-            shown = [t for t in self._tab_order if self._tab_visible[t].get()]
-            for tid in self.notebook.tabs():
-                if self.notebook.tab(tid, "text") == tab_text:
-                    self.notebook.select(tid)
-                    return
-        except Exception:
-            pass
-
     def _set_quick_code(self, code: str) -> None:
-        """Кладёт код в поле «Быстрый DataMatrix»."""
+        """Кладёт код в поле «Быстрый DataMatrix» и открывает эту страницу."""
         if not hasattr(self, "quick_code_text"):
             return
         self.quick_code_text.delete("1.0", "end")
         self.quick_code_text.insert("1.0", code)
-        self._tab_visible["Быстрый DataMatrix"].set(True)
+        self._select_tab("Быстрый DataMatrix")
 
     def _setup_tab_drag(self) -> None:
-        """Включает перетаскивание вкладок мышкой (drag-and-drop).
-
-        Нажатие на вкладку захватывает её; при движении курсора вкладка
-        вставляется на новое место; отпускание фиксирует порядок.
-        """
-        if not hasattr(self, "notebook"):
-            return
-        self._drag_tab_index: int | None = None
-
-        def _on_tab_press(event) -> None:
-            try:
-                idx = self.notebook.index(f"@{event.x},{event.y}")
-                self._drag_tab_index = idx
-            except Exception:
-                self._drag_tab_index = None
-
-        def _on_tab_motion(event) -> None:
-            idx = self._drag_tab_index
-            if idx is None:
-                return
-            try:
-                target = self.notebook.index(f"@{event.x},{event.y}")
-            except Exception:
-                return
-            if target is None or target == idx:
-                return
-            cur_id = self.notebook.tabs()[idx]
-            self.notebook.insert(target, cur_id)
-            self.notebook.select(target)
-            self._drag_tab_index = target
-
-        def _on_tab_release(_event) -> None:
-            self._drag_tab_index = None
-            # «Журнал» всегда должен оставаться ПОСЛЕДНЕЙ вкладкой, даже после
-            # перетаскивания — возвращаем её в самый конец.
-            try:
-                tabs = self.notebook.tabs()
-                if len(tabs) > 1:
-                    # ищем вкладку «Журнал» по тексту
-                    for i, tid in enumerate(tabs):
-                        if self.notebook.tab(tid, "text") == "Журнал" and i != len(tabs) - 1:
-                            self.notebook.insert("end", tid)
-                            break
-            except Exception:
-                pass
-
-        self.notebook.bind("<Button-1>", _on_tab_press, add="+")
-        self.notebook.bind("<B1-Motion>", _on_tab_motion, add="+")
-        self.notebook.bind("<ButtonRelease-1>", _on_tab_release, add="+")
+        """Больше не нужно: вкладки заменены страницами с навигацией в шапке."""
+        return
 
     def _preview_canvas_width(self) -> int:
         """Считывает ширину канваса полного предпросмотра В ГЛАВНОМ потоке
@@ -7911,6 +7897,13 @@ class ConverterGui:
             self.recent_files = [p for p in saved_recent
                                  if isinstance(p, str) and p]
         try:
+            saved_quick = data.get("quick_actions")
+            if isinstance(saved_quick, list):
+                self._quick_keys = [k for k in saved_quick
+                                    if isinstance(k, str) and k]
+        except Exception:
+            pass
+        try:
             self.dark_var.set(bool(data.get("dark_mode", False)))
         except Exception:
             pass
@@ -8072,6 +8065,7 @@ class ConverterGui:
             "pending_update_url": getattr(self, "_pending_update_url", "") or "",
             "recent_loaded": list(self.recent_loaded),
             "recent_generated": list(self.recent_generated),
+            "quick_actions": list(getattr(self, "_quick_keys", [])),
         }
         try:
             with open(cfg, "w", encoding="utf-8") as fh:

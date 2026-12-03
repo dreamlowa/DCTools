@@ -1,8 +1,8 @@
-﻿; Скрипт установки для Inno Setup
+; Скрипт установки для Inno Setup
 ; Компиляция: ISCC.exe installer.iss
 
 #define AppName "DC Tools"
-#define  AppVersion "1.9.44"
+#define  AppVersion "1.9.45"
 #define AppExe "DCTools.exe"
 
 [Setup]
