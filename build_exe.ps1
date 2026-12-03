@@ -26,18 +26,30 @@ function Get-BasePythonCommand {
 }
 
 # --- Подпись кода (Authenticode) -------------------------------------------
-# Пароль PFX берётся из переменной окружения DC_TOOLS_PFX_PASSWORD, иначе
-# спрашивается интерактивно. Сертификат создаётся tools\make_signing_cert.ps1.
+# Пароль PFX берётся из переменной окружения DC_TOOLS_PFX_PASSWORD.
+# Если её нет — читаем пароль из signing\pfx_password.dpapi: это hex-строка
+# DPAPI-блоба (создаётся tools\make_signing_cert.ps1); расшифровывается через
+# CryptUnprotectData. Не спрашиваем интерактивно в headless-сборках.
+
+function Read-PfxPassword {
+    $plain = $env:DC_TOOLS_PFX_PASSWORD
+    if ($plain) { return $plain }
+    $dpapiFile = Join-Path $ProjectDirectory "signing\pfx_password.dpapi"
+    if (-not (Test-Path -LiteralPath $dpapiFile)) {
+        throw "Нет пароля PFX: задайте DC_TOOLS_PFX_PASSWORD или создайте signing\pfx_password.dpapi"
+    }
+    $raw = [IO.File]::ReadAllText($dpapiFile).Trim()
+    $blob = [Convert]::FromHexString($raw)
+    Add-Type -AssemblyName System.Security
+    $pwd = [Security.Cryptography.ProtectedData]::Unprotect(
+        $blob, $null, [Security.Cryptography.DataProtectionScope]::CurrentUser)
+    return [Text.Encoding]::UTF8.GetString($pwd)
+}
 
 function Get-SigningCertificate {
     param([string]$Path)
 
-    $plain = $env:DC_TOOLS_PFX_PASSWORD
-    if (-not $plain) {
-        $secure = Read-Host -AsSecureString "Пароль PFX для подписи EXE"
-        $plain = [Runtime.InteropServices.Marshal]::PtrToStringAuto(
-            [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure))
-    }
+    $plain = Read-PfxPassword
 
     # PowerShell 7 / .NET: X509Certificate неизменяем ("is immutable on this
     # platform"), поэтому загружаем PFX через конструктор X509Certificate2.

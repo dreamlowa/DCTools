@@ -66,12 +66,14 @@ _CUSTOM_BUTTON_STYLES = (
 
 # Цветовые палитры кнопок для тёмной и светлой темы (акцентные стили).
 # Используются классом RoundedButton (закруглённые кнопки).
+# Строгий вид: все кнопки серые, без цвета (зелёный/синий/оранжевый/красный
+# убраны по желанию владельца, v1.9.43).
 _BTN_COLORS = {
-    "Accent": {"dark_bg": "#2CA847", "active_bg": "#24913c", "pressed_bg": "#1f7e34"},
-    "Info": {"dark_bg": "#2b6cb0", "active_bg": "#245a94", "pressed_bg": "#1d4b7a"},
-    "Warn": {"dark_bg": "#d97706", "active_bg": "#b75f00", "pressed_bg": "#995200"},
-    "Danger": {"dark_bg": "#c0392b", "active_bg": "#a93226", "pressed_bg": "#922b21"},
-    "Neutral": {"dark_bg": "#6c757d", "active_bg": "#5a6268", "pressed_bg": "#4c5258"},
+    "Accent": {"dark_bg": "#444444", "active_bg": "#3c3c3c", "pressed_bg": "#343434"},
+    "Info": {"dark_bg": "#5a5a5a", "active_bg": "#4e4e4e", "pressed_bg": "#434343"},
+    "Warn": {"dark_bg": "#707070", "active_bg": "#616161", "pressed_bg": "#545454"},
+    "Danger": {"dark_bg": "#333333", "active_bg": "#2b2b2b", "pressed_bg": "#242424"},
+    "Neutral": {"dark_bg": "#767676", "active_bg": "#686868", "pressed_bg": "#5c5c5c"},
 }
 
 
@@ -722,6 +724,7 @@ class ConverterGui:
         help_menu.add_separator()
         help_menu.add_command(label="О программе", command=self._show_about)
         menubar.add_cascade(label="Справка", menu=help_menu)
+        menubar.add_command(label="MAX", command=self._open_max)
 
         self.root.config(menu=menubar)
 
@@ -744,9 +747,20 @@ class ConverterGui:
         label = "ошибке" if kind == "bug" else "улучшении"
         self._global_log(f"Открыта страница обращения: сообщить об {label}.")
 
+    def _open_max(self) -> None:
+        """Открывает мессенджер MAX — туда уходят сообщения из формы."""
+        import webbrowser
+        try:
+            webbrowser.open("https://max.ru")
+        except Exception as exc:
+            import tkinter.messagebox as _mb
+            _mb.showerror("Ошибка", f"Не удалось открыть браузер:\n{exc}")
+        self._global_log("Открыт мессенджер MAX.")
+
     def _show_about(self) -> None:
         """Показывает окно «О программе»: версия и журнал изменений."""
         win = tk.Toplevel(self.root)
+        self._add_dialog_logo(win)
         win.title("О программе")
         win.resizable(False, False)
         win.transient(self.root)
@@ -870,6 +884,7 @@ class ConverterGui:
         dest = dest_dir / f"DCTools_{version}.exe"
 
         dlg = tk.Toplevel(self.root)
+        self._add_dialog_logo(dlg)
         dlg.title("Обновление")
         dlg.transient(self.root)
         dlg.resizable(False, False)
@@ -1414,6 +1429,44 @@ class ConverterGui:
             pass
         return btn
 
+    def _logo_photo(self, size: int):
+        """Логотип DC Tools нужного размера (из упакованного logo.png), с кэшем."""
+        cache = getattr(self, "_logo_cache", {})
+        if size in cache:
+            return cache[size]
+        base_dir = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+        source = base_dir / "logo.png"
+        if not source.is_file():
+            source = base_dir / "centrdelfin.ico"
+        if not source.is_file():
+            return None
+        try:
+            from PIL import Image, ImageTk
+            img = Image.open(str(source)).convert("RGBA")
+            img.thumbnail((size, size), Image.LANCZOS)
+            photo = ImageTk.PhotoImage(img)
+        except Exception:
+            return None
+        cache[size] = photo
+        self._logo_cache = cache
+        return photo
+
+    def _add_dialog_logo(self, win: tk.Misc) -> None:
+        """Ставит маленький логотип DC Tools вверху диалога (до контента)."""
+        try:
+            photo = self._logo_photo(48)
+            if photo is None:
+                return
+            pal = self._dialog_palette()
+            lbl = tk.Label(win, image=photo, bg=pal["bg"], bd=0, relief="flat")
+            lbl.image = photo
+            lbl.pack(pady=(10, 0))
+            if not hasattr(self, "_dialog_logos"):
+                self._dialog_logos = []
+            self._dialog_logos.append(lbl)
+        except Exception:
+            pass
+
     def _apply_theme(self) -> None:
         dark = self.dark_var.get()
         style = ttk.Style(self.root)
@@ -1457,63 +1510,63 @@ class ConverterGui:
                 padding=(8, 3),
             )
             style.map("TButton", background=[("active", "#444444"), ("pressed", "#2a2a2a")])
-            # акцентная (зелёная) кнопка главного действия
+            # акцентная (серая) кнопка главного действия
             style.configure(
-                "Accent.TButton", background="#2CA847", foreground="#ffffff",
+                "Accent.TButton", background="#444444", foreground="#ffffff",
                 bordercolor="#000000", focuscolor=bg, relief="solid",
-                lightcolor="#2CA847", darkcolor="#2CA847", padding=(12, 4),
+                lightcolor="#444444", darkcolor="#444444", padding=(12, 4),
                 font=("Segoe UI", 9, "bold"),
             )
             style.map(
                 "Accent.TButton",
-                background=[("active", "#24913c"), ("pressed", "#1f7e34")],
+                background=[("active", "#3c3c3c"), ("pressed", "#343434")],
                 foreground=[("active", "#ffffff"), ("pressed", "#ffffff")],
             )
-            # синяя — действие с дополнительной настройкой (инструменты)
+            # серая — действие с дополнительной настройкой (инструменты)
             style.configure(
-                "Info.TButton", background="#2b6cb0", foreground="#ffffff",
+                "Info.TButton", background="#5a5a5a", foreground="#ffffff",
                 bordercolor="#000000", focuscolor=bg, relief="solid",
-                lightcolor="#2b6cb0", darkcolor="#2b6cb0", padding=(10, 4),
+                lightcolor="#5a5a5a", darkcolor="#5a5a5a", padding=(10, 4),
                 font=("Segoe UI", 9, "bold"),
             )
             style.map(
                 "Info.TButton",
-                background=[("active", "#245a94"), ("pressed", "#1d4b7a")],
+                background=[("active", "#4e4e4e"), ("pressed", "#434343")],
                 foreground=[("active", "#ffffff"), ("pressed", "#ffffff")],
             )
-            # оранжевая — предупреждающее действие
+            # серая — предупреждающее действие
             style.configure(
-                "Warn.TButton", background="#d97706", foreground="#ffffff",
+                "Warn.TButton", background="#707070", foreground="#ffffff",
                 bordercolor="#000000", focuscolor=bg, relief="solid",
-                lightcolor="#d97706", darkcolor="#d97706", padding=(10, 4),
+                lightcolor="#707070", darkcolor="#707070", padding=(10, 4),
                 font=("Segoe UI", 9, "bold"),
             )
             style.map(
                 "Warn.TButton",
-                background=[("active", "#b75f00"), ("pressed", "#995200")],
+                background=[("active", "#616161"), ("pressed", "#545454")],
                 foreground=[("active", "#ffffff"), ("pressed", "#ffffff")],
             )
-            # красная — отмена / опасное действие / стоп
+            # тёмно-серая — отмена / опасное действие / стоп
             style.configure(
-                "Danger.TButton", background="#c0392b", foreground="#ffffff",
+                "Danger.TButton", background="#333333", foreground="#ffffff",
                 bordercolor="#000000", focuscolor=bg, relief="solid",
-                lightcolor="#c0392b", darkcolor="#c0392b", padding=(10, 4),
+                lightcolor="#333333", darkcolor="#333333", padding=(10, 4),
                 font=("Segoe UI", 9, "bold"),
             )
             style.map(
                 "Danger.TButton",
-                background=[("active", "#a93226"), ("pressed", "#922b21")],
+                background=[("active", "#2b2b2b"), ("pressed", "#242424")],
                 foreground=[("active", "#ffffff"), ("pressed", "#ffffff")],
             )
             # нейтральная — второстепенное действие
             style.configure(
-                "Neutral.TButton", background="#6c757d", foreground="#ffffff",
+                "Neutral.TButton", background="#767676", foreground="#ffffff",
                 bordercolor="#000000", focuscolor=bg, relief="solid",
-                lightcolor="#6c757d", darkcolor="#6c757d", padding=(8, 3),
+                lightcolor="#767676", darkcolor="#767676", padding=(8, 3),
             )
             style.map(
                 "Neutral.TButton",
-                background=[("active", "#5a6268"), ("pressed", "#4c5258")],
+                background=[("active", "#686868"), ("pressed", "#5c5c5c")],
                 foreground=[("active", "#ffffff"), ("pressed", "#ffffff")],
             )
             # подпись ошибки валидации поля
@@ -1625,63 +1678,63 @@ class ConverterGui:
             style.configure(
                 "TNotebook", background=bg, borderwidth=0, tabmargins=(2, 2, 2, 0),
             )
-            # акцентная (зелёная) кнопка главного действия
+            # акцентная (серая) кнопка главного действия
             style.configure(
-                "Accent.TButton", background="#2CA847", foreground="#ffffff",
+                "Accent.TButton", background="#444444", foreground="#ffffff",
                 bordercolor="#000000", focuscolor=bg, relief="solid",
-                lightcolor="#2CA847", darkcolor="#2CA847", padding=(12, 4),
+                lightcolor="#444444", darkcolor="#444444", padding=(12, 4),
                 font=("Segoe UI", 9, "bold"),
             )
             style.map(
                 "Accent.TButton",
-                background=[("active", "#24913c"), ("pressed", "#1f7e34")],
+                background=[("active", "#3c3c3c"), ("pressed", "#343434")],
                 foreground=[("active", "#ffffff"), ("pressed", "#ffffff")],
             )
-            # синяя — действие с дополнительной настройкой (инструменты)
+            # серая — действие с дополнительной настройкой (инструменты)
             style.configure(
-                "Info.TButton", background="#2b6cb0", foreground="#ffffff",
+                "Info.TButton", background="#5a5a5a", foreground="#ffffff",
                 bordercolor="#000000", focuscolor=bg, relief="solid",
-                lightcolor="#2b6cb0", darkcolor="#2b6cb0", padding=(10, 4),
+                lightcolor="#5a5a5a", darkcolor="#5a5a5a", padding=(10, 4),
                 font=("Segoe UI", 9, "bold"),
             )
             style.map(
                 "Info.TButton",
-                background=[("active", "#245a94"), ("pressed", "#1d4b7a")],
+                background=[("active", "#4e4e4e"), ("pressed", "#434343")],
                 foreground=[("active", "#ffffff"), ("pressed", "#ffffff")],
             )
-            # оранжевая — предупреждающее действие
+            # серая — предупреждающее действие
             style.configure(
-                "Warn.TButton", background="#d97706", foreground="#ffffff",
+                "Warn.TButton", background="#707070", foreground="#ffffff",
                 bordercolor="#000000", focuscolor=bg, relief="solid",
-                lightcolor="#d97706", darkcolor="#d97706", padding=(10, 4),
+                lightcolor="#707070", darkcolor="#707070", padding=(10, 4),
                 font=("Segoe UI", 9, "bold"),
             )
             style.map(
                 "Warn.TButton",
-                background=[("active", "#b75f00"), ("pressed", "#995200")],
+                background=[("active", "#616161"), ("pressed", "#545454")],
                 foreground=[("active", "#ffffff"), ("pressed", "#ffffff")],
             )
-            # красная — отмена / опасное действие / стоп
+            # тёмно-серая — отмена / опасное действие / стоп
             style.configure(
-                "Danger.TButton", background="#c0392b", foreground="#ffffff",
+                "Danger.TButton", background="#333333", foreground="#ffffff",
                 bordercolor="#000000", focuscolor=bg, relief="solid",
-                lightcolor="#c0392b", darkcolor="#c0392b", padding=(10, 4),
+                lightcolor="#333333", darkcolor="#333333", padding=(10, 4),
                 font=("Segoe UI", 9, "bold"),
             )
             style.map(
                 "Danger.TButton",
-                background=[("active", "#a93226"), ("pressed", "#922b21")],
+                background=[("active", "#2b2b2b"), ("pressed", "#242424")],
                 foreground=[("active", "#ffffff"), ("pressed", "#ffffff")],
             )
             # нейтральная — второстепенное действие
             style.configure(
-                "Neutral.TButton", background="#6c757d", foreground="#ffffff",
-                bordercolor="#6c757d", focuscolor=bg, relief="solid",
-                lightcolor="#6c757d", darkcolor="#6c757d", padding=(8, 3),
+                "Neutral.TButton", background="#767676", foreground="#ffffff",
+                bordercolor="#767676", focuscolor=bg, relief="solid",
+                lightcolor="#767676", darkcolor="#767676", padding=(8, 3),
             )
             style.map(
                 "Neutral.TButton",
-                background=[("active", "#5a6268"), ("pressed", "#4c5258")],
+                background=[("active", "#686868"), ("pressed", "#5c5c5c")],
                 foreground=[("active", "#ffffff"), ("pressed", "#ffffff")],
             )
             # подпись ошибки валидации поля
@@ -1741,6 +1794,11 @@ class ConverterGui:
         if hasattr(self, "_header_logo"):
             try:
                 self._header_logo.configure(bg=bg)
+            except Exception:
+                pass
+        if hasattr(self, "_header_max"):
+            try:
+                self._header_max.configure(bg=bg)
             except Exception:
                 pass
 
@@ -1841,13 +1899,8 @@ class ConverterGui:
         except Exception:
             hdr_bg, hdr_fg = "#f0f0f0", "#000000"
         try:
-            base_dir = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
-            icon_path = base_dir / "centrdelfin.ico"
-            if icon_path.is_file():
-                from PIL import Image, ImageTk
-                img = Image.open(str(icon_path)).convert("RGBA")
-                img.thumbnail((28, 28))
-                self._header_photo = ImageTk.PhotoImage(img)
+            self._header_photo = self._logo_photo(28)
+            if self._header_photo is not None:
                 self._header_logo = tk.Label(
                     header, image=self._header_photo, bg=hdr_bg,
                     relief="flat",
@@ -1860,6 +1913,19 @@ class ConverterGui:
             bg=hdr_bg, fg=hdr_fg,
         )
         self._header_title.grid(row=0, column=1, sticky="w")
+        self._header_max = tk.Label(
+            header, text="MAX", font=("Segoe UI", 10, "bold"),
+            bg=hdr_bg, fg="#4C6FFF", cursor="hand2", padx=8,
+        )
+        self._header_max.grid(row=0, column=2, sticky="e", padx=(8, 2))
+        self._header_max.bind("<Button-1>", lambda _e: self._open_max())
+        try:
+            _make_tooltip(
+                self._header_max,
+                "Мессенджер MAX — сюда уходят сообщения об ошибках",
+            )
+        except Exception:
+            pass
 
     def _build_ui(self) -> None:
         root_container = ttk.Frame(self.root, padding=8)
@@ -3384,6 +3450,7 @@ class ConverterGui:
             return
 
         dialog = tk.Toplevel(self.root)
+        self._add_dialog_logo(dialog)
         dialog.title("Расшифровка кода")
         dialog.geometry("720x420")
         dialog.minsize(480, 260)
@@ -3832,6 +3899,7 @@ class ConverterGui:
             except Exception:
                 pass
         win = tk.Toplevel(self.root)
+        self._add_dialog_logo(win)
         win.title(title)
         win.resizable(False, False)
         win.transient(self.root)
@@ -4368,6 +4436,7 @@ class ConverterGui:
         import scanner as scanner_mod
 
         win = tk.Toplevel(self.root)
+        self._add_dialog_logo(win)
         win.title("Сканер: настройки и проверка")
         win.resizable(False, False)
         win.transient(self.root)
@@ -4609,6 +4678,7 @@ class ConverterGui:
         """
         from PIL import Image, ImageTk
         win = tk.Toplevel(self.root)
+        self._add_dialog_logo(win)
         win.title("Служебные штрихкоды MERTECH")
         win.resizable(False, False)
         win.transient(self.root)
@@ -4676,6 +4746,7 @@ class ConverterGui:
         import scanner as scanner_mod
 
         win = tk.Toplevel(self.root)
+        self._add_dialog_logo(win)
         win.title("Журнал диагностики сканера")
         win.geometry("640x520")
         win.transient(self.root)
@@ -4968,6 +5039,7 @@ class ConverterGui:
             return
 
         win = tk.Toplevel(self.root)
+        self._add_dialog_logo(win)
         win.title("Предпросмотр этикеток")
         win.transient(self.root)          # модальное поверх основного окна
         win.geometry("520x700")
@@ -6713,6 +6785,7 @@ class ConverterGui:
             pix.save(str(png))
         from PIL import ImageTk
         win = tk.Toplevel(self.root)
+        self._add_dialog_logo(win)
         win.title("Предпросмотр этикетки")
         win.transient(self.root)
         photo = ImageTk.PhotoImage(file=str(png))
@@ -6795,6 +6868,7 @@ class ConverterGui:
             return apply_escape_mode(full_code_str(mc), self.escape_mode_var.get())
 
         dialog = tk.Toplevel(self.root)
+        self._add_dialog_logo(dialog)
         dialog.title("Открыть код")
         dialog.geometry("860x560")
         dialog.minsize(620, 380)
@@ -7436,6 +7510,7 @@ class ConverterGui:
         title = "Конвертация остановлена" if cancelled else "Конвертация завершена"
 
         dlg = tk.Toplevel(self.root)
+        self._add_dialog_logo(dlg)
         dlg.title(title)
         dlg.transient(self.root)
         dlg.resizable(False, False)
@@ -8255,6 +8330,7 @@ class ConverterGui:
         )
 
         win = tk.Toplevel(self.root)
+        self._add_dialog_logo(win)
         win.title("Что делают кнопки")
         win.geometry("620x520")
         win.transient(self.root)
@@ -8280,7 +8356,8 @@ class ConverterGui:
         from version import APP_VERSION
 
         win = tk.Toplevel(self.root)
-        win.title("Сообщить об ошибке")
+        self._add_dialog_logo(win)
+        win.title("Сообщить об ошибке (MAX)")
         win.geometry("660x640")
         win.transient(self.root)
         frame = ttk.Frame(win, padding=12)
@@ -8294,6 +8371,12 @@ class ConverterGui:
             values=("Ошибка", "Предложение", "Вопрос"),
             state="readonly", width=16,
         ).grid(row=0, column=1, sticky="w")
+        max_note = ttk.Label(
+            frame, text="сообщение уйдёт в MAX →",
+            foreground="#4C6FFF", cursor="hand2",
+        )
+        max_note.grid(row=0, column=2, sticky="e", padx=(8, 0))
+        max_note.bind("<Button-1>", lambda _e: self._open_max())
 
         ttk.Label(frame, text="Описание:").grid(
             row=1, column=0, sticky="ne", padx=(0, 8), pady=(8, 0)
@@ -8354,7 +8437,8 @@ class ConverterGui:
 
         ttk.Label(
             frame,
-            text="Лимиты MAX: изображения до 50 МБ, документы до 4 ГБ, "
+            text="Сообщение будет отправлено в мессенджер MAX (бот DC Tools).\n"
+                 "Лимиты MAX: изображения до 50 МБ, документы до 4 ГБ, "
                  "не больше 12 вложений. Токен и ID выдаёт бот MAX.",
             foreground="#666666", wraplength=560, justify="left",
         ).grid(row=4, column=0, columnspan=2, sticky="w", pady=(6, 0))
@@ -8403,7 +8487,8 @@ class ConverterGui:
             style="Info", padding=(10, 5))
         self._feedback_id_button.grid(row=0, column=1, padx=(6, 0))
 
-        self._feedback_status_var = tk.StringVar(value="Готово к отправке")
+        self._feedback_status_var = tk.StringVar(
+            value="Готово к отправке — сообщение уйдёт в MAX")
         ttk.Label(
             frame, textvariable=self._feedback_status_var,
             foreground="#666666", wraplength=560, justify="left",
@@ -8480,6 +8565,10 @@ class ConverterGui:
             command=lambda: self._open_github_issue(
                 "bug" if topic_var.get() == "Ошибка" else "feature"),
             style="Neutral", padding=(12, 6),
+        ).pack(side="left", padx=(8, 0))
+        self._rbtn(
+            btn_row, text="MAX", command=self._open_max,
+            style="Info", padding=(10, 6),
         ).pack(side="left", padx=(8, 0))
         self._theme_dialog(win)
         win.update_idletasks()

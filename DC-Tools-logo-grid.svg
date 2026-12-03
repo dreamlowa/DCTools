@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-label="DC Tools">
+  <title>DC Tools — Delfin Centr Tools</title>
+  <rect id="badge" x="1" y="1" width="1022" height="1022" rx="205" fill="#75499E"/>
+  <g id="cubes">
+    <rect id="c00" class="cube w" x="170" y="170" width="97" height="97" rx="24" fill="#FFFFFF"/>
+    <rect id="c02" class="cube r" x="366" y="170" width="97" height="97" rx="24" fill="#E44A2A"/>
+    <rect id="c04" class="cube w" x="562" y="170" width="97" height="97" rx="24" fill="#FFFFFF"/>
+    <rect id="c06" class="cube r" x="758" y="170" width="97" height="97" rx="24" fill="#E44A2A"/>
+    <rect id="c10" class="cube w" x="170" y="268" width="97" height="97" rx="24" fill="#FFFFFF"/>
+    <rect id="c11" class="cube g" x="268" y="268" width="97" height="97" rx="24" fill="#2CA847"/>
+    <rect id="c14" class="cube w" x="562" y="268" width="97" height="97" rx="24" fill="#FFFFFF"/>
+    <rect id="c20" class="cube w" x="170" y="366" width="97" height="97" rx="24" fill="#FFFFFF"/>
+    <rect id="c22" class="cube g" x="366" y="366" width="97" height="97" rx="24" fill="#2CA847"/>
+    <rect id="c25" class="cube r" x="660" y="366" width="97" height="97" rx="24" fill="#E44A2A"/>
+    <rect id="c26" class="cube w" x="758" y="366" width="97" height="97" rx="24" fill="#FFFFFF"/>
+    <rect id="c30" class="cube w" x="170" y="464" width="97" height="97" rx="24" fill="#FFFFFF"/>
+    <rect id="c33" class="cube r" x="464" y="464" width="97" height="97" rx="24" fill="#E44A2A"/>
+    <rect id="c34" class="cube g" x="562" y="464" width="97" height="97" rx="24" fill="#2CA847"/>
+    <rect id="c40" class="cube w" x="170" y="562" width="97" height="97" rx="24" fill="#FFFFFF"/>
+    <rect id="c41" class="cube g" x="268" y="562" width="97" height="97" rx="24" fill="#2CA847"/>
+    <rect id="c44" class="cube w" x="562" y="562" width="97" height="97" rx="24" fill="#FFFFFF"/>
+    <rect id="c45" class="cube g" x="660" y="562" width="97" height="97" rx="24" fill="#2CA847"/>
+    <rect id="c46" class="cube r" x="758" y="562" width="97" height="97" rx="24" fill="#E44A2A"/>
+    <rect id="c50" class="cube w" x="170" y="660" width="97" height="97" rx="24" fill="#FFFFFF"/>
+    <rect id="c52" class="cube g" x="366" y="660" width="97" height="97" rx="24" fill="#2CA847"/>
+    <rect id="c54" class="cube r" x="562" y="660" width="97" height="97" rx="24" fill="#E44A2A"/>
+    <rect id="c60" class="cube w" x="170" y="758" width="97" height="97" rx="24" fill="#FFFFFF"/>
+    <rect id="c61" class="cube w" x="268" y="758" width="97" height="97" rx="24" fill="#FFFFFF"/>
+    <rect id="c62" class="cube w" x="366" y="758" width="97" height="97" rx="24" fill="#FFFFFF"/>
+    <rect id="c63" class="cube w" x="464" y="758" width="97" height="97" rx="24" fill="#FFFFFF"/>
+    <rect id="c64" class="cube w" x="562" y="758" width="97" height="97" rx="24" fill="#FFFFFF"/>
+    <rect id="c65" class="cube w" x="660" y="758" width="97" height="97" rx="24" fill="#FFFFFF"/>
+    <rect id="c66" class="cube w" x="758" y="758" width="97" height="97" rx="24" fill="#FFFFFF"/>
+  </g>
+</svg>

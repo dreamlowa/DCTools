@@ -2,7 +2,7 @@
 ; Компиляция: ISCC.exe installer.iss
 
 #define AppName "DC Tools"
-#define AppVersion "1.9.41"
+#define  AppVersion "1.9.43"
 #define AppExe "DCTools.exe"
 
 [Setup]
@@ -42,6 +42,7 @@ Source: "dist\updater_helper.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "zint.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "Читать.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "centrdelfin.ico"; DestDir: "{app}"; Flags: ignoreversion
+Source: "logo.png"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"; IconFilename: "{app}\centrdelfin.ico"
