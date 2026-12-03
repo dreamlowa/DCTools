@@ -1,5 +1,5 @@
 {
-  "version": "1.9.45",
-  "url": "https://github.com/dreamlowa/DMTools/releases/download/v1.9.45/DCTools.exe",
-  "notes": "Навигация вместо вкладок (кнопки разделов в шапке), панель быстрых кнопок как в 1С (состав настраивается правым кликом), строгий профессиональный вид: MAX убран из шапки, быстрая панель сокращена до 5 действий, разделитель рабочей зоны."
+  "version": "1.9.46",
+  "url": "https://github.com/dreamlowa/DMTools/releases/download/v1.9.46/DCTools.exe",
+  "notes": "ПРЕВЬЮ 10 дизайн-тем: меню «Вид → Тема» — переключатель между Fluent, Liquid Glass, Material 3, Dev Dark, 1С, Bento, Glassmorphism, Neobrutalism, Terminal, Obsidian. Тема применяется на лету и запоминается. Выберите понравившуюся — остальные уберу в финале."
 }
