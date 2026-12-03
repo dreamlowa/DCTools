@@ -1452,18 +1452,23 @@ class ConverterGui:
         return photo
 
     def _add_dialog_logo(self, win: tk.Misc) -> None:
-        """Ставит маленький логотип DC Tools вверху диалога (до контента)."""
+        """Ставит наш логотип значком окна (в заголовке, слева сверху).
+
+        Вызывается сразу после создания Toplevel: значок появляется в
+        системной области заголовка (titlebar), как и у главного окна.
+        """
         try:
-            photo = self._logo_photo(48)
-            if photo is None:
+            base_dir = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+            ico = base_dir / "centrdelfin.ico"
+            if ico.is_file():
+                win.iconbitmap(str(ico))
                 return
-            pal = self._dialog_palette()
-            lbl = tk.Label(win, image=photo, bg=pal["bg"], bd=0, relief="flat")
-            lbl.image = photo
-            lbl.pack(pady=(10, 0))
-            if not hasattr(self, "_dialog_logos"):
-                self._dialog_logos = []
-            self._dialog_logos.append(lbl)
+        except Exception:
+            pass
+        try:
+            photo = self._logo_photo(32)
+            if photo is not None:
+                win.iconphoto(False, photo)
         except Exception:
             pass
 
