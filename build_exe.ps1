@@ -1,4 +1,9 @@
-﻿$ErrorActionPreference = "Stop"
+﻿param(
+    [string]$PfxPath = "",
+    [switch]$BuildInstaller
+)
+
+$ErrorActionPreference = "Stop"
 
 $ProjectDirectory = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location -LiteralPath $ProjectDirectory
@@ -18,6 +23,57 @@ function Get-BasePythonCommand {
     $python = Get-Command python.exe -ErrorAction SilentlyContinue
     if ($python) { return ,@("&", $python.Source) }
     throw "Не найден Python. Установите Python 3.10+ или укажите путь в build_exe.ps1."
+}
+
+# --- Подпись кода (Authenticode) -------------------------------------------
+# Пароль PFX берётся из переменной окружения DC_TOOLS_PFX_PASSWORD, иначе
+# спрашивается интерактивно. Сертификат создаётся tools\make_signing_cert.ps1.
+
+function Get-SigningCertificate {
+    param([string]$Path)
+
+    $plain = $env:DC_TOOLS_PFX_PASSWORD
+    if (-not $plain) {
+        $secure = Read-Host -AsSecureString "Пароль PFX для подписи EXE"
+        $plain = [Runtime.InteropServices.Marshal]::PtrToStringAuto(
+            [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure))
+    }
+
+    $cert = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2
+    $cert.Import((Resolve-Path -LiteralPath $Path).Path, $plain,
+        [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::EphemeralKeySet)
+    return $cert
+}
+
+function Invoke-CodeSign {
+    param([string]$FilePath, $Certificate)
+
+    $sig = Set-AuthenticodeSignature -FilePath $FilePath -Certificate $Certificate `
+        -HashAlgorithm SHA256 -TimestampServer "http://timestamp.digicert.com"
+    if (-not $sig.TimeStamperCertificate) {
+        Write-Host "  метка времени не поставлена ($($sig.StatusMessage)) — подписываю без неё"
+        $sig = Set-AuthenticodeSignature -FilePath $FilePath -Certificate $Certificate `
+            -HashAlgorithm SHA256
+    }
+    if (-not $sig.SignerCertificate) {
+        throw "Не удалось подписать $FilePath : $($sig.StatusMessage)"
+    }
+    Write-Host "Подписано: $FilePath"
+    Write-Host "  издатель: $($sig.SignerCertificate.Subject)"
+}
+
+function Find-Iscc {
+    $candidates = @(
+        (Join-Path $env:LOCALAPPDATA "Programs\Inno\ISCC.exe"),
+        (Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"),
+        (Join-Path $env:ProgramFiles "Inno Setup 6\ISCC.exe")
+    )
+    foreach ($candidate in $candidates) {
+        if ($candidate -and (Test-Path -LiteralPath $candidate)) { return $candidate }
+    }
+    $iscc = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+    if ($iscc) { return $iscc.Source }
+    throw "Не найден ISCC.exe (Inno Setup 6). Установите Inno Setup или соберите установщик вручную."
 }
 
 $Python = Join-Path $ProjectDirectory ".venv-build\Scripts\python.exe"
@@ -101,3 +157,38 @@ if ($actual -ne $expected) {
     throw "Версия EXE ($actual) не совпадает с version.py ($expected). Пересоберите с --clean."
 }
 Write-Host "Version check OK: $actual"
+
+$signingCert = $null
+if ($PfxPath) {
+    if (-not (Test-Path -LiteralPath $PfxPath)) {
+        throw "PFX не найден: $PfxPath"
+    }
+    $signingCert = Get-SigningCertificate -Path $PfxPath
+    Invoke-CodeSign -FilePath (Join-Path $ProjectDirectory "dist\DCTools.exe") -Certificate $signingCert
+    Write-Host ""
+    Write-Host "Самоподписанный сертификат действует только на ПК, где он установлен:"
+    Write-Host "  GPO -> Trusted Root Certification Authorities и Trusted Publishers."
+} else {
+    Write-Host ""
+    Write-Host "Подпись пропущена (сборка без сертификата)."
+    Write-Host "Для внутреннего развёртывания: .\tools\make_signing_cert.ps1,"
+    Write-Host "затем .\build_exe.ps1 -PfxPath signing\dctools-codesign.pfx -BuildInstaller"
+}
+
+if ($BuildInstaller) {
+    $iscc = Find-Iscc
+    Write-Host ""
+    Write-Host "Собираю установщик..."
+    & $iscc (Join-Path $ProjectDirectory "installer.iss")
+    if ($LASTEXITCODE -ne 0) {
+        throw "ISCC завершился с кодом $LASTEXITCODE"
+    }
+    $setupPath = Join-Path $ProjectDirectory "output\dctools_setup.exe"
+    if (-not (Test-Path -LiteralPath $setupPath)) {
+        throw "Установщик не найден: $setupPath"
+    }
+    if ($signingCert) {
+        Invoke-CodeSign -FilePath $setupPath -Certificate $signingCert
+    }
+    Write-Host "Установщик: $setupPath"
+}

@@ -10,3 +10,4 @@ __pycache__/
 PDFDataMatrixToCSV_log.txt
 tcltk/
 updater_helper.spec
+signing/
