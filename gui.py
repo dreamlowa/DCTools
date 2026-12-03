@@ -77,6 +77,93 @@ _BTN_COLORS = {
 }
 
 
+# ---------------------------------------------------------------------------
+# Дизайн-темы (превью 10 вариантов, выбирает владелец).
+# Каждая тема — словарь палитры; _apply_theme перекрашивает ttk-стили под неё.
+# Ключи: name(подпись в меню), dark(тёмная ли тема), bg/panel/field/fgmuted,
+#        accent/selected, radius(радиус скругления кнопок), grad(градиент фона,
+#        список цветов — рисуется на Canvas за страницами).
+# ---------------------------------------------------------------------------
+DESIGN_THEMES = {
+    "fluent": {
+        "name": "1. Fluent / Mica",
+        "dark": False, "bg": "#f3f3f3", "panel": "#ffffff",
+        "field": "#ffffff", "fg": "#1a1a1a", "muted": "#5b6b83",
+        "accent": "#0b57d0", "selected": "#e8eef9", "radius": 6,
+        "grad": None,
+    },
+    "glass": {
+        "name": "2. Liquid Glass",
+        "dark": False, "bg": "#e8dff4", "panel": "#ffffff",
+        "field": "#ffffff", "fg": "#1a1a2e", "muted": "#63638c",
+        "accent": "#5b6cff", "selected": "#e4e2ff", "radius": 14,
+        "grad": ["#dce6f2", "#f6f2ea", "#e8d9ee"],
+    },
+    "material": {
+        "name": "3. Material 3",
+        "dark": False, "bg": "#faf8ff", "panel": "#ffffff",
+        "field": "#ffffff", "fg": "#201b2e", "muted": "#8a84a0",
+        "accent": "#4a2fb5", "selected": "#e9e2ff", "radius": 24,
+        "grad": None,
+    },
+    "devdark": {
+        "name": "4. Dev Dark",
+        "dark": True, "bg": "#1e1e2e", "panel": "#181825",
+        "field": "#181825", "fg": "#cdd6f4", "muted": "#7f849c",
+        "accent": "#89b4fa", "selected": "#313244", "radius": 6,
+        "grad": None,
+    },
+    "onec": {
+        "name": "5. 1С-корпоративный",
+        "dark": False, "bg": "#f0f2f5", "panel": "#ffffff",
+        "field": "#ffffff", "fg": "#1f2430", "muted": "#5a6a80",
+        "accent": "#3a475c", "selected": "#e4e9f0", "radius": 4,
+        "grad": None,
+    },
+    "bento": {
+        "name": "6. Bento Grid",
+        "dark": False, "bg": "#f5f7fa", "panel": "#ffffff",
+        "field": "#ffffff", "fg": "#14161a", "muted": "#8a93a6",
+        "accent": "#111111", "selected": "#e8edf5", "radius": 18,
+        "grad": None,
+    },
+    "glassmorphism": {
+        "name": "7. Glassmorphism",
+        "dark": True, "bg": "#5b3d8f", "panel": "#ffffff",
+        "field": "#ffffff", "fg": "#ffffff", "muted": "#d9d2f0",
+        "accent": "#ffffff", "selected": "#6a5cb0", "radius": 18,
+        "grad": ["#667eea", "#764ba2", "#ee6a8f"],
+    },
+    "brutal": {
+        "name": "8. Neobrutalism",
+        "dark": False, "bg": "#ffe9a8", "panel": "#ffffff",
+        "field": "#ffffff", "fg": "#111111", "muted": "#5a4632",
+        "accent": "#4d7cfe", "selected": "#ffd23f", "radius": 2,
+        "grad": None,
+    },
+    "terminal": {
+        "name": "9. Terminal",
+        "dark": True, "bg": "#0a0f0a", "panel": "#0d150d",
+        "field": "#0d150d", "fg": "#33ff66", "muted": "#66cc99",
+        "accent": "#33ff66", "selected": "#143a1c", "radius": 2,
+        "grad": None,
+    },
+    "obsidian": {
+        "name": "10. Obsidian",
+        "dark": True, "bg": "#26221c", "panel": "#211d17",
+        "field": "#211d17", "fg": "#d8d0c4", "muted": "#8a7f70",
+        "accent": "#c9a227", "selected": "#3a3228", "radius": 8,
+        "grad": None,
+    },
+}
+DEFAULT_THEME_KEY = "fluent"
+
+
+def _theme(key: str) -> dict:
+    """Возвращает палитру темы (если ключа нет — стандартная светлая)."""
+    return DESIGN_THEMES.get(key, DESIGN_THEMES[DEFAULT_THEME_KEY])
+
+
 class RoundedButton(tk.Frame):
     """Закруглённая кнопка на основе Canvas.
 
@@ -502,6 +589,7 @@ class ConverterGui:
         self.merge_csv_var = tk.BooleanVar(value=False)
         self.escape_mode_var = tk.StringVar(value="gs")
         self.dark_var = tk.BooleanVar(value=False)
+        self.theme_key = DEFAULT_THEME_KEY
         self.scanner_enabled = tk.BooleanVar(value=True)
         self.scanner_mode_var = tk.StringVar(value="keyboard")
         self.scanner_port_var = tk.StringVar(value="")
@@ -678,6 +766,14 @@ class ConverterGui:
         view_menu.add_checkbutton(label="Тёмная тема", variable=self.dark_var,
                                   command=self._apply_theme)
         view_menu.add_separator()
+        themes_menu = tk.Menu(view_menu, tearoff=0)
+        self._theme_var = tk.StringVar(value=self.theme_key)
+        for _key, _theme in DESIGN_THEMES.items():
+            themes_menu.add_radiobutton(
+                label=_theme["name"], variable=self._theme_var,
+                value=_key, command=self._apply_theme)
+        view_menu.add_cascade(label="Тема", menu=themes_menu)
+        view_menu.add_separator()
         for _name in ("PDF → CSV", "Этикетки DataMatrix", "Быстрый DataMatrix",
                       "Сканер", "Конвертер", "Этикетка", "Журнал"):
             view_menu.add_command(
@@ -709,7 +805,6 @@ class ConverterGui:
         help_menu.add_separator()
         help_menu.add_command(label="О программе", command=self._show_about)
         menubar.add_cascade(label="Справка", menu=help_menu)
-        menubar.add_command(label="MAX", command=self._open_max)
 
         self.root.config(menu=menubar)
 
@@ -1460,13 +1555,22 @@ class ConverterGui:
     def _apply_theme(self) -> None:
         dark = self.dark_var.get()
         style = ttk.Style(self.root)
+        # --- Дизайн-тема: палитра приходит из self.theme_key ---
+        if hasattr(self, "_theme_var") and self._theme_var.get() in DESIGN_THEMES:
+            self.theme_key = self._theme_var.get()
+        pal = _theme(self.theme_key)
+        bg = pal.get("bg", "#f0f0f0")
+        fg = pal.get("fg", "#000000")
+        field = pal.get("field", "#ffffff")
+        panel = pal.get("panel", "#ffffff")
+        sel = pal.get("selected", "#e4e9f0")
+        accent = pal.get("accent", "#444444")
+        muted = pal.get("muted", "#666666")
+        border = "#3a3a3a" if dark else "#c0c0c0"
+        radius = pal.get("radius", 6)
+        self._current_palette = pal
 
         if dark:
-            bg = "#1f1f1f"
-            fg = "#e8e8e8"
-            field = "#2b2b2b"
-            sel = "#333333"
-            border = "#3a3a3a"
             try:
                 style.theme_use("clam")
             except tk.TclError:
@@ -1483,7 +1587,7 @@ class ConverterGui:
             style.map(
                 "TCheckbutton",
                 background=[("active", bg), ("pressed", bg)],
-                indicatorcolor=[("selected", "#2CA847"), ("active", field), ("!selected", field)],
+                indicatorcolor=[("selected", accent), ("active", field), ("!selected", field)],
             )
             style.configure(
                 "TRadiobutton", background=bg, foreground=fg,
@@ -1492,71 +1596,71 @@ class ConverterGui:
             style.map(
                 "TRadiobutton",
                 background=[("active", bg), ("pressed", bg)],
-                indicatorcolor=[("selected", "#2CA847"), ("active", field), ("!selected", field)],
+                indicatorcolor=[("selected", accent), ("active", field), ("!selected", field)],
             )
             style.configure(
                 "TButton", background=sel, foreground=fg, bordercolor="#000000",
                 focuscolor=bg, lightcolor=bg, darkcolor=bg, relief="solid",
                 padding=(8, 3),
             )
-            style.map("TButton", background=[("active", "#444444"), ("pressed", "#2a2a2a")])
-            # акцентная (серая) кнопка главного действия
+            style.map("TButton", background=[("active", sel), ("pressed", sel)])
+            # акцентная — кнопка главного действия (цвет из палитры)
             style.configure(
-                "Accent.TButton", background="#444444", foreground="#ffffff",
+                "Accent.TButton", background=accent, foreground="#ffffff",
                 bordercolor="#000000", focuscolor=bg, relief="solid",
-                lightcolor="#444444", darkcolor="#444444", padding=(12, 4),
+                lightcolor=accent, darkcolor=accent, padding=(12, 4),
                 font=("Segoe UI", 9, "bold"),
             )
             style.map(
                 "Accent.TButton",
-                background=[("active", "#3c3c3c"), ("pressed", "#343434")],
+                background=[("active", accent), ("pressed", accent)],
                 foreground=[("active", "#ffffff"), ("pressed", "#ffffff")],
             )
             # серая — действие с дополнительной настройкой (инструменты)
             style.configure(
-                "Info.TButton", background="#5a5a5a", foreground="#ffffff",
+                "Info.TButton", background=sel, foreground=fg,
                 bordercolor="#000000", focuscolor=bg, relief="solid",
-                lightcolor="#5a5a5a", darkcolor="#5a5a5a", padding=(10, 4),
+                lightcolor=sel, darkcolor=sel, padding=(10, 4),
                 font=("Segoe UI", 9, "bold"),
             )
             style.map(
                 "Info.TButton",
-                background=[("active", "#4e4e4e"), ("pressed", "#434343")],
-                foreground=[("active", "#ffffff"), ("pressed", "#ffffff")],
+                background=[("active", sel), ("pressed", sel)],
+                foreground=[("active", fg), ("pressed", fg)],
             )
             # серая — предупреждающее действие
             style.configure(
-                "Warn.TButton", background="#707070", foreground="#ffffff",
+                "Warn.TButton", background=muted, foreground=fg,
                 bordercolor="#000000", focuscolor=bg, relief="solid",
-                lightcolor="#707070", darkcolor="#707070", padding=(10, 4),
+                lightcolor=muted, darkcolor=muted, padding=(10, 4),
                 font=("Segoe UI", 9, "bold"),
             )
             style.map(
                 "Warn.TButton",
-                background=[("active", "#616161"), ("pressed", "#545454")],
-                foreground=[("active", "#ffffff"), ("pressed", "#ffffff")],
+                background=[("active", muted), ("pressed", muted)],
+                foreground=[("active", fg), ("pressed", fg)],
             )
             # тёмно-серая — отмена / опасное действие / стоп
             style.configure(
-                "Danger.TButton", background="#333333", foreground="#ffffff",
+                "Danger.TButton", background=sel, foreground=fg,
                 bordercolor="#000000", focuscolor=bg, relief="solid",
-                lightcolor="#333333", darkcolor="#333333", padding=(10, 4),
+                lightcolor=sel, darkcolor=sel, padding=(10, 4),
                 font=("Segoe UI", 9, "bold"),
             )
             style.map(
                 "Danger.TButton",
-                background=[("active", "#2b2b2b"), ("pressed", "#242424")],
-                foreground=[("active", "#ffffff"), ("pressed", "#ffffff")],
+                background=[("active", sel), ("pressed", sel)],
+                foreground=[("active", fg), ("pressed", fg)],
             )
             # нейтральная — второстепенное действие
             style.configure(
-                "Neutral.TButton", background="#767676", foreground="#ffffff",
+                "Neutral.TButton", background=muted, foreground="#ffffff",
                 bordercolor="#000000", focuscolor=bg, relief="solid",
-                lightcolor="#767676", darkcolor="#767676", padding=(8, 3),
+                lightcolor=muted, darkcolor=muted, padding=(8, 3),
             )
             style.map(
                 "Neutral.TButton",
-                background=[("active", "#686868"), ("pressed", "#5c5c5c")],
+                background=[("active", muted), ("pressed", muted)],
                 foreground=[("active", "#ffffff"), ("pressed", "#ffffff")],
             )
             # подпись ошибки валидации поля
@@ -1565,7 +1669,7 @@ class ConverterGui:
                 "TEntry", fieldbackground=field, foreground=fg,
                 bordercolor=border, insertcolor=fg, padding=(4, 3),
             )
-            style.map("TEntry", fieldbackground=[("focus", field)], bordercolor=[("focus", "#2CA847")])
+            style.map("TEntry", fieldbackground=[("focus", field)], bordercolor=[("focus", accent)])
             style.configure(
                 "Treeview", background=field, fieldbackground=field,
                 foreground=fg, bordercolor=border,
@@ -1573,10 +1677,10 @@ class ConverterGui:
             style.configure("Treeview.Heading", background=bg, foreground=fg)
             style.map(
                 "Treeview",
-                background=[("selected", "#2CA847")],
+                background=[("selected", accent)],
                 foreground=[("selected", "#ffffff")],
             )
-            style.configure("TProgressbar", background="#2CA847", troughcolor=field)
+            style.configure("TProgressbar", background=accent, troughcolor=field)
             style.configure("Vertical.TScrollbar", background=sel, troughcolor=bg, arrowcolor=fg, bordercolor=bg)
             style.configure("Horizontal.TScrollbar", background=sel, troughcolor=bg, arrowcolor=fg, bordercolor=bg)
             # вкладки Notebook — читаемые в тёмной теме
@@ -1585,19 +1689,16 @@ class ConverterGui:
             )
             style.configure(
                 "TNotebook.Tab",
-                background="#2a2a2a", foreground="#cfcfcf", padding=(14, 4),
+                background=sel, foreground=fg, padding=(14, 4),
                 borderwidth=0, focuscolor=bg, bordercolor=border,
             )
             style.map(
                 "TNotebook.Tab",
-                background=[("selected", "#3a3a3a"), ("active", "#333333")],
-                foreground=[("selected", "#ffffff"), ("active", "#ffffff")],
+                background=[("selected", accent), ("active", sel)],
+                foreground=[("selected", "#ffffff"), ("active", fg)],
                 padding=[("selected", (16, 6)), ("active", (14, 4))],
             )
         else:
-            bg = "#f0f0f0"
-            fg = "#000000"
-            field = "#ffffff"
             # Используем clam и в светлой теме: vista отрисовывает кастомные
             # стили кнопок (Accent/Info/Warn/Neutral) как нативные белые,
             # игнорируя background/foreground → кнопки нечитаемые. В clam
@@ -1620,111 +1721,111 @@ class ConverterGui:
             style.map(
                 "TCheckbutton",
                 background=[("active", bg), ("pressed", bg)],
-                indicatorcolor=[("selected", "#2CA847"), ("active", field), ("!selected", field)],
+                indicatorcolor=[("selected", accent), ("active", field), ("!selected", field)],
             )
             style.configure("TRadiobutton", background=bg, foreground=fg)
             style.map(
                 "TRadiobutton",
                 background=[("active", bg), ("pressed", bg)],
-                indicatorcolor=[("selected", "#2CA847"), ("active", field), ("!selected", field)],
+                indicatorcolor=[("selected", accent), ("active", field), ("!selected", field)],
             )
             style.configure(
-                "TButton", background="#ffffff", foreground="#000000",
+                "TButton", background=panel, foreground=fg,
                 bordercolor="#000000", focuscolor=bg, relief="solid",
-                lightcolor="#ffffff", darkcolor="#ffffff", padding=(8, 3),
+                lightcolor=panel, darkcolor=panel, padding=(8, 3),
             )
-            style.map("TButton", background=[("active", "#e6e6e6"), ("pressed", "#d9d9d9")])
+            style.map("TButton", background=[("active", sel), ("pressed", sel)])
             # TEntry: сбрасываем фон поля и карту фокуса от тёмной темы —
             # иначе после переключения поле при клике становится чёрным.
             style.configure(
                 "TEntry", fieldbackground=field, foreground=fg,
-                bordercolor="#c0c0c0", insertcolor=fg, padding=(4, 3),
+                bordercolor=border, insertcolor=fg, padding=(4, 3),
             )
             style.map(
                 "TEntry",
                 fieldbackground=[("focus", field)],
-                bordercolor=[("focus", "#2CA847")],
+                bordercolor=[("focus", accent)],
             )
             style.configure(
                 "Treeview", background=field, fieldbackground=field,
-                foreground=fg, bordercolor="#c0c0c0",
+                foreground=fg, bordercolor=border,
             )
             style.configure("Treeview.Heading", background=bg, foreground=fg)
             style.map(
                 "Treeview",
-                background=[("selected", "#2CA847")],
+                background=[("selected", accent)],
                 foreground=[("selected", "#ffffff")],
             )
-            style.configure("TProgressbar", background="#2CA847", troughcolor=field)
+            style.configure("TProgressbar", background=accent, troughcolor=field)
             # Скроллбары и фон Notebook тоже возвращаем к светлым цветам
             style.configure(
-                "Vertical.TScrollbar", background="#d9d9d9", troughcolor=bg,
+                "Vertical.TScrollbar", background=sel, troughcolor=bg,
                 arrowcolor=fg, bordercolor=bg,
             )
             style.configure(
-                "Horizontal.TScrollbar", background="#d9d9d9", troughcolor=bg,
+                "Horizontal.TScrollbar", background=sel, troughcolor=bg,
                 arrowcolor=fg, bordercolor=bg,
             )
             style.configure(
                 "TNotebook", background=bg, borderwidth=0, tabmargins=(2, 2, 2, 0),
             )
-            # акцентная (серая) кнопка главного действия
+            # акцентная — кнопка главного действия (цвет из палитры)
             style.configure(
-                "Accent.TButton", background="#444444", foreground="#ffffff",
+                "Accent.TButton", background=accent, foreground="#ffffff",
                 bordercolor="#000000", focuscolor=bg, relief="solid",
-                lightcolor="#444444", darkcolor="#444444", padding=(12, 4),
+                lightcolor=accent, darkcolor=accent, padding=(12, 4),
                 font=("Segoe UI", 9, "bold"),
             )
             style.map(
                 "Accent.TButton",
-                background=[("active", "#3c3c3c"), ("pressed", "#343434")],
+                background=[("active", accent), ("pressed", accent)],
                 foreground=[("active", "#ffffff"), ("pressed", "#ffffff")],
             )
             # серая — действие с дополнительной настройкой (инструменты)
             style.configure(
-                "Info.TButton", background="#5a5a5a", foreground="#ffffff",
+                "Info.TButton", background=sel, foreground=fg,
                 bordercolor="#000000", focuscolor=bg, relief="solid",
-                lightcolor="#5a5a5a", darkcolor="#5a5a5a", padding=(10, 4),
+                lightcolor=sel, darkcolor=sel, padding=(10, 4),
                 font=("Segoe UI", 9, "bold"),
             )
             style.map(
                 "Info.TButton",
-                background=[("active", "#4e4e4e"), ("pressed", "#434343")],
-                foreground=[("active", "#ffffff"), ("pressed", "#ffffff")],
+                background=[("active", sel), ("pressed", sel)],
+                foreground=[("active", fg), ("pressed", fg)],
             )
             # серая — предупреждающее действие
             style.configure(
-                "Warn.TButton", background="#707070", foreground="#ffffff",
+                "Warn.TButton", background=muted, foreground=fg,
                 bordercolor="#000000", focuscolor=bg, relief="solid",
-                lightcolor="#707070", darkcolor="#707070", padding=(10, 4),
+                lightcolor=muted, darkcolor=muted, padding=(10, 4),
                 font=("Segoe UI", 9, "bold"),
             )
             style.map(
                 "Warn.TButton",
-                background=[("active", "#616161"), ("pressed", "#545454")],
-                foreground=[("active", "#ffffff"), ("pressed", "#ffffff")],
+                background=[("active", muted), ("pressed", muted)],
+                foreground=[("active", fg), ("pressed", fg)],
             )
             # тёмно-серая — отмена / опасное действие / стоп
             style.configure(
-                "Danger.TButton", background="#333333", foreground="#ffffff",
+                "Danger.TButton", background=sel, foreground=fg,
                 bordercolor="#000000", focuscolor=bg, relief="solid",
-                lightcolor="#333333", darkcolor="#333333", padding=(10, 4),
+                lightcolor=sel, darkcolor=sel, padding=(10, 4),
                 font=("Segoe UI", 9, "bold"),
             )
             style.map(
                 "Danger.TButton",
-                background=[("active", "#2b2b2b"), ("pressed", "#242424")],
-                foreground=[("active", "#ffffff"), ("pressed", "#ffffff")],
+                background=[("active", sel), ("pressed", sel)],
+                foreground=[("active", fg), ("pressed", fg)],
             )
             # нейтральная — второстепенное действие
             style.configure(
-                "Neutral.TButton", background="#767676", foreground="#ffffff",
-                bordercolor="#767676", focuscolor=bg, relief="solid",
-                lightcolor="#767676", darkcolor="#767676", padding=(8, 3),
+                "Neutral.TButton", background=muted, foreground="#ffffff",
+                bordercolor=muted, focuscolor=bg, relief="solid",
+                lightcolor=muted, darkcolor=muted, padding=(8, 3),
             )
             style.map(
                 "Neutral.TButton",
-                background=[("active", "#686868"), ("pressed", "#5c5c5c")],
+                background=[("active", muted), ("pressed", muted)],
                 foreground=[("active", "#ffffff"), ("pressed", "#ffffff")],
             )
             # подпись ошибки валидации поля
@@ -1732,15 +1833,15 @@ class ConverterGui:
             # вкладки — активная крупнее остальных
             style.configure(
                 "TNotebook.Tab",
-                background="#e4e4e4", foreground="#333333", padding=(14, 4),
-                borderwidth=1, focuscolor=bg, bordercolor="#c0c0c0",
+                background=sel, foreground=fg, padding=(14, 4),
+                borderwidth=1, focuscolor=bg, bordercolor=border,
             )
             style.map(
                 "TNotebook.Tab",
-                background=[("selected", "#ffffff"), ("active", "#eeeeee")],
-                foreground=[("selected", "#000000"), ("active", "#000000")],
+                background=[("selected", panel), ("active", sel)],
+                foreground=[("selected", fg), ("active", fg)],
                 padding=[("selected", (16, 6)), ("active", (14, 4))],
-                bordercolor=[("selected", "#2CA847")],
+                bordercolor=[("selected", accent)],
             )
 
         self.root.configure(bg=bg)
@@ -1793,16 +1894,80 @@ class ConverterGui:
         # к текущей теме — иначе после переключения темы туда-обратно остаются
         # блоки от прошлой темы (например, тёмный превью-канвас на светлой теме).
         self._refresh_tk_colors(self.root, bg, fg, field)
-        # Обновляем все закруглённые кнопки под текущую тему
+        # Обновляем все закруглённые кнопки под текущую тему (цвет и радиус)
         for widget in self.root.winfo_children():
             self._refresh_rounded(self.root, dark)
         # Навигационные кнопки отмечаем активную страницу
         self._refresh_nav_active()
+        # Декоративные эффекты темы: градиентная шапка для grad-тем
+        self._apply_background_effect()
+
+    def _apply_background_effect(self) -> None:
+        """Рисует декоративные эффекты темы.
+
+        grad-темы (Liquid Glass, Glassmorphism) получают градиентную полосу
+        в шапке и тонированный фон; остальные — чистый цвет фона из палитры.
+        Честное ограничение Tk: живое размытие под панелями невозможно,
+        поэтому «стекло» имитируется светлой полупрозрачной панелью.
+        """
+        pal = _theme(self.theme_key)
+        grad = pal.get("grad") or []
+        if getattr(self, "_header_top_canvas", None) is not None:
+            try:
+                self._header_top_canvas.destroy()
+                self._header_top_canvas = None
+            except Exception:
+                pass
+        if not grad or len(grad) < 2:
+            return
+        try:
+            header = self._header_frame
+            c = tk.Canvas(header, height=46, highlightthickness=0, bd=0)
+            c.place(x=0, y=0, relwidth=1.0, rely=0.0)
+            self._header_top_canvas = c
+            # Поднимаем логотип и заголовок НАД градиентным канвасом.
+            # Нельзя использовать c.lift(widget): Canvas.lift трактует аргумент
+            # как тег и падает на путях вида ".!frame.!label".
+            if getattr(self, "_header_logo", None) is not None:
+                try:
+                    self._header_logo.lift()
+                except Exception:
+                    pass
+            try:
+                self._header_title.lift()
+            except Exception:
+                pass
+            self.root.after_idle(lambda: self._redraw_gradient(c, grad))
+        except Exception:
+            pass
+
+    def _redraw_gradient(self, canvas: tk.Canvas, colors: list[str]) -> None:
+        """Рисует диагональный градиент на канвасе шапки."""
+        try:
+            w = max(canvas.winfo_width(), 200)
+            h = max(canvas.winfo_height(), 46)
+            canvas.delete("all")
+            from PIL import Image, ImageDraw, ImageTk
+            scale = 2
+            ww, hh = w * scale, h * scale
+            img = Image.new("RGB", (ww, hh), colors[0])
+            d = ImageDraw.Draw(img)
+            n = max(len(colors) - 1, 1)
+            for i in range(n):
+                d.rectangle([0, int(hh * i / n), ww, int(hh * (i + 1) / n)],
+                            fill=colors[i])
+            img = img.resize((w, h), Image.LANCZOS)
+            self._gradient_photo = ImageTk.PhotoImage(img)
+            canvas.create_image(0, 0, anchor="nw", image=self._gradient_photo)
+        except Exception:
+            pass
 
     def _refresh_rounded(self, widget, dark: bool) -> None:
-        """Обновляет все RoundedButton под текущую тему."""
+        """Обновляет все RoundedButton под текущую тему (цвет + радиус)."""
         try:
             if isinstance(widget, RoundedButton):
+                pal = _theme(self.theme_key)
+                widget.radius = int(pal.get("radius", widget.radius))
                 widget.set_theme(dark)
         except Exception:
             pass
@@ -1875,6 +2040,7 @@ class ConverterGui:
     def _build_header(self, parent: ttk.Frame) -> None:
         """Компактная верхняя панель с логотипом и названием «DC Tools»."""
         header = ttk.Frame(parent, padding=(8, 4))
+        self._header_frame = header
         header.grid(row=0, column=0, sticky="ew")
         header.columnconfigure(1, weight=1)
         self._header_photo = None
@@ -1915,6 +2081,12 @@ class ConverterGui:
             )
             btn.pack(side="left", padx=(0, 6))
             self._nav_buttons[name] = btn
+        nav_max = RoundedButton(
+            self._nav_frame, text="MAX",
+            command=self._open_max,
+            style="Neutral", padding=(10, 5),
+        )
+        nav_max.pack(side="right", padx=(6, 0))
 
     def _quick_action_defs(self) -> dict[str, tuple[str, object]]:
         """Реестр доступных быстрых действий: ключ → (подпись, команда)."""
@@ -1989,10 +2161,11 @@ class ConverterGui:
         self._rebuild_quick_bar()
 
     def _refresh_nav_active(self) -> None:
-        """Подсвечивает активную страницу в навигации (строго серым, без цвета)."""
+        """Подсвечивает активную страницу в навигации (серый/палитра, без цвета)."""
         current = getattr(self, "_current_page", None)
         dark = self.dark_var.get()
-        active_bg = "#333333" if not dark else "#9a9a9a"
+        pal = _theme(self.theme_key)
+        active_bg = pal.get("selected", "#e4e9f0") if not dark else pal.get("selected", "#3a3a3a")
         for name, btn in getattr(self, "_nav_buttons", {}).items():
             try:
                 if not btn.winfo_exists():
@@ -7908,6 +8081,13 @@ class ConverterGui:
         except Exception:
             pass
         try:
+            saved_theme = data.get("theme")
+            if saved_theme in DESIGN_THEMES:
+                self.theme_key = saved_theme
+                self.dark_var.set(bool(DESIGN_THEMES[saved_theme].get("dark", False)))
+        except Exception:
+            pass
+        try:
             saved_mode = data.get("escape_mode")
             if isinstance(saved_mode, str) and saved_mode in ("gs", "1c", "ozon"):
                 self.escape_mode_var.set(saved_mode)
@@ -8033,6 +8213,7 @@ class ConverterGui:
             "last_dir": self.last_dir or "",
             "recent_files": list(self.recent_files),
             "dark_mode": bool(self.dark_var.get()),
+            "theme": self.theme_key,
             "escape_mode": self.escape_mode_var.get(),
             "merge_csv": bool(self.merge_csv_var.get()),
             "dm_label_size": self.dm_label_size_var.get(),
@@ -8080,6 +8261,7 @@ class ConverterGui:
             "last_output_dir": self.last_output_dir or "",
             "last_dir": self.last_dir or "",
             "dark_mode": bool(self.dark_var.get()),
+            "theme": self.theme_key,
             "escape_mode": self.escape_mode_var.get(),
             "merge_csv": bool(self.merge_csv_var.get()),
             "scanner_enabled": bool(self.scanner_enabled.get()),
