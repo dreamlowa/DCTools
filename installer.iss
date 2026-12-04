@@ -2,7 +2,7 @@
 ; Компиляция: ISCC.exe installer.iss
 
 #define AppName "DC Tools"
-#define  AppVersion "1.9.67"
+#define  AppVersion "1.9.68"
 #define AppExe "DCTools.exe"
 
 [Setup]
@@ -42,6 +42,41 @@ Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 var
   UninstallSettings: Boolean;
 
+{ Мягко закрывает DCTools.exe, давая приложению сохранить конфиг. }
+procedure SafeCloseDCTools();
+var
+  ResultCode: Integer;
+  i: Integer;
+begin
+  // 1) мягкое закрытие: taskkill без /F посылает WM_CLOSE, Tk-приложение
+  //    обрабатывает его через WM_DELETE_WINDOW (_on_close) и УСПЕВАЕТ
+  //    сохранить конфиг (DCTools_config.json). Не ждём завершения —
+  //    иначе можно зависнуть, если окно занято модальным диалогом.
+  Exec('taskkill.exe', '/IM DCTools.exe /T', '', SW_HIDE,
+       ewNoWait, ResultCode);
+  // 2) даём приложению до 6 секунд: сохранить конфиг и выйти самостоятельно.
+  //    Проверяем завершение по коду возврата taskkill (128 = процесс не найден).
+  for i := 0 to 11 do
+  begin
+    Sleep(500);
+    Exec('taskkill.exe', '/IM DCTools.exe /T', '', SW_HIDE,
+         ewWaitUntilTerminated, ResultCode);
+    if ResultCode = 128 then
+      Exit;
+  end;
+  // 3) если процесс всё ещё жив — только теперь принудительно
+  Exec('taskkill.exe', '/IM DCTools.exe /T /F', '', SW_HIDE,
+       ewWaitUntilTerminated, ResultCode);
+  Sleep(1000);
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  Result := '';
+  NeedsRestart := False;
+  SafeCloseDCTools();
+end;
+
 procedure DeleteFilesByMask(const Dir, Mask: String);
 var
   FindRec: TFindRec;
@@ -76,26 +111,6 @@ begin
     mbConfirmation, MB_YESNO);
   if btn = IDYES then
     UninstallSettings := True;
-end;
-
-function PrepareToInstall(var NeedsRestart: Boolean): String;
-var
-  ResultCode: Integer;
-  i: Integer;
-begin
-  Result := '';
-  NeedsRestart := False;
-  // 1) мягкое закрытие DCTools.exe: приложение успевает сохранить конфиг
-  Exec('taskkill.exe', '/IM DCTools.exe /T', '', SW_HIDE,
-       ewWaitUntilTerminated, ResultCode);
-  // 2) гарантированное завершение: ждём до 4 секунд, при необходимости
-  //    принудительно (иначе EXE занят и установка не идёт)
-  for i := 0 to 3 do
-  begin
-    Exec('taskkill.exe', '/IM DCTools.exe /T /F', '', SW_HIDE,
-         ewNoWait, ResultCode);
-    Sleep(1000);
-  end;
 end;
 
 [UninstallDelete]
