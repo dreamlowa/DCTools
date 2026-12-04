@@ -50,6 +50,11 @@ from label_specs import (
     parse_label_size,
     sizes_for_group,
 )
+from secret_obfuscator import (
+    decrypt_secret,
+    encrypt_secret,
+    load_or_create_key,
+)
 
 
 def _safe_startfile(path: str) -> None:
@@ -707,6 +712,16 @@ class ConverterGui:
         # а токен MAX хранится на сервере, не у пользователя.
         self.feedback_server_url_var = tk.StringVar()
         self.feedback_server_key_var = tk.StringVar()
+        # Мастер-ключ для обфускации секретов в конфиге (DCTools_config.key).
+        # Секреты (max_token/max_user_id/feedback_server_key) пишутся не
+        # открытым текстом, а через XOR+HMAC — чтобы токен нельзя было
+        # прочитать, просто открыв JSON. Это защита от случайного просмотра,
+        # а не криптостойкое шифрование: ключ лежит рядом с конфигом.
+        self._secret_key = b""
+        try:
+            self._secret_key = load_or_create_key(config_path())
+        except Exception:
+            self._secret_key = b""
         self.dm_show_date_var = tk.BooleanVar(value=True)
         self.dm_show_batch_var = tk.BooleanVar(value=True)
         self.dm_show_code_var = tk.BooleanVar(value=True)
@@ -798,6 +813,14 @@ class ConverterGui:
         self._setup_dnd()
         self._setup_hotkeys()
         self._update_output_controls()
+        # старый конфиг с открытыми секретами — сразу пересохраняем
+        # зашифрованным, чтобы токен не остался в файле после обновления
+        if getattr(self, "_secrets_need_resave", False):
+            try:
+                self._save_config()
+            except Exception:
+                pass
+            self._secrets_need_resave = False
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
         self.root.after(100, self._drain_events)
         self.root.after(200, self._enable_copy_menus)
@@ -811,6 +834,20 @@ class ConverterGui:
                 self.root.iconbitmap(str(icon_path))
             except tk.TclError:
                 pass
+
+    def _page_is_visible(self, tab_text: str) -> bool:
+        """Видна ли сейчас страница (не скрыта через grid_remove)."""
+        if not hasattr(self, "pages"):
+            return False
+        if getattr(self, "_current_page", None) != tab_text:
+            return False
+        page = self.pages.get(tab_text)
+        if page is None:
+            return False
+        try:
+            return bool(page.winfo_ismapped())
+        except Exception:
+            return False
 
     def _build_menu(self) -> None:
         """Создаёт верхнее меню (шапку) окна: Файл, Вид, Справка с обновлениями."""
@@ -4602,7 +4639,15 @@ class ConverterGui:
         self._select_tab(tab_text)
 
     def _select_tab(self, tab_text: str) -> None:
-        """Показывает страницу и поднимает её (переход из меню и кнопок)."""
+        """Показывает страницу и поднимает её (переход из меню и кнопок).
+
+        Скрываемую страницу снимаем с grid (grid_remove), а новую — возвращаем
+        (grid). Оставлять все страницы в сетке нельзя: Tk при tkraise() шлёт
+        <Configure> всем дочерним виджетам страниц, и невидимые живые
+        предпросмотры (dm_live_canvas, et_preview_canvas, quick_preview_canvas)
+        пересчитываются и перерисовываются — это выглядит как «пересборка
+        приложения» при переключении вкладок.
+        """
         if not hasattr(self, "pages"):
             return
         page = self.pages.get(tab_text)
@@ -4611,9 +4656,25 @@ class ConverterGui:
         if getattr(self, "_current_page", None) == tab_text:
             return
         try:
+            old = self.pages.get(getattr(self, "_current_page", None))
+            if old is not None and old is not page:
+                old.grid_remove()
+            page.grid(row=0, column=0, sticky="nsew")
             page.tkraise()
             self._current_page = tab_text
             self._refresh_nav_active()
+            # Живые предпросмотры при скрытой странице пропускались — теперь
+            # страница видна, догоняем их, чтобы канвас показал актуальное.
+            if tab_text == "Этикетки DataMatrix":
+                try:
+                    self._update_live_mock()
+                except Exception:
+                    pass
+            elif tab_text == "Этикетка":
+                try:
+                    self._schedule_et_preview(delay_ms=50)
+                except Exception:
+                    pass
         except Exception:
             pass
 
@@ -5594,6 +5655,13 @@ class ConverterGui:
             return
         try:
             if not canvas.winfo_exists():
+                return
+        except Exception:
+            return
+        # страница скрыта — канвас не виден, перерисовка ни к чему и выглядит
+        # как «пересборка» при переключении вкладок
+        try:
+            if not self._page_is_visible("Этикетки DataMatrix"):
                 return
         except Exception:
             return
@@ -6746,6 +6814,13 @@ class ConverterGui:
         # защита от повторного запуска
         if getattr(self, "_et_preview_busy", False):
             return
+        # страница скрыта — не генерируем предпросмотр впустую (zint дорогой,
+        # а переключение вкладок не должно выглядеть как «пересборка»)
+        try:
+            if not self._page_is_visible("Этикетка"):
+                return
+        except Exception:
+            pass
         params = self._et_collect(silent=silent)
         if params is None:
             if silent:
@@ -7480,6 +7555,16 @@ class ConverterGui:
                     combined, total = payload  # type: ignore[misc]
                     # отрисовываем в главном потоке и снимаем блокировку
                     self._preview_busy = False
+                    # не перерисовываем канвас, если страница с предпросмотром
+                    # не видна — иначе переключение вкладок выглядит как
+                    # «пересборка на глазах» (фоновый поток дорисовывает скрытую
+                    # страницу)
+                    try:
+                        if not self._page_is_visible("Этикетки DataMatrix"):
+                            self.dm_status_var.set(f"Показано этикеток: {total}")
+                            continue
+                    except Exception:
+                        pass
                     try:
                         self._draw_preview(combined, total)
                     except Exception as exc:  # pragma: no cover
@@ -7513,12 +7598,21 @@ class ConverterGui:
                         self._feedback_status_var.set(str(payload))
                     messagebox.showerror("Сообщить об ошибке", str(payload))
                 elif event_type == "live_preview":
-                    self._draw_live_image(payload)
+                    # не трогаем канвас скрытой страницы — иначе «пересборка»
+                    try:
+                        if self._page_is_visible("Этикетки DataMatrix"):
+                            self._draw_live_image(payload)
+                    except Exception:
+                        pass
                 elif event_type == "et_preview_done":
                     # предпросмотр этикетки EAN-13
                     self._et_preview_busy = False
                     if payload.get("error"):
                         self.et_status_var.set(payload["error"])
+                        continue
+                    if not self._page_is_visible("Этикетка"):
+                        # страница скрыта — не перерисовываем канвас, состояние
+                        # обновится при следующем показе через _et_recenter/_et_preview
                         continue
                     png_path = payload.get("png", "")
                     nw, nh = payload.get("sized", (0, 0))
@@ -8121,6 +8215,27 @@ class ConverterGui:
         except Exception:
             pass
 
+    def _obfuscate_secret(self, value: str) -> str:
+        """Шифрует секрет перед записью в конфиг (если ключ получен)."""
+        if not self._secret_key or not value:
+            return value
+        try:
+            return encrypt_secret(self._secret_key, value)
+        except Exception:
+            return value
+
+    def _deobfuscate_secret(self, value: str) -> str:
+        """Расшифровывает секрет из конфига (если ключ получен).
+
+        Старые открытые значения и повреждённые строки возвращаются как есть.
+        """
+        if not self._secret_key or not value:
+            return value
+        try:
+            return decrypt_secret(self._secret_key, value)
+        except Exception:
+            return value
+
     def _load_config(self) -> None:
         cfg = config_path()
         self._backup_config(cfg)
@@ -8292,6 +8407,39 @@ class ConverterGui:
         # укороченный код временно отключён — не включаем из конфига
         self.dm_show_short_var.set(False)
 
+        # Секреты отчётности (MAX): читаем и расшифровываем. В конфиге они
+        # хранятся обфусцированными (enc:v1:...), старые открытые значения
+        # тоже проходят (decrypt_secret возвращает как есть).
+        self._secrets_need_resave = False
+        try:
+            token = data.get("max_token")
+            if isinstance(token, str):
+                if token.startswith("enc:v1:"):
+                    self.max_token_var.set(self._deobfuscate_secret(token))
+                else:
+                    # старый открытый формат — пересохраним зашифрованным
+                    self.max_token_var.set(token)
+                    self._secrets_need_resave = True
+            user_id = data.get("max_user_id")
+            if isinstance(user_id, str):
+                if user_id.startswith("enc:v1:"):
+                    self.max_user_id_var.set(self._deobfuscate_secret(user_id))
+                else:
+                    self.max_user_id_var.set(user_id)
+                    self._secrets_need_resave = True
+            srv = data.get("feedback_server_url")
+            if isinstance(srv, str):
+                self.feedback_server_url_var.set(srv)
+            srv_key = data.get("feedback_server_key")
+            if isinstance(srv_key, str):
+                if srv_key.startswith("enc:v1:"):
+                    self.feedback_server_key_var.set(self._deobfuscate_secret(srv_key))
+                else:
+                    self.feedback_server_key_var.set(srv_key)
+                    self._secrets_need_resave = True
+        except Exception:
+            pass
+
     def _save_config(self) -> None:
         cfg = config_path()
         data = {
@@ -8329,10 +8477,10 @@ class ConverterGui:
             "scanner_port": self.scanner_port_var.get(),
             "pending_update": self._pending_update_path or "",
             "pending_update_version": self._pending_update_version or "",
-            "max_token": self.max_token_var.get(),
-            "max_user_id": self.max_user_id_var.get(),
+            "max_token": self._obfuscate_secret(self.max_token_var.get()),
+            "max_user_id": self._obfuscate_secret(self.max_user_id_var.get()),
             "feedback_server_url": self.feedback_server_url_var.get(),
-            "feedback_server_key": self.feedback_server_key_var.get(),
+            "feedback_server_key": self._obfuscate_secret(self.feedback_server_key_var.get()),
             "pending_update_url": getattr(self, "_pending_update_url", "") or "",
             "recent_loaded": list(self.recent_loaded),
             "recent_generated": list(self.recent_generated),
@@ -8471,16 +8619,16 @@ class ConverterGui:
         try:
             token = settings.get("max_token")
             if isinstance(token, str):
-                self.max_token_var.set(token)
+                self.max_token_var.set(self._deobfuscate_secret(token))
             user_id = settings.get("max_user_id")
             if isinstance(user_id, str):
-                self.max_user_id_var.set(user_id)
+                self.max_user_id_var.set(self._deobfuscate_secret(user_id))
             server_url = settings.get("feedback_server_url")
             if isinstance(server_url, str):
                 self.feedback_server_url_var.set(server_url)
             server_key = settings.get("feedback_server_key")
             if isinstance(server_key, str):
-                self.feedback_server_key_var.set(server_key)
+                self.feedback_server_key_var.set(self._deobfuscate_secret(server_key))
         except Exception:
             pass
         try:
