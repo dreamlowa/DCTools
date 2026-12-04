@@ -1,5 +1,5 @@
 {
-  "version": "1.9.57",
-  "url": "https://github.com/dreamlowa/DMTools/releases/download/v1.9.57/DCTools.exe",
-  "notes": "Отчёт об ошибке можно сохранить в ZIP или открыть готовым письмом с вложениями — без токена MAX и без сервера."
+  "version": "1.9.58",
+  "url": "https://github.com/dreamlowa/DMTools/releases/download/v1.9.58/DCTools.exe",
+  "notes": "Подготовлена отправка отчётов через встроенный токен бота MAX: токен зашивается при сборке, пользователю настраивать нечего."
 }

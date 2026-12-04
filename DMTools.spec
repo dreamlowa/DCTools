@@ -1,4 +1,6 @@
 # -*- mode: python ; coding: utf-8 -*-
+import os
+
 from PyInstaller.utils.hooks import collect_all
 
 # tkinter rthook ожидает папки _tcl_data и _tk_data в sys._MEIPASS.
@@ -11,6 +13,9 @@ datas = [
     ('tcltk/tcl_library', '_tcl_data'),
     ('tcltk/tk_library', '_tk_data'),
 ]
+if os.path.isfile('feedback_token.txt'):
+    datas.append(('feedback_token.txt', '.'))
+
 binaries = [('zint.exe', '.'), ('dist\\updater_helper.exe', '.')]
 hiddenimports = ['scanner', 'scanner_devices', 'scanner_diag']
 tmp_ret = collect_all('pymupdf')

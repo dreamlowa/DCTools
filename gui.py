@@ -8813,7 +8813,7 @@ class ConverterGui:
             foreground="#666666", wraplength=560, justify="left",
         ).grid(row=4, column=0, columnspan=2, sticky="w", pady=(6, 0))
 
-        ttk.Label(frame, text="Токен бота MAX:").grid(
+        ttk.Label(frame, text="Токен бота MAX (если не встроен):").grid(
             row=5, column=0, sticky="e", padx=(0, 8), pady=(8, 0)
         )
         ttk.Entry(frame, textvariable=self.max_token_var, show="*").grid(
@@ -8822,7 +8822,7 @@ class ConverterGui:
 
         def fetch_id() -> None:
             """Ждёт /start от пользователя и подставляет его user_id."""
-            token = self.max_token_var.get().strip()
+            token = feedback.effective_token(self.max_token_var.get())
             if not token:
                 messagebox.showerror("MAX", "Сначала вставьте токен бота.", parent=win)
                 return
@@ -8878,7 +8878,7 @@ class ConverterGui:
                 topic_var.get(), text_body, contact_var.get(), APP_VERSION
             )
             paths = list(attachments)
-            token = self.max_token_var.get().strip()
+            token = feedback.effective_token(self.max_token_var.get())
             user_id = self.max_user_id_var.get().strip()
             server_url = self.feedback_server_url_var.get().strip()
             if server_url:
@@ -8937,7 +8937,7 @@ class ConverterGui:
 
         def check() -> None:
             """Проверяет токен бота отдельным запросом GET /me."""
-            token = self.max_token_var.get().strip()
+            token = feedback.effective_token(self.max_token_var.get())
             self._feedback_status_var.set("Проверка подключения к MAX…")
             self._feedback_check_button.configure(state="disabled")
 

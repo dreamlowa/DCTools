@@ -12,3 +12,4 @@ PDFDataMatrixToCSV_log.txt
 tcltk/
 updater_helper.spec
 signing/
+feedback_token.txt

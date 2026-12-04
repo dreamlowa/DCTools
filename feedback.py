@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import json
 import mimetypes
+import os
+import sys
 import time
 import urllib.error
 import urllib.parse
@@ -360,3 +362,26 @@ def build_eml(text: str, subject: str, recipient: str,
         except Exception:
             continue
     return message.as_bytes()
+
+def embedded_token() -> str:
+    """Токен бота, зашитый в сборку (feedback_token.txt) или заданный окружением.
+
+    Нужен, чтобы отчёты работали без настройки у пользователя: владелец
+    присылает токен при сборке, файл кладётся рядом с EXE и в git не попадает.
+    """
+    token = os.environ.get("DCTOOLS_FEEDBACK_TOKEN", "").strip()
+    if token:
+        return token
+    try:
+        base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+        path = base / "feedback_token.txt"
+        if path.is_file():
+            return path.read_text(encoding="utf-8").strip()
+    except Exception:
+        pass
+    return ""
+
+
+def effective_token(user_token: str) -> str:
+    """Токен пользователя, а если он пуст — встроенный в сборку."""
+    return (user_token or "").strip() or embedded_token()

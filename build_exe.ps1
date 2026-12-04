@@ -1,5 +1,6 @@
 ﻿param(
     [string]$PfxPath = "",
+    [string]$FeedbackTokenFile = "",
     [switch]$BuildInstaller
 )
 
@@ -7,6 +8,18 @@ $ErrorActionPreference = "Stop"
 
 $ProjectDirectory = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location -LiteralPath $ProjectDirectory
+
+# --- Встроенный токен бота MAX --------------------------------------------
+# Файл копируется в корень проекта как feedback_token.txt (он в .gitignore),
+# DMTools.spec забирает его в сборку — пользователю ничего настраивать не нужно.
+if ($FeedbackTokenFile) {
+    if (-not (Test-Path -LiteralPath $FeedbackTokenFile)) {
+        throw "Файл с токеном не найден: $FeedbackTokenFile"
+    }
+    Copy-Item -LiteralPath $FeedbackTokenFile -Destination `
+        (Join-Path $ProjectDirectory "feedback_token.txt") -Force
+    Write-Host "Токен бота MAX будет встроен в сборку."
+}
 
 function Get-BasePythonCommand {
     $candidates = @(
