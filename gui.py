@@ -768,7 +768,7 @@ class ConverterGui:
 
     def _build_menu(self) -> None:
         """Создаёт верхнее меню (шапку) окна: Файл, Вид, Справка с обновлениями."""
-        menubar = tk.Menu(self.root)
+        menubar = tk.Menu(self.root, tearoff=0)
 
         file_menu = tk.Menu(menubar, tearoff=0)
         file_menu.add_command(label="Открыть PDF с этикетками", command=self._open_dm_pdf)
@@ -808,19 +808,6 @@ class ConverterGui:
                                command=self._watch_folder_stop)
         menubar.add_cascade(label="Инструменты", menu=tools_menu)
 
-        view_menu = tk.Menu(menubar, tearoff=0)
-        view_menu.add_checkbutton(label="Тёмная тема", variable=self.dark_var,
-                                  command=self._apply_theme)
-        view_menu.add_separator()
-        themes_menu = tk.Menu(view_menu, tearoff=0)
-        self._theme_var = tk.StringVar(value=self.theme_key)
-        for _num, (_key, _theme) in enumerate(DESIGN_THEMES.items(), start=1):
-            themes_menu.add_radiobutton(
-                label=f"{_num}. {_theme['name']}", variable=self._theme_var,
-                value=_key, command=self._apply_theme)
-        view_menu.add_cascade(label="Тема", menu=themes_menu)
-        menubar.add_cascade(label="Вид", menu=view_menu)
-
         scanner_menu = tk.Menu(menubar, tearoff=0)
         scanner_menu.add_checkbutton(
             label="Приём сканера", variable=self.scanner_enabled,
@@ -833,6 +820,20 @@ class ConverterGui:
         scanner_menu.add_command(label="Служебные штрихкоды MERTECH…",
                                  command=self._show_scanner_barcodes)
         menubar.add_cascade(label="Сканер", menu=scanner_menu)
+
+        view_menu = tk.Menu(menubar, tearoff=0)
+        view_menu.add_checkbutton(label="Тёмная тема", variable=self.dark_var,
+                                  command=self._apply_theme)
+        view_menu.add_separator()
+        # Вместо отдельного подменю «Тема» — подпись-заголовок и список тем
+        # сразу в меню «Вид»: так до них один клик, а не два.
+        view_menu.add_command(label="Темы оформления", state="disabled")
+        self._theme_var = tk.StringVar(value=self.theme_key)
+        for _num, (_key, _theme) in enumerate(DESIGN_THEMES.items(), start=1):
+            view_menu.add_radiobutton(
+                label=f"{_num}. {_theme['name']}", variable=self._theme_var,
+                value=_key, command=self._apply_theme)
+        menubar.add_cascade(label="Вид", menu=view_menu)
 
         help_menu = tk.Menu(menubar, tearoff=0)
         help_menu.add_command(label="Проверить обновления", command=self._check_updates_manual)
