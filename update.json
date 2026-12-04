@@ -1,5 +1,5 @@
 {
-  "version": "1.9.47",
-  "url": "https://github.com/dreamlowa/DMTools/releases/download/v1.9.47/DCTools.exe",
-  "notes": "Превью тем, v2: убраны панели кнопок/быстрых действий (переход через меню «Вид»), полноэкранный градиент для Glassmorphism и Liquid Glass, MAX в меню. Смотрите «Вид → Тема» — 10 вариантов, выберите один."
+  "version": "1.9.48",
+  "url": "https://github.com/dreamlowa/DMTools/releases/download/v1.9.48/DCTools.exe",
+  "notes": "Финал выбора тем: в «Вид → Тема» остаются 3 варианта — Fluent/Mica (по умолчанию), Liquid Glass (градиент), Neobrutalism. Остальные удалены."
 }
