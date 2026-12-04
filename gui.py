@@ -457,7 +457,14 @@ def _centered_message(root, kind: str, title: str, message: str,
 
     def choose(value) -> None:
         result["value"] = value
-        win.destroy()
+        try:
+            win.grab_release()
+        except Exception:
+            pass
+        try:
+            win.destroy()
+        except Exception:
+            pass
 
     first = None
     for label, value in buttons:
@@ -475,6 +482,14 @@ def _centered_message(root, kind: str, title: str, message: str,
         first.focus_set()
     try:
         win.grab_set()
+    except Exception:
+        pass
+    # поднимаем диалог поверх главного окна, чтобы кнопки гарантированно
+    # принимали клики (без этого на Windows модальное окно может «прятаться»
+    # под родительским и казаться зависшим)
+    try:
+        win.lift()
+        win.focus_force()
     except Exception:
         pass
     win.wait_window()

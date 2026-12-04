@@ -1,5 +1,5 @@
 {
-  "version": "1.9.70",
-  "url": "https://github.com/dreamlowa/DMTools/releases/download/v1.9.70/DCTools.exe",
-  "notes": "Плавное переключение вкладок: окно не дёргается и форма не пересобирается при переходе между разделами."
+  "version": "1.9.71",
+  "url": "https://github.com/dreamlowa/DMTools/releases/download/v1.9.71/DCTools.exe",
+  "notes": "Исправлено зависание при обновлении: диалог «Обновить сейчас?» больше не прячется под главным окном и реагирует на клики."
 }
