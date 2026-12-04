@@ -800,6 +800,10 @@ class ConverterGui:
         self._pending_update_path: str | None = None
         self._pending_update_version: str = ""
         self._pending_update_url: str = ""
+        # периодическая фоновая проверка обновлений: id таймера и версия,
+        # о которой уже уведомили (чтобы не спамить одним тостом)
+        self._update_check_after_id: str | None = None
+        self._notified_update_version: str = ""
         # после неудачного обновления не предлагаем его повторно в этом запуске
         self._update_failed_this_session: bool = False
         # буфер последних файлов: загруженные и сгенерированные

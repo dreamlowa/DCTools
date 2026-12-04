@@ -1,5 +1,5 @@
 {
-  "version": "1.9.65",
-  "url": "https://github.com/dreamlowa/DMTools/releases/download/v1.9.65/DCTools.exe",
-  "notes": "«Скачать установщик» теперь реально скачивает последний dctools_setup.exe с GitHub (с прогрессом и выбором папки), без перехода в браузер."
+  "version": "1.9.66",
+  "url": "https://github.com/dreamlowa/DMTools/releases/download/v1.9.66/DCTools.exe",
+  "notes": "Исправлено зависание установщика на «Закрытие приложений...»: теперь установщик сам корректно завершает запущенный DC Tools и продолжает установку."
 }

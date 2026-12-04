@@ -2,7 +2,7 @@
 ; Компиляция: ISCC.exe installer.iss
 
 #define AppName "DC Tools"
-#define  AppVersion "1.9.65"
+#define  AppVersion "1.9.66"
 #define AppExe "DCTools.exe"
 
 [Setup]
@@ -29,9 +29,35 @@ DisableWelcomePage=no
 ArchitecturesInstallIn64BitMode=x64compatible
 ; Без прав администратора
 MinVersion=10.0
+; НЕ давать Inno самому закрывать приложение: на Tk-программе он зависает на
+; «Закрытие приложений...». Вместо этого [Code] PrepareToInstall детерминированно
+; завершает запущенный DCTools.exe (сначала мягко, потом принудительно).
+CloseApplications=no
+RestartApplications=no
 
 [Languages]
 Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
+
+[Code]
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  ResultCode: Integer;
+  i: Integer;
+begin
+  Result := '';
+  NeedsRestart := False;
+  // 1) мягкое закрытие DCTools.exe: приложение успевает сохранить конфиг
+  Exec('taskkill.exe', '/IM DCTools.exe /T', '', SW_HIDE,
+       ewWaitUntilTerminated, ResultCode);
+  // 2) гарантированное завершение: ждём до 4 секунд, при необходимости
+  //    принудительно (иначе EXE занят и установка не идёт)
+  for i := 0 to 3 do
+  begin
+    Exec('taskkill.exe', '/IM DCTools.exe /T /F', '', SW_HIDE,
+         ewNoWait, ResultCode);
+    Sleep(1000);
+  end;
+end;
 
 [Tasks]
 Name: "desktopicon"; Description: "Создать ярлык на рабочем столе"; GroupDescription: "Дополнительно:"; Flags: checkedonce
