@@ -1,5 +1,5 @@
 {
-  "version": "1.9.64",
-  "url": "https://github.com/dreamlowa/DMTools/releases/download/v1.9.64/DCTools.exe",
-  "notes": "Автопечать из папки, шаблоны этикеток в один клик из меню, живая проверка кода в «Быстром DataMatrix», авто-тема по времени суток, отчёт о печати за день (XLSX/CSV), бэкап конфига перед обновлением."
+  "version": "1.9.65",
+  "url": "https://github.com/dreamlowa/DMTools/releases/download/v1.9.65/DCTools.exe",
+  "notes": "«Скачать установщик» теперь реально скачивает последний dctools_setup.exe с GitHub (с прогрессом и выбором папки), без перехода в браузер."
 }

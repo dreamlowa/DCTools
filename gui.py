@@ -1057,23 +1057,126 @@ class ConverterGui:
         )
 
     def _download_installer(self) -> None:
-        """Пункт «Справка → Скачать установщик…»: открывает загрузку setup.exe.
+        """Пункт «Справка → Скачать установщик…»: реально скачивает
+        dctools_setup.exe из последнего релиза GitHub на диск, без браузера.
 
-        Ссылка ведёт на ассет dctools_setup.exe в последнем релизе GitHub,
-        поэтому всегда отдаёт актуальную версию установщика.
-        """
+        Ссылка ведёт на ассет dctools_setup.exe в последнем релизе, поэтому
+        всегда отдаёт актуальную версию установщика. После загрузки предлагает
+        открыть папку или запустить установщик."""
+        from updater import download_file
         url = ("https://github.com/dreamlowa/DMTools/releases/latest/download/"
                "dctools_setup.exe")
+        # спрашиваем, куда сохранить
+        default_dir = self.last_dir or self.last_output_dir or str(Path.home())
+        dest = filedialog.asksaveasfilename(
+            title="Скачать установщик DC Tools",
+            initialdir=default_dir if os.path.isdir(default_dir) else str(Path.home()),
+            initialfile="dctools_setup.exe",
+            defaultextension=".exe",
+            filetypes=(("Установщик", "*.exe"), ("All files", "*.*")),
+        )
+        if not dest:
+            return
         try:
-            webbrowser.open(url)
+            self._remember_dir(str(Path(dest).parent))
         except Exception:
+            pass
+        dest_path = Path(dest)
+
+        dlg = tk.Toplevel(self.root)
+        self._add_dialog_logo(dlg)
+        dlg.title("Скачать установщик")
+        dlg.transient(self.root)
+        dlg.resizable(False, False)
+        dlg.protocol("WM_DELETE_WINDOW", lambda: None)
+        body = ttk.Frame(dlg, padding=18)
+        body.pack(fill="both", expand=True)
+        ttk.Label(body, text="Скачивается установщик DC Tools",
+                  font=("Segoe UI", 11, "bold")).pack(anchor="w")
+        ttk.Label(body, text="Последняя версия с GitHub",
+                  foreground="#5a5a5a").pack(anchor="w", pady=(2, 0))
+        bar = ttk.Progressbar(body, mode="determinate", maximum=100, length=460)
+        bar.pack(fill="x", pady=(14, 6))
+        status = ttk.Label(body, text="Подключение к серверу…",
+                           foreground="#5a5a5a")
+        status.pack(anchor="w")
+        _center_window_over(dlg, self.root)
+        self._log_op("Скачивание установщика…")
+
+        def on_progress(done: int, total: int | None) -> None:
+            def apply() -> None:
+                if not dlg.winfo_exists():
+                    return
+                if total:
+                    pct = min(100, int(done * 100 / total))
+                    bar.configure(value=pct)
+                    status.configure(
+                        text=f"Скачано {done / 1048576:.1f} из "
+                             f"{total / 1048576:.1f} МБ — {pct}%")
+                else:
+                    status.configure(text=f"Скачано {done / 1048576:.1f} МБ")
             try:
-                messagebox.showerror(
-                    "Загрузка установщика",
-                    f"Не удалось открыть браузер. Скачайте вручную:\n{url}",
-                )
+                self.root.after(0, apply)
             except Exception:
                 pass
+
+        def finish(ok: bool) -> None:
+            try:
+                dlg.destroy()
+            except Exception:
+                pass
+            if not ok or not dest_path.is_file():
+                self._log_op("Скачивание установщика не удалось", "error")
+                messagebox.showerror(
+                    "Скачать установщик",
+                    "Не удалось скачать установщик. Проверьте подключение "
+                    "к интернету и попробуйте ещё раз.")
+                return
+            size_mb = dest_path.stat().st_size / 1048576
+            self._log_op(f"Установщик скачан: {dest_path} ({size_mb:.1f} МБ)")
+            choice = _centered_message(
+                self.root, "question", "Скачать установщик",
+                f"Установщик скачан:\n{dest_path}\n\n"
+                f"Размер: {size_mb:.1f} МБ\n\nЧто сделать дальше?",
+                [("Открыть папку", "folder"), ("Запустить установку", "run"),
+                 ("Закрыть", "close")])
+            if choice == "folder":
+                self._open_in_explorer(str(dest_path.parent))
+            elif choice == "run":
+                self._launch_installer(str(dest_path))
+
+        def work() -> None:
+            ok = download_file(url, dest_path, timeout=600, progress=on_progress)
+            try:
+                self.root.after(0, lambda: finish(ok))
+            except Exception:
+                pass
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _open_in_explorer(self, path: str) -> None:
+        """Открывает папку в Проводнике."""
+        try:
+            import subprocess
+            if getattr(os, "startfile", None):
+                os.startfile(path)  # type: ignore[attr-defined]
+            else:
+                subprocess.Popen(["explorer", path])
+        except Exception:
+            pass
+
+    def _launch_installer(self, path: str) -> None:
+        """Запускает установщик (если файл на месте)."""
+        try:
+            import subprocess
+            if not os.path.isfile(path):
+                return
+            if getattr(os, "startfile", None):
+                os.startfile(path)  # type: ignore[attr-defined]
+            else:
+                subprocess.Popen([path])
+        except Exception:
+            pass
 
     def _check_updates_manual(self) -> None:
         """Пункт меню: проверить наличие новой версии и, если есть, обновить."""
