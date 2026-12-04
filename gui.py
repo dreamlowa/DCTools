@@ -78,7 +78,7 @@ _BTN_COLORS = {
 
 
 # ---------------------------------------------------------------------------
-# Дизайн-темы (превью 10 вариантов, выбирает владелец).
+# Дизайн-темы (выбраны владельцем: остаются 3 из 10).
 # Каждая тема — словарь палитры; _apply_theme перекрашивает ttk-стили под неё.
 # Ключи: name(подпись в меню), dark(тёмная ли тема), bg/panel/field/fgmuted,
 #        accent/selected, radius(радиус скругления кнопок), grad(градиент фона,
@@ -99,60 +99,11 @@ DESIGN_THEMES = {
         "accent": "#5b6cff", "selected": "#e4e2ff", "radius": 14,
         "grad": ["#dce6f2", "#f6f2ea", "#e8d9ee"],
     },
-    "material": {
-        "name": "3. Material 3",
-        "dark": False, "bg": "#faf8ff", "panel": "#ffffff",
-        "field": "#ffffff", "fg": "#201b2e", "muted": "#8a84a0",
-        "accent": "#4a2fb5", "selected": "#e9e2ff", "radius": 24,
-        "grad": None,
-    },
-    "devdark": {
-        "name": "4. Dev Dark",
-        "dark": True, "bg": "#1e1e2e", "panel": "#181825",
-        "field": "#181825", "fg": "#cdd6f4", "muted": "#7f849c",
-        "accent": "#89b4fa", "selected": "#313244", "radius": 6,
-        "grad": None,
-    },
-    "onec": {
-        "name": "5. 1С-корпоративный",
-        "dark": False, "bg": "#f0f2f5", "panel": "#ffffff",
-        "field": "#ffffff", "fg": "#1f2430", "muted": "#5a6a80",
-        "accent": "#3a475c", "selected": "#e4e9f0", "radius": 4,
-        "grad": None,
-    },
-    "bento": {
-        "name": "6. Bento Grid",
-        "dark": False, "bg": "#f5f7fa", "panel": "#ffffff",
-        "field": "#ffffff", "fg": "#14161a", "muted": "#8a93a6",
-        "accent": "#111111", "selected": "#e8edf5", "radius": 18,
-        "grad": None,
-    },
-    "glassmorphism": {
-        "name": "7. Glassmorphism",
-        "dark": True, "bg": "#5b3d8f", "panel": "#ffffff",
-        "field": "#ffffff", "fg": "#ffffff", "muted": "#d9d2f0",
-        "accent": "#ffffff", "selected": "#6a5cb0", "radius": 18,
-        "grad": ["#667eea", "#764ba2", "#ee6a8f"],
-    },
     "brutal": {
         "name": "8. Neobrutalism",
         "dark": False, "bg": "#ffe9a8", "panel": "#ffffff",
         "field": "#ffffff", "fg": "#111111", "muted": "#5a4632",
         "accent": "#4d7cfe", "selected": "#ffd23f", "radius": 2,
-        "grad": None,
-    },
-    "terminal": {
-        "name": "9. Terminal",
-        "dark": True, "bg": "#0a0f0a", "panel": "#0d150d",
-        "field": "#0d150d", "fg": "#33ff66", "muted": "#66cc99",
-        "accent": "#33ff66", "selected": "#143a1c", "radius": 2,
-        "grad": None,
-    },
-    "obsidian": {
-        "name": "10. Obsidian",
-        "dark": True, "bg": "#26221c", "panel": "#211d17",
-        "field": "#211d17", "fg": "#d8d0c4", "muted": "#8a7f70",
-        "accent": "#c9a227", "selected": "#3a3228", "radius": 8,
         "grad": None,
     },
 }
