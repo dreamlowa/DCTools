@@ -1,5 +1,5 @@
 {
-  "version": "1.9.50",
-  "url": "https://github.com/dreamlowa/DMTools/releases/download/v1.9.50/DCTools.exe",
-  "notes": "Дизайн на выбор: добавлены все 18 оформлений ttkbootstrap (Cosmo, Flatly, Darkly, Minty и другие) плюс Sun Valley. Выбрать можно в «Вид → Тема»."
+  "version": "1.9.51",
+  "url": "https://github.com/dreamlowa/DMTools/releases/download/v1.9.51/DCTools.exe",
+  "notes": "Исправлено: интерфейс больше не дёргается при переключении разделов и смене темы. Кнопки перерисовываются только при реальном изменении размера, картинки и ширины подписей кешируются — переключение стало быстрее."
 }

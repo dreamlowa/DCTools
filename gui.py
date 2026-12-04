@@ -83,9 +83,37 @@ _BTN_COLORS = {
     "Neutral": {"dark_bg": "#767676", "active_bg": "#686868", "pressed_bg": "#5c5c5c"},
 }
 
+# Кеш готовых «пилюль» кнопок: (ширина, высота, радиус, цвет) → PhotoImage.
+# Без него каждая перерисовка кнопки заново считала Pillow-скругление.
+_PILL_CACHE: dict[tuple[int, int, int, str], object] = {}
+
+# Шрифт подписи кнопок и кеш ширин: объект Font создаётся один раз, иначе
+# каждая перерисовка 40+ кнопок заново строила шрифт и мерила текст.
+_BTN_FONT = ("Segoe UI", 9, "bold")
+_MEASURE_CACHE: dict[str, int] = {}
+_FONT_OBJ = None
+
+
+def _btn_text_width(text: str) -> int:
+    """Ширина подписи кнопки в пикселях (шрифт и замер кешируются)."""
+    global _FONT_OBJ
+    cached = _MEASURE_CACHE.get(text)
+    if cached is not None:
+        return cached
+    try:
+        from tkinter import font as tkfont
+
+        if _FONT_OBJ is None:
+            _FONT_OBJ = tkfont.Font(font=_BTN_FONT)
+        width = _FONT_OBJ.measure(text)
+    except Exception:
+        width = len(text) * 7
+    _MEASURE_CACHE[text] = width
+    return width
+
 
 # ---------------------------------------------------------------------------
-# Дизайн-темы (выбраны владельцем: остаются 3 из 10).
+# Дизайн-темы: Sun Valley (sv-ttk) + все оформления ttkbootstrap.
 # Каждая тема — словарь палитры; _apply_theme перекрашивает ttk-стили под неё.
 # Ключи: name(подпись в меню), dark(тёмная ли тема), bg/panel/field/fgmuted,
 #        accent/selected, radius(радиус скругления кнопок), grad(градиент фона,
@@ -155,14 +183,16 @@ class RoundedButton(tk.Frame):
         self._icon_photo = None
         shr = str(master.winfo_class())  # noqa
         self.canvas = tk.Canvas(self, highlightthickness=0, bd=0)
-        # expand=False: канвас занимает ровно заданную ширину/высоту (configure
-        # в _redraw), не растягиваясь — иначе правый/нижний закруглённый край
+        # Размер канваса задаётся один раз: подпись и иконка уже известны.
+        # Повторный configure(width=...) при каждой перерисовке заставлял Tk
+        # заново пересчитывать геометрию — интерфейс «дёргался».
+        self.canvas.configure(width=self._min_w(), height=30)
+        # expand=False: канвас не растягивается сам, иначе закруглённый край
         # выходит за видимую область и обрезается.
         self.canvas.pack(fill="both", expand=False)
-        self.canvas.bind("<Configure>", lambda _e: self._redraw())
+        self.canvas.bind("<Configure>", self._on_canvas_configure)
         self._bind_events()
         self.set_theme(False)
-        self.update()
 
     @property
     def palette(self):
@@ -202,6 +232,8 @@ class RoundedButton(tk.Frame):
         c = self.canvas
         c.delete("all")
         cw = c.winfo_width()
+        if cw <= 1:
+            cw = self._min_w()
         w = max(cw, self._min_w())
         base = self._cfg["base"] if self._enabled else "#aaaaaa"
         if state == "active" and self._enabled:
@@ -222,9 +254,8 @@ class RoundedButton(tk.Frame):
         c.create_image(x0, y0, anchor="nw", image=self._photo)
         # Иконка слева от подписи: блок «иконка + отступ» держит текст правее
         # центра, поэтому вся группа центрируется как единое целое.
-        from tkinter import font as tkfont
-        font = ("Segoe UI", 9, "bold")
-        text_w = tkfont.Font(font=font).measure(self._text)
+        font = _BTN_FONT
+        text_w = _btn_text_width(self._text)
         icon_photo = None
         icon_w = 0
         if self._icon:
@@ -239,8 +270,23 @@ class RoundedButton(tk.Frame):
             c.create_image(start_x, cy, anchor="w", image=icon_photo)
         c.create_text(start_x + icon_w, cy, anchor="w",
                       text=self._text, fill=self._cfg["fg"], font=font)
-        # Канвас ровно по размеру (без растягивания — края не обрезаются).
-        c.configure(width=w, height=h)
+        # Размер канваса здесь НЕ меняем: иначе Tk пересчитывает геометрию
+        # родителя на каждую перерисовку и кнопки «скачут».
+        self._drawn_w = w
+
+    def _on_canvas_configure(self, _e=None) -> None:
+        """Перерисовывает кнопку только при реальном изменении ширины.
+
+        При показе страницы Tk присылает <Configure> каждой кнопке; без этой
+        проверки переключение разделов перерисовывало по 40+ кнопок впустую.
+        """
+        try:
+            width = self.canvas.winfo_width()
+        except Exception:
+            return
+        if width <= 1 or width == getattr(self, "_drawn_w", None):
+            return
+        self._redraw()
 
     @staticmethod
     def _render_rounded_rect(w: int, h: int, r: int, color: str):
@@ -248,21 +294,28 @@ class RoundedButton(tk.Frame):
 
         Рисует фигуру в 4 раза крупнее и уменьшает с фильтром LANCZOS —
         так края получаются сглаженными (антиалиасинг), в отличие от
-        примитивов tk.Canvas.
+        примитивов tk.Canvas. Готовые картинки кешируются по размеру/радиусу/
+        цвету: переключение страниц и тем не пересчитывает их заново.
         """
         from PIL import Image, ImageDraw, ImageTk
+        key = (w, h, r, color)
+        cached = _PILL_CACHE.get(key)
+        if cached is not None:
+            return cached
         scale = 4
         ww, hh = w * scale, h * scale
         img = Image.new("RGBA", (ww, hh), (0, 0, 0, 0))
         d = ImageDraw.Draw(img)
         d.rounded_rectangle([0, 0, ww - 1, hh - 1], radius=r * scale, fill=color)
         img = img.resize((w, h), Image.LANCZOS)
-        return ImageTk.PhotoImage(img)
+        photo = ImageTk.PhotoImage(img)
+        if len(_PILL_CACHE) > 240:
+            _PILL_CACHE.clear()
+        _PILL_CACHE[key] = photo
+        return photo
 
     def _min_w(self) -> int:
-        from tkinter import font as tkfont
-        f = tkfont.Font(font=("Segoe UI", 9, "bold"))
-        return f.measure(self._text) + self.padx * 2 + 8 + (22 if self._icon else 0)
+        return _btn_text_width(self._text) + self.padx * 2 + 8 + (22 if self._icon else 0)
 
     def _on_click(self, _e=None) -> None:
         if not self._enabled:
@@ -2120,14 +2173,22 @@ class ConverterGui:
         active_bg = pal.get("selected", "#e4e9f0")
         normal_bg = "#2d2d2d" if dark else pal.get("panel", "#ffffff")
         fg = "#ffffff" if dark else pal.get("fg", "#1a1a1a")
+        bg_outer = pal.get("bg", "#f0f0f0")
         for name, btn in getattr(self, "_nav_buttons", {}).items():
             try:
                 if not btn.winfo_exists():
                     continue
-                btn.set_theme(dark)
-                btn._cfg["base"] = active_bg if name == current else normal_bg
-                btn._cfg["active"] = pal.get("field", "#ffffff")
-                btn._cfg["fg"] = fg
+                base = active_bg if name == current else normal_bg
+                cfg = btn._cfg
+                if (getattr(btn, "_theme_dark", None) == dark
+                        and cfg.get("base") == base and cfg.get("fg") == fg):
+                    continue  # состояние не изменилось — перерисовка не нужна
+                btn._theme_dark = dark
+                btn._bg_outer = bg_outer
+                cfg["base"] = base
+                cfg["active"] = pal.get("field", "#ffffff")
+                cfg["fg"] = fg
+                btn.canvas.configure(bg=bg_outer)
                 btn._redraw()
             except Exception:
                 pass
@@ -4454,6 +4515,8 @@ class ConverterGui:
             return
         page = self.pages.get(tab_text)
         if page is None:
+            return
+        if getattr(self, "_current_page", None) == tab_text:
             return
         try:
             page.tkraise()
