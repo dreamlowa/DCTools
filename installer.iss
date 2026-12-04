@@ -2,7 +2,7 @@
 ; Компиляция: ISCC.exe installer.iss
 
 #define AppName "DC Tools"
-#define  AppVersion "1.9.66"
+#define  AppVersion "1.9.67"
 #define AppExe "DCTools.exe"
 
 [Setup]
@@ -39,6 +39,45 @@ RestartApplications=no
 Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 
 [Code]
+var
+  UninstallSettings: Boolean;
+
+procedure DeleteFilesByMask(const Dir, Mask: String);
+var
+  FindRec: TFindRec;
+  Path: String;
+begin
+  Path := Dir + '\' + Mask;
+  if FindFirst(Path, FindRec) then
+  begin
+    try
+      repeat
+        if (FindRec.Attributes and FILE_ATTRIBUTE_DIRECTORY) = 0 then
+          DeleteFile(Dir + '\' + FindRec.Name);
+      until not FindNext(FindRec);
+    finally
+      FindClose(FindRec);
+    end;
+  end;
+end;
+
+function InitializeUninstall(): Boolean;
+var
+  btn: Integer;
+begin
+  Result := True;
+  UninstallSettings := False;
+  // Спрашиваем ДО начала удаления: удалять ли сохранённые настройки
+  // (конфиг, ключ шифрования, журнал, бэкапы).
+  btn := MsgBox(
+    'Удалить также сохранённые настройки DC Tools?'#13#10#13#10 +
+    'Да — удалить вместе с программой (конфиг, ключ шифрования, журнал, бэкапы).'#13#10 +
+    'Нет — оставить настройки на диске на случай повторной установки.',
+    mbConfirmation, MB_YESNO);
+  if btn = IDYES then
+    UninstallSettings := True;
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   ResultCode: Integer;
@@ -56,6 +95,32 @@ begin
     Exec('taskkill.exe', '/IM DCTools.exe /T /F', '', SW_HIDE,
          ewNoWait, ResultCode);
     Sleep(1000);
+  end;
+end;
+
+[UninstallDelete]
+; Удаляем только временные/мусорные файлы, которые не относятся к настройкам:
+; старые подменённые EXE. Остальное (конфиг, ключ, журнал, бэкапы) — по
+; выбору пользователя в CurUninstallStepChanged (см. выше).
+
+[Code]
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usPostUninstall then
+  begin
+    if UninstallSettings then
+    begin
+      // настройки лежат В ПАПКЕ ПРОГРАММЫ (рядом с EXE): конфиг, ключ
+      // шифрования, журнал, бэкапы, старые EXE
+      DeleteFile(ExpandConstant('{app}\DCTools_config.json'));
+      DeleteFile(ExpandConstant('{app}\DCTools_config.key'));
+      DeleteFile(ExpandConstant('{app}\DCTools_log.txt'));
+      DeleteFilesByMask(ExpandConstant('{app}'), 'DCTools_config.backup.*.json');
+      DeleteFilesByMask(ExpandConstant('{app}'), 'PDFDataMatrixToCSV_config.backup.*.json');
+      DeleteFile(ExpandConstant('{app}\DCTools.exe.old'));
+      DeleteFile(ExpandConstant('{app}\DCTools.exe.bak'));
+      DelTree(ExpandConstant('{app}\_backup'), True, True, False);
+    end;
   end;
 end;
 
