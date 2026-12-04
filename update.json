@@ -1,5 +1,5 @@
 {
-  "version": "1.9.46",
-  "url": "https://github.com/dreamlowa/DMTools/releases/download/v1.9.46/DCTools.exe",
-  "notes": "ПРЕВЬЮ 10 дизайн-тем: меню «Вид → Тема» — переключатель между Fluent, Liquid Glass, Material 3, Dev Dark, 1С, Bento, Glassmorphism, Neobrutalism, Terminal, Obsidian. Тема применяется на лету и запоминается. Выберите понравившуюся — остальные уберу в финале."
+  "version": "1.9.47",
+  "url": "https://github.com/dreamlowa/DMTools/releases/download/v1.9.47/DCTools.exe",
+  "notes": "Превью тем, v2: убраны панели кнопок/быстрых действий (переход через меню «Вид»), полноэкранный градиент для Glassmorphism и Liquid Glass, MAX в меню. Смотрите «Вид → Тема» — 10 вариантов, выберите один."
 }
