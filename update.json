@@ -1,5 +1,5 @@
 {
-  "version": "1.9.71",
-  "url": "https://github.com/dreamlowa/DMTools/releases/download/v1.9.71/DCTools.exe",
-  "notes": "Исправлено зависание при обновлении: диалог «Обновить сейчас?» больше не прячется под главным окном и реагирует на клики."
+  "version": "1.9.72",
+  "url": "https://github.com/dreamlowa/DMTools/releases/download/v1.9.72/DCTools.exe",
+  "notes": "Исправлено: при старте больше не открывается «Журнал» — приложение снова открывается на разделе «PDF → CSV»."
 }
