@@ -2,7 +2,7 @@
 ; Компиляция: ISCC.exe installer.iss
 
 #define AppName "DC Tools"
-#define  AppVersion "1.9.68"
+#define  AppVersion "1.9.69"
 #define AppExe "DCTools.exe"
 
 [Setup]
@@ -42,7 +42,106 @@ Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 var
   UninstallSettings: Boolean;
 
-{ Мягко закрывает DCTools.exe, давая приложению сохранить конфиг. }
+{ Возвращает установленную версию DC Tools из реестра Uninstall-записи.
+  Пустая строка — программа не установлена (или запись не создана). }
+function GetInstalledVersion(): String;
+var
+  S: String;
+begin
+  Result := '';
+  // AppId в реестре хранится с суффиксом "_is1" в HKCU\...\Uninstall.
+  if RegQueryStringValue(HKCU,
+     'Software\Microsoft\Windows\CurrentVersion\Uninstall\{9F4E2C1A-5B31-4C8E-9A2D-7F3B2C0A6D11}_is1',
+     'DisplayVersion', S) then
+    Result := S;
+end;
+
+{ Разбирает строку версии вида "1.9.68" на три числа. }
+procedure ParseVersion(const S: String; var A, B, C: Integer);
+var
+  Tmp: String;
+  P: Integer;
+begin
+  A := 0; B := 0; C := 0;
+  Tmp := S;
+  P := Pos('.', Tmp);
+  if P > 0 then
+  begin
+    A := StrToIntDef(Copy(Tmp, 1, P - 1), 0);
+    Delete(Tmp, 1, P);
+    P := Pos('.', Tmp);
+    if P > 0 then
+    begin
+      B := StrToIntDef(Copy(Tmp, 1, P - 1), 0);
+      Delete(Tmp, 1, P);
+      C := StrToIntDef(Tmp, 0);
+    end
+    else
+      B := StrToIntDef(Tmp, 0);
+  end
+  else
+    A := StrToIntDef(Tmp, 0);
+end;
+
+{ Сравнивает версии. Возвращает -1, 0 или 1 как Int64-сравнение. }
+function CompareVersions(const A, B: String): Integer;
+var
+  A1, A2, A3, B1, B2, B3: Integer;
+begin
+  ParseVersion(A, A1, A2, A3);
+  ParseVersion(B, B1, B2, B3);
+  if A1 < B1 then Result := -1
+  else if A1 > B1 then Result := 1
+  else if A2 < B2 then Result := -1
+  else if A2 > B2 then Result := 1
+  else if A3 < B3 then Result := -1
+  else if A3 > B3 then Result := 1
+  else Result := 0;
+end;
+
+{ Проверяет, установлена ли программа, и сравнивает версии ещё до показа мастера:
+  - не установлена      -> обычная установка;
+  - установлена старая  -> предложить обновить;
+  - установлена свежая  -> сообщить и завершить установку. }
+function InitializeSetup(): Boolean;
+var
+  InstalledVer: String;
+  SetupVer: String;
+  Cmp: Integer;
+begin
+  Result := True;
+  SetupVer := '{#AppVersion}';
+  InstalledVer := GetInstalledVersion();
+
+  // не установлена — просто продолжаем установку
+  if InstalledVer = '' then
+    Exit;
+
+  Cmp := CompareVersions(InstalledVer, SetupVer);
+
+  if Cmp >= 0 then
+  begin
+    // установлена актуальная или более новая версия
+    MsgBox('У вас уже установлена актуальная версия DC Tools ' + InstalledVer + '.'#13#10#13#10 +
+           'Установка будет завершена.'#13#10 +
+           'Если нужно переустановить программу — сначала удалите её через ' +
+           '«Параметры → Приложения», затем запустите этот установщик.',
+           mbInformation, MB_OK);
+    Result := False;
+    Exit;
+  end;
+
+  // установлена старая версия — предлагаем обновить (в тихом режиме обновляем молча)
+  if WizardSilent then
+    Exit;
+  if MsgBox('Установлена более старая версия DC Tools ' + InstalledVer + '.'#13#10#13#10 +
+            'Обновить программу до версии ' + SetupVer + '?', mbConfirmation,
+            MB_YESNO) <> IDYES then
+    Result := False;
+end;
+
+{ Мягко закрывает DCTools.exe, давая приложению сохранить конфиг, и
+  гарантирует, что процесс завершён (файл EXE больше не занят). }
 procedure SafeCloseDCTools();
 var
   ResultCode: Integer;
@@ -64,10 +163,19 @@ begin
     if ResultCode = 128 then
       Exit;
   end;
-  // 3) если процесс всё ещё жив — только теперь принудительно
-  Exec('taskkill.exe', '/IM DCTools.exe /T /F', '', SW_HIDE,
-       ewWaitUntilTerminated, ResultCode);
-  Sleep(1000);
+  // 3) если процесс всё ещё жив — принудительно завершаем и держим цикл,
+  //    пока процесс реально не исчезнет (файл перестанет быть занятым).
+  //    Один /F может не успеть освободить файл, поэтому повторяем до 8 раз.
+  for i := 0 to 7 do
+  begin
+    Exec('taskkill.exe', '/IM DCTools.exe /T /F', '', SW_HIDE,
+         ewWaitUntilTerminated, ResultCode);
+    Sleep(500);
+    Exec('taskkill.exe', '/IM DCTools.exe /T', '', SW_HIDE,
+         ewWaitUntilTerminated, ResultCode);
+    if ResultCode = 128 then
+      Exit;
+  end;
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
@@ -75,6 +183,59 @@ begin
   Result := '';
   NeedsRestart := False;
   SafeCloseDCTools();
+end;
+
+{ Обновляет все существующие ярлыки DC Tools (рабочий стол — обычный или
+  OneDrive, меню «Пуск»): переуказывает на свежий EXE и обновляет иконку. }
+procedure RefreshShortcuts();
+var
+  ExePath: String;
+  LnkPath: String;
+  Dirs: array of String;
+  i: Integer;
+  UserDesktop: String;
+  PublicDesktop: String;
+  StartMenu: String;
+begin
+  ExePath := ExpandConstant('{app}\{#AppExe}');
+  if not FileExists(ExePath) then
+    Exit;
+
+  UserDesktop := ExpandConstant('{userdesktop}');
+  PublicDesktop := ExpandConstant('{commondesktop}');
+  StartMenu := ExpandConstant('{userprograms}\{#AppName}');
+
+  SetArrayLength(Dirs, 5);
+  Dirs[0] := UserDesktop;
+  Dirs[1] := PublicDesktop;
+  // OneDrive-варианты рабочего стола
+  Dirs[2] := GetEnv('USERPROFILE') + '\OneDrive\Desktop';
+  Dirs[3] := GetEnv('USERPROFILE') + '\OneDrive\Рабочий стол';
+  Dirs[4] := GetEnv('USERPROFILE') + '\Desktop';
+
+  for i := 0 to GetArrayLength(Dirs) - 1 do
+  begin
+    LnkPath := Dirs[i] + '\{#AppName}.lnk';
+    if FileExists(LnkPath) then
+    begin
+      DeleteFile(LnkPath);
+      CreateShellLink(LnkPath, '{#AppName}', ExePath, '', '', ExePath, 0, SW_SHOWNORMAL);
+    end;
+  end;
+
+  // папка в меню «Пуск»
+  LnkPath := StartMenu + '\{#AppName}.lnk';
+  if FileExists(LnkPath) then
+  begin
+    DeleteFile(LnkPath);
+    CreateShellLink(LnkPath, '{#AppName}', ExePath, '', '', ExePath, 0, SW_SHOWNORMAL);
+  end;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then
+    RefreshShortcuts();
 end;
 
 procedure DeleteFilesByMask(const Dir, Mask: String);
