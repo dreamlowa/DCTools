@@ -688,6 +688,9 @@ class ConverterGui:
         self.escape_mode_var = tk.StringVar(value="gs")
         self.dark_var = tk.BooleanVar(value=False)
         self.theme_key = DEFAULT_THEME_KEY
+        # авто-тема по времени суток: ночью включается тёмная, днём светлая
+        self.auto_theme_var = tk.BooleanVar(value=False)
+        self._auto_theme_after_id: str | None = None
         self.scanner_enabled = tk.BooleanVar(value=True)
         self.scanner_mode_var = tk.StringVar(value="keyboard")
         self.scanner_port_var = tk.StringVar(value="")
@@ -812,6 +815,14 @@ class ConverterGui:
         self._apply_theme()
         self._setup_dnd()
         self._setup_hotkeys()
+        # авто-тема по времени суток: если включена в конфиге — применяем и
+        # запускаем периодическую проверку времени
+        if self.auto_theme_var.get():
+            try:
+                self._apply_auto_theme_now()
+                self._schedule_auto_theme_check()
+            except Exception:
+                pass
         self._update_output_controls()
         # старый конфиг с открытыми секретами — сразу пересохраняем
         # зашифрованным, чтобы токен не остался в файле после обновления
@@ -879,6 +890,12 @@ class ConverterGui:
         tools_dm.add_command(label="Печать", command=self._print_dm_pdf)
         tools_dm.add_command(label="Экспорт PNG", command=self._export_dm_png)
         tools_dm.add_command(label="Открыть папку", command=self._open_dm_output_folder)
+        tools_dm.add_separator()
+        tools_dm.add_command(label="Сохранить шаблон…", command=self._save_profile_dialog)
+        self._tools_profiles_menu = tk.Menu(tools_dm, tearoff=0)
+        tools_dm.add_cascade(label="Шаблоны (применить)", menu=self._tools_profiles_menu)
+        tools_dm.add_command(label="Загрузить шаблон…", command=self._load_profile_dialog)
+        self._refresh_tools_profiles_menu()
         tools_menu.add_cascade(label="Этикетки DataMatrix", menu=tools_dm)
         tools_menu.add_separator()
         tools_menu.add_command(label="Слияние CSV (дедупликация)…",
@@ -889,6 +906,9 @@ class ConverterGui:
                                command=self._watch_folder_dialog)
         tools_menu.add_command(label="Остановить автомониторинг",
                                command=self._watch_folder_stop)
+        tools_menu.add_separator()
+        tools_menu.add_command(label="Отчёт о печати за день…",
+                               command=self._print_report_dialog)
         menubar.add_cascade(label="Инструменты", menu=tools_menu)
 
         scanner_menu = tk.Menu(menubar, tearoff=0)
@@ -906,9 +926,13 @@ class ConverterGui:
 
         view_menu = tk.Menu(menubar, tearoff=0)
         view_menu.add_checkbutton(label="Тёмная тема", variable=self.dark_var,
-                                  command=self._apply_theme)
+                                  command=self._on_manual_theme_change)
         self._view_menu = view_menu
         self._dark_toggle_index = view_menu.index("end")
+        view_menu.add_separator()
+        view_menu.add_checkbutton(label="Авто-тема (по времени суток)",
+                                  variable=self.auto_theme_var,
+                                  command=self._on_auto_theme_toggle)
         view_menu.add_separator()
         # Вместо отдельного подменю «Тема» — подпись-заголовок и список тем
         # сразу в меню «Вид»: так до них один клик, а не два.
@@ -1174,6 +1198,9 @@ class ConverterGui:
                 "запуске программы.",
                 [("Перезапустить", "now"), ("Позже", "later")])
             if choice == "now":
+                # страхуемся перед перезапуском: копия конфига и ключа шифрования,
+                # чтобы при сбое обновления настройки и токен не потерялись
+                self._backup_config_for_update()
                 err = run_self_update(str(dest), url)
                 if err:
                     self._offer_manual_update(err)
@@ -1702,6 +1729,72 @@ class ConverterGui:
                 win.iconphoto(False, photo)
         except Exception:
             pass
+
+    def _on_manual_theme_change(self) -> None:
+        """Ручной выбор темы отключает авто-режим."""
+        try:
+            if self.auto_theme_var.get():
+                self.auto_theme_var.set(False)
+                self._stop_auto_theme()
+                self._save_config()
+        except Exception:
+            pass
+        self._apply_theme()
+
+    def _on_auto_theme_toggle(self) -> None:
+        """Вкл/выкл авто-темы по времени суток."""
+        try:
+            if self.auto_theme_var.get():
+                self._apply_auto_theme_now()
+                self._schedule_auto_theme_check()
+            else:
+                self._stop_auto_theme()
+        except Exception:
+            pass
+        self._save_config()
+
+    def _stop_auto_theme(self) -> None:
+        if getattr(self, "_auto_theme_after_id", None):
+            try:
+                self.root.after_cancel(self._auto_theme_after_id)
+            except Exception:
+                pass
+            self._auto_theme_after_id = None
+
+    def _apply_auto_theme_now(self) -> None:
+        """Применяет тему по текущему времени: ночь — тёмная, день — светлая."""
+        import datetime as _dt
+        try:
+            hour = _dt.datetime.now().hour
+            night = hour >= 21 or hour < 7
+            self.dark_var.set(night)
+            self._apply_theme()
+        except Exception:
+            pass
+
+    def _schedule_auto_theme_check(self) -> None:
+        """Проверяет авто-тему раз в 15 минут."""
+        self._stop_auto_theme()
+        if not self.auto_theme_var.get():
+            return
+        try:
+            self._auto_theme_after_id = self.root.after(15 * 60 * 1000, self._auto_theme_check)
+        except Exception:
+            self._auto_theme_after_id = None
+
+    def _auto_theme_check(self) -> None:
+        if not self.auto_theme_var.get():
+            return
+        try:
+            import datetime as _dt
+            hour = _dt.datetime.now().hour
+            night = hour >= 21 or hour < 7
+            if bool(self.dark_var.get()) != night:
+                self.dark_var.set(night)
+                self._apply_theme()
+            self._schedule_auto_theme_check()
+        except Exception:
+            self._schedule_auto_theme_check()
 
     def _apply_theme(self) -> None:
         dark = self.dark_var.get()
@@ -4559,10 +4652,25 @@ class ConverterGui:
         return text.splitlines()[0] if text.splitlines() else ""
 
     def _on_quick_code_change(self, _event: object = None) -> None:
-        """При вводе кода сбрасываем статус и убираем прежний предпросмотр."""
-        self.quick_status_var.set("Вставьте код маркировки и нажмите «Проверить»")
+        """При вводе кода сбрасываем прежний предпросмотр и проверяем структуру
+        в реальном времени (валидность GTIN и серии)."""
+        code = self._clean_code_input(self._quick_code_get())
         self.quick_preview_canvas.delete("all")
         self._quick_image_ref = None
+        if not code:
+            self.quick_status_var.set("Вставьте код маркировки и нажмите «Проверить»")
+            return
+        try:
+            from converter import validate_code_structure
+            problems = validate_code_structure(code)
+            short = self._is_short_code(code)
+            if problems and not short:
+                self.quick_status_var.set(
+                    "⚠ Неверный код: " + "; ".join(problems) + " — нажмите «Проверить» для подробностей")
+            else:
+                self.quick_status_var.set("✓ Структура кода корректна. Нажмите «Проверить» для DataMatrix.")
+        except Exception:
+            self.quick_status_var.set("Вставьте код маркировки и нажмите «Проверить»")
 
     def _quick_clear(self) -> None:
         """Очищает поле ввода, статус и предпросмотр."""
@@ -8016,6 +8124,8 @@ class ConverterGui:
         self.dm_profiles_combo.configure(values=names)
         if self.dm_profile_name_var.get() not in names:
             self.dm_profile_name_var.set("")
+        # подменю шаблонов в «Инструменты» держим актуальным
+        self._refresh_tools_profiles_menu()
 
     def _collect_profile(self) -> dict:
         """Собирает текущие настройки этикетки в dict для шаблона."""
@@ -8101,6 +8211,35 @@ class ConverterGui:
         self.dm_show_short_var.set(False)
         self._update_live_mock()
 
+    def _refresh_tools_profiles_menu(self) -> None:
+        """Заполняет подменю «Шаблоны (применить)» сохранёнными шаблонами."""
+        menu = getattr(self, "_tools_profiles_menu", None)
+        if menu is None:
+            return
+        try:
+            menu.delete(0, "end")
+        except Exception:
+            return
+        names = list(self._profiles.keys())
+        if not names:
+            menu.add_command(label="(нет сохранённых)", state="disabled")
+            return
+        for name in names:
+            menu.add_command(
+                label=name,
+                command=lambda n=name: self._apply_profile_by_name(n),
+            )
+
+    def _apply_profile_by_name(self, name: str) -> None:
+        """Применяет шаблон по имени (из меню или выпадающего списка)."""
+        profile = self._profiles.get(name)
+        if not profile:
+            return
+        self._apply_profile(profile)
+        self.dm_profile_name_var.set(name)
+        self.dm_status_var.set(f"Загружен шаблон: {name}")
+        self._log_op(f"Загружен шаблон этикеток: {name}")
+
     def _apply_selected_profile(self, _event=None) -> None:
         """Применяет шаблон, выбранный из выпадающего списка."""
         name = self.dm_profile_name_var.get()
@@ -8168,6 +8307,32 @@ class ConverterGui:
         self.dm_profile_name_var.set(picked)
         self.dm_status_var.set(f"Загружен шаблон: {picked}")
         self._log_op(f"Загружен шаблон этикеток: {picked}")
+
+    def _backup_config_for_update(self) -> None:
+        """Делает копию конфига и ключа шифрования перед самообновлением.
+
+        Копии кладутся в отдельную папку _backup рядом с конфигом: при сбое
+        обновления настройки, шаблоны и секреты (токен MAX) не потеряются.
+        """
+        import shutil
+        import datetime
+        stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+        src_cfg = config_path()
+        src_key = src_cfg.with_name("DCTools_config.key")
+        try:
+            from secret_obfuscator import KEY_NAME as _SO_KEY_NAME
+            src_key = src_cfg.with_name(_SO_KEY_NAME)
+        except Exception:
+            src_key = src_cfg.with_name("DCTools_config.key")
+        backup_dir = src_cfg.parent / "_backup"
+        try:
+            backup_dir.mkdir(parents=True, exist_ok=True)
+            if src_cfg.is_file():
+                shutil.copy2(str(src_cfg), str(backup_dir / f"{src_cfg.stem}.{stamp}{src_cfg.suffix}"))
+            if src_key.is_file():
+                shutil.copy2(str(src_key), str(backup_dir / f"{src_key.stem}.{stamp}{src_key.suffix}"))
+        except Exception:
+            pass
 
     def _backup_config(self, cfg: Path) -> None:
         """Делает резервную копию файла конфига рядом с ним (один раз за запуск).
@@ -8278,6 +8443,7 @@ class ConverterGui:
                                  if isinstance(p, str) and p]
         try:
             self.dark_var.set(bool(data.get("dark_mode", False)))
+            self.auto_theme_var.set(bool(data.get("auto_theme", False)))
         except Exception:
             pass
         try:
@@ -8449,6 +8615,7 @@ class ConverterGui:
             "last_dir": self.last_dir or "",
             "recent_files": list(self.recent_files),
             "dark_mode": bool(self.dark_var.get()),
+            "auto_theme": bool(self.auto_theme_var.get()),
             "theme": self.theme_key,
             "escape_mode": self.escape_mode_var.get(),
             "merge_csv": bool(self.merge_csv_var.get()),
@@ -8498,6 +8665,7 @@ class ConverterGui:
             "last_output_dir": self.last_output_dir or "",
             "last_dir": self.last_dir or "",
             "dark_mode": bool(self.dark_var.get()),
+            "auto_theme": bool(self.auto_theme_var.get()),
             "theme": self.theme_key,
             "escape_mode": self.escape_mode_var.get(),
             "merge_csv": bool(self.merge_csv_var.get()),
@@ -8594,6 +8762,7 @@ class ConverterGui:
             pass
         try:
             self.dark_var.set(bool(settings.get("dark_mode", False)))
+            self.auto_theme_var.set(bool(settings.get("auto_theme", False)))
         except Exception:
             pass
         try:
@@ -9441,10 +9610,165 @@ class ConverterGui:
         messagebox.showinfo("Дашборд", f"Дашборд сохранён:\n{out}")
 
     # ------------------------------------------------------------------
+    # Отчёт о печати за день: считfывает журнал и считает напечатанные
+    # этикетки. Экспорт в Excel и в текстовый файл.
+    # ------------------------------------------------------------------
+    def _print_report_dialog(self) -> None:
+        """Диалог отчёта о печати за выбранный день.
+
+        Читает DCTools_log.txt, находит строки «Отправлено на печать: N
+        этикеток» / «[Авто] Напечатано: N этикеток», группирует по файлам и
+        типу печати, показывает сводку и позволяет сохранить в XLSX/CSV."""
+        import datetime
+        import re
+
+        # выбор дня: сегодня или вчера (быстрый доступ)
+        day = datetime.date.today()
+        pick = messagebox.askyesno(
+            "Отчёт о печати",
+            "Показать отчёт о печати за СЕГОДНЯ?\n\n"
+            "Да — за сегодня\nНет — выбрать дату вручную",
+        )
+        if not pick:
+            from tkinter import simpledialog
+            day_str = simpledialog.askstring(
+                "Отчёт о печати",
+                "Введите дату (ГГГГ-ММ-ДД):",
+                parent=self.root,
+                initialvalue=day.isoformat(),
+            )
+            if not day_str:
+                return
+            try:
+                day = datetime.date.fromisoformat(day_str.strip())
+            except ValueError:
+                messagebox.showerror("Ошибка", "Неверная дата. Используйте формат ГГГГ-ММ-ДД.")
+                return
+
+        log_path = log_file_path()
+        if not log_path.is_file():
+            messagebox.showinfo("Отчёт", "Файл журнала ещё не создан.")
+            return
+        prefix = day.strftime("%Y-%m-%d")
+        labels: list[tuple[str, str]] = []  # (время, строка)
+        try:
+            with open(log_path, "r", encoding="utf-8") as fh:
+                for raw in fh:
+                    m = re.match(r"\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\] (.*)", raw)
+                    if not m:
+                        continue
+                    stamp, text = m.group(1), m.group(2)
+                    if not stamp.startswith(prefix):
+                        continue
+                    labels.append((stamp, text.strip()))
+        except OSError as exc:
+            messagebox.showerror("Ошибка", f"Не удалось прочитать журнал:\n{exc}")
+            return
+
+        # считаем печати
+        total_dm = 0
+        total_auto = 0
+        total_ean = 0
+        ean_matches = 0
+        auto_files: list[str] = []
+        for _stamp, text in labels:
+            m = re.search(r"Отправлено на печать: (\d+) этикеток", text)
+            if m:
+                total_dm += int(m.group(1))
+            m = re.search(r"\[Авто\] Напечатано: (\d+) этикеток из (.+)", text)
+            if m:
+                total_auto += int(m.group(1))
+                auto_files.append(m.group(2))
+            if "Печать этикетки EAN-13" in text:
+                total_ean += 1
+                ean_matches += 1
+
+        grand = total_dm + total_auto + total_ean
+        summary = (
+            f"Отчёт о печати за {prefix}\n\n"
+            f"Этикетки DataMatrix (ручная печать): {total_dm} шт.\n"
+            f"Этикетки DataMatrix (авто из папки): {total_auto} шт.\n"
+            f"Этикетки EAN-13 («Этикетка»): {total_ean} шт.\n"
+            f"ИТОГО напечатано этикеток: {grand} шт.\n"
+        )
+        if auto_files:
+            summary += "\nАвто-печать (файлы):\n" + "\n".join(f"  • {f}" for f in auto_files[:10])
+        summary += f"\nСтрок в журнале: {len(labels)}"
+
+        # экспорт
+        want_export = messagebox.askyesno("Отчёт о печати", summary + "\n\nСохранить отчёт в файл?")
+        if not want_export:
+            messagebox.showinfo("Отчёт", summary)
+            return
+        out = filedialog.asksaveasfilename(
+            title="Сохранить отчёт о печати",
+            initialdir=self.last_dir or str(Path.home()),
+            initialfile=f"отчёт_печать_{prefix}.xlsx",
+            defaultextension=".xlsx",
+            filetypes=(("Excel files", "*.xlsx"), ("CSV files", "*.csv"), ("All files", "*.*")),
+        )
+        if not out:
+            return
+        try:
+            self._save_print_report(out, day, labels, total_dm, total_auto, total_ean)
+        except Exception as exc:
+            messagebox.showerror("Ошибка", f"Не удалось сохранить отчёт:\n{exc}")
+            return
+        self._log_op(f"Отчёт о печати за {prefix} сохранён: {out}")
+        messagebox.showinfo("Отчёт", f"Отчёт сохранён:\n{out}")
+
+    def _save_print_report(self, out: str, day, labels, total_dm: int,
+                           total_auto: int, total_ean: int) -> None:
+        """Пишет отчёт о печати в XLSX или CSV."""
+        import datetime
+        ext = Path(out).suffix.lower()
+        rows = []
+        for stamp, text in labels:
+            rows.append([stamp, text])
+        if ext == ".csv":
+            with open(out, "w", encoding="utf-8-sig", newline="") as fh:
+                import csv
+                w = csv.writer(fh)
+                w.writerow(["Время", "Событие"])
+                w.writerow([day.isoformat(), f"ИТОГО этикеток: {total_dm + total_auto + total_ean}"])
+                for r in rows:
+                    w.writerow(r)
+            return
+        import openpyxl
+        from openpyxl.styles import Font, PatternFill
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = "Отчёт"
+        ws["A1"] = f"Отчёт о печати за {day.isoformat()}"
+        ws["A1"].font = Font(bold=True, size=14)
+        ws["A3"] = "Этикетки DataMatrix (ручная печать)"
+        ws["B3"] = total_dm
+        ws["A4"] = "Этикетки DataMatrix (авто из папки)"
+        ws["B4"] = total_auto
+        ws["A5"] = "Этикетки EAN-13"
+        ws["B5"] = total_ean
+        ws["A6"] = "ИТОГО этикеток"
+        ws["B6"] = total_dm + total_auto + total_ean
+        ws["A6"].font = Font(bold=True)
+        header_fill = PatternFill("solid", fgColor="DDEBF7")
+        ws2 = wb.create_sheet("Журнал")
+        ws2.append(["Время", "Событие"])
+        for c in ws2[1]:
+            c.font = Font(bold=True)
+            c.fill = header_fill
+        for r in rows:
+            ws2.append(r)
+        wb.save(out)
+
+    # ------------------------------------------------------------------
     # Автомониторинг папки: новые PDF -> CSV без ручных действий
     # ------------------------------------------------------------------
     def _watch_folder_dialog(self) -> None:
-        """Выбор папки для фонового мониторинга и запуск наблюдения."""
+        """Выбор папки для фонового мониторинга и запуск наблюдения.
+
+        После выбора предлагает включить автопечать: новый PDF конвертируется
+        в CSV, а затем этикетки отправляются на печать с текущими настройками
+        вкладки «Этикетки DataMatrix» (размер, группа, поля)."""
         folder = filedialog.askdirectory(
             title="Папка для автомониторинга (новые PDF → CSV)",
             initialdir=self._dialog_initial_dir(),
@@ -9460,6 +9784,15 @@ class ConverterGui:
             messagebox.showinfo("Автомониторинг",
                                 "Наблюдение уже работает для этой/другой папки.")
             return
+        # спрашиваем про автопечать ДО запуска потока
+        autoprint = messagebox.askyesno(
+            "Автомониторинг",
+            "Печатать этикетки автоматически после конвертации нового PDF?\n\n"
+            "Печать пойдёт с текущими настройками вкладки «Этикетки DataMatrix» "
+            "(размер, группа, поля, расположение кода).\n\n"
+            "Если выбрать «Нет» — новый PDF только конвертируется в CSV.",
+        )
+        self._watch_autoprint = bool(autoprint)
         # запуск фонового потока
         import threading as _th
         self._watch_stop = threading.Event()
@@ -9467,14 +9800,16 @@ class ConverterGui:
         self._watch_thread = _th.Thread(
             target=self._watch_loop, args=(folder,), daemon=True)
         self._watch_thread.start()
-        self._log_op(f"Автомониторинг запущен: {folder} (новые PDF → CSV)")
-        messagebox.showinfo(
-            "Автомониторинг",
-            f"Отслеживаю папку:\n{folder}\n\n"
-            "Как только в неё попадёт новый PDF — он автоматически "
-            "конвертируется в CSV рядом. Работает, пока программа открыта.\n"
-            "Чтобы остановить — выберите «Инструменты → Остановить автомониторинг».",
-        )
+        extra = "\nПосле конвертации PDF отправляется на печать." if self._watch_autoprint else ""
+        self._log_op(f"Автомониторинг запущен: {folder} (новые PDF → CSV){extra}")
+        msg = (f"Отслеживаю папку:\n{folder}\n\n"
+               "Как только в неё попадёт новый PDF — он автоматически "
+               "конвертируется в CSV рядом."
+               + (("\n\nЭтикетки автоматически отправляются на печать с текущими "
+                   "настройками вкладки «Этикетки DataMatrix».") if self._watch_autoprint else "")
+               + "\n\nРаботает, пока программа открыта.\n"
+               "Чтобы остановить — выберите «Инструменты → Остановить автомониторинг».")
+        messagebox.showinfo("Автомониторинг", msg)
 
     def _watch_folder_stop(self) -> None:
         """Останавливает фоновый мониторинг папки."""
@@ -9510,6 +9845,14 @@ class ConverterGui:
                         )
                         self.root.after(0, lambda path=str(out):
                                         self._log_op(f"[Авто] PDF → CSV: {path}"))
+                        # автопечать: строим PDF этикеток и отправляем на печать
+                        # с текущими настройками вкладки «Этикетки DataMatrix»
+                        if getattr(self, "_watch_autoprint", False):
+                            try:
+                                self.root.after(0, lambda _f=str(out):
+                                                self._watch_print_csv(_f))
+                            except Exception:
+                                pass
                     except Exception as exc:
                         self.root.after(0, lambda msg=str(exc):
                                         self._log_op(f"[Авто] Ошибка {p.name}: {msg}"))
@@ -9518,6 +9861,69 @@ class ConverterGui:
             # пересобираем seen из processed при каждом цикле
             seen = set(getattr(self, "_watch_processed", set()))
             stop.wait(3)
+
+    def _watch_print_csv(self, csv_path: str) -> None:
+        """Печатает этикетки из CSV (автопечать мониторинга).
+
+        Читает настройки текущей вкладки «Этикетки DataMatrix», генерирует
+        PDF во временный файл и отправляет его на печать. Вызывается в
+        главном потоке через root.after из _watch_loop."""
+        from converter import generate_label_pdf, print_pdf_windows
+        import tempfile
+
+        try:
+            if not csv_path or not Path(csv_path).is_file():
+                return
+            if getattr(self, "_generating", False):
+                self._log_op(f"[Авто] Пропуск печати {Path(csv_path).name}: занято")
+                return
+            try:
+                size_w, size_h = self._parse_label_size(self.dm_label_size_var.get())
+            except ValueError:
+                size_w, size_h = 25.0, 25.0
+            settings = {
+                "heading": self.dm_name_var.get().strip(),
+                "production_date": self.dm_date_var.get().strip(),
+                "expiry": self.dm_expiry_var.get().strip(),
+                "batch": self.dm_batch_var.get().strip(),
+                "show_date": bool(self.dm_show_date_var.get()),
+                "show_expiry": bool(self.dm_show_expiry_var.get()),
+                "show_batch": bool(self.dm_show_batch_var.get()),
+                "show_code": bool(self.dm_show_code_var.get()),
+                "use_short": bool(self.dm_show_short_var.get()),
+                "code_pos": self._code_pos_value(),
+                "scale": self._dm_scale_for(size_w),
+            }
+            tmp_pdf = Path(tempfile.gettempdir()) / "delfin_dm_autoprint.pdf"
+            if tmp_pdf.exists():
+                tmp_pdf.unlink()
+            with open(csv_path, "r", encoding="utf-8-sig") as fh:
+                csv_text = fh.read()
+            pages, err, _save = generate_label_pdf(
+                csv_text, tmp_pdf,
+                label_w_mm=size_w, label_h_mm=size_h,
+                heading=settings["heading"],
+                production_date=settings["production_date"],
+                expiry=settings["expiry"],
+                batch=settings["batch"],
+                show_date=settings["show_date"],
+                show_expiry=settings["show_expiry"],
+                show_batch=settings["show_batch"],
+                show_code=settings["show_code"],
+                use_short=settings["use_short"],
+                scale=settings["scale"],
+                code_pos=settings["code_pos"],
+            )
+            if err and pages == 0:
+                self._log_op(f"[Авто] Ошибка печати {Path(csv_path).name}: {err}")
+                return
+            perr = print_pdf_windows(tmp_pdf)
+            if perr:
+                self._log_op(f"[Авто] Печать не запущена {Path(csv_path).name}: {perr}")
+            else:
+                self._log_op(f"[Авто] Напечатано: {pages} этикеток из {Path(csv_path).name}")
+        except Exception as exc:  # pragma: no cover - UI-поток
+            self._log_op(f"[Авто] Ошибка автопечати: {exc}")
 
     def _on_close(self) -> None:
         busy = (self.running
