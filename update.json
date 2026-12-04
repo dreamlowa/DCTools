@@ -1,5 +1,5 @@
 {
-  "version": "1.9.52",
-  "url": "https://github.com/dreamlowa/DMTools/releases/download/v1.9.52/DCTools.exe",
-  "notes": "Меню: «Сканер» перед «Вид»; темы оформления теперь прямо в меню «Вид» — подпись «Темы оформления» и список ниже, без подменю."
+  "version": "1.9.53",
+  "url": "https://github.com/dreamlowa/DMTools/releases/download/v1.9.53/DCTools.exe",
+  "notes": "Под названием «DC Tools» добавлена строка, объясняющая, что умеет программа: PDF → CSV, этикетки DataMatrix с кодами «Честного знака», печать, сканер и журнал операций."
 }

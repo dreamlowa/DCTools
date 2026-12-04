@@ -1956,6 +1956,11 @@ class ConverterGui:
                 self._header_title.configure(bg=bg, fg=fg)
             except Exception:
                 pass
+        if hasattr(self, "_header_subtitle"):
+            try:
+                self._header_subtitle.configure(bg=bg, fg=muted)
+            except Exception:
+                pass
         if hasattr(self, "_header_logo"):
             try:
                 self._header_logo.configure(bg=bg)
@@ -2140,11 +2145,22 @@ class ConverterGui:
                 self._header_logo.grid(row=0, column=0, padx=(2, 8))
         except Exception:
             pass
+        title_box = ttk.Frame(header)
+        title_box.grid(row=0, column=1, sticky="w")
         self._header_title = tk.Label(
-            header, text="DC Tools", font=("Segoe UI", 13, "bold"),
-            bg=hdr_bg, fg=hdr_fg,
+            title_box, text="DC Tools", font=("Segoe UI", 13, "bold"),
+            bg=hdr_bg, fg=hdr_fg, anchor="w",
         )
-        self._header_title.grid(row=0, column=1, sticky="w")
+        self._header_title.pack(anchor="w")
+        # Подпись под названием: что это за программа и для чего она.
+        self._header_subtitle = tk.Label(
+            title_box,
+            text=("PDF → CSV, этикетки DataMatrix с кодами «Честного знака», "
+                  "печать, сканер и журнал операций"),
+            font=("Segoe UI", 8),
+            bg=hdr_bg, fg=_theme(self.theme_key).get("muted", hdr_fg), anchor="w",
+        )
+        self._header_subtitle.pack(anchor="w")
 
     def _build_nav(self, parent: ttk.Frame) -> None:
         """Левая навигация: вертикальный рельс со значками страниц."""
