@@ -1,5 +1,5 @@
 {
-  "version": "1.9.61",
-  "url": "https://github.com/dreamlowa/DMTools/releases/download/v1.9.61/DCTools.exe",
-  "notes": "Форма «Сообщить об ошибке» переделана: убраны поля токена и ID (они встроены), аккуратный список вложений без рамки, поля «Имя» и «Телефон или почта», понятные кнопки."
+  "version": "1.9.62",
+  "url": "https://github.com/dreamlowa/DMTools/releases/download/v1.9.62/DCTools.exe",
+  "notes": "Пункты левого меню (разделы) прижаты к левому краю и выровнены по иконкам, а не по центру."
 }

@@ -198,7 +198,7 @@ class RoundedButton(tk.Frame):
 
     def __init__(self, master, text: str, command=None, style: str = "Accent",
                  radius: int = 7, padding: tuple = (12, 6), width: int = 0,
-                 icon: str | None = None):
+                 icon: str | None = None, align: str = "center"):
         super().__init__(master)
         self.command = command
         self.style_name = style
@@ -209,6 +209,7 @@ class RoundedButton(tk.Frame):
         self._text = text
         self._width = width
         self._icon = icon
+        self._align = align
         self._icon_photo = None
         shr = str(master.winfo_class())  # noqa
         self.canvas = tk.Canvas(self, highlightthickness=0, bd=0)
@@ -292,7 +293,11 @@ class RoundedButton(tk.Frame):
             if icon_photo is not None:
                 icon_w = 22
         content_w = icon_w + text_w
-        start_x = x0 + (w2 - content_w) / 2
+        if self._align == "left":
+            # Пункты рельса прижимаются к левому краю, а не центрируются.
+            start_x = x0 + self.padx
+        else:
+            start_x = x0 + (w2 - content_w) / 2
         cy = (y0 + y1) / 2
         if icon_photo is not None:
             self._icon_photo = icon_photo
@@ -2242,6 +2247,7 @@ class ConverterGui:
                 self._nav_frame, text=name,
                 command=lambda n=name: self._select_tab(n),
                 style="Neutral", padding=(12, 6), icon=NAV_ICONS.get(name),
+                align="left",
             )
             btn.pack(side="top", fill="x", pady=(0, 6))
             self._nav_buttons[name] = btn
