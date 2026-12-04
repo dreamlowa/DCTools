@@ -1,5 +1,5 @@
 {
-  "version": "1.9.48",
-  "url": "https://github.com/dreamlowa/DMTools/releases/download/v1.9.48/DCTools.exe",
-  "notes": "Финал выбора тем: в «Вид → Тема» остаются 3 варианта — Fluent/Mica (по умолчанию), Liquid Glass (градиент), Neobrutalism. Остальные удалены."
+  "version": "1.9.49",
+  "url": "https://github.com/dreamlowa/DMTools/releases/download/v1.9.49/DCTools.exe",
+  "notes": "Иконки и навигация: слева вертикальный рельс с иконками разделов, иконки на кнопках страниц, подсветка активного раздела. Удалён мёртвый код скрытой панели быстрых кнопок."
 }

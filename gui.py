@@ -10,6 +10,13 @@ from pathlib import Path
 import tkinter as tk
 from tkinter import filedialog, messagebox, scrolledtext, ttk
 
+try:  # современная тема Windows 11; без пакета приложение работает как раньше
+    import sv_ttk
+except Exception:  # pragma: no cover - зависит от окружения
+    sv_ttk = None
+
+from icons import ACTION_ICONS, NAV_ICONS, icon_photo as icon_image
+
 from version import APP_VERSION
 from updater import check_for_update, is_newer, run_self_update
 
@@ -106,6 +113,13 @@ DESIGN_THEMES = {
         "accent": "#4d7cfe", "selected": "#ffd23f", "radius": 2,
         "grad": None,
     },
+    "sunvalley": {
+        "name": "3. Windows 11 (Sun Valley)",
+        "dark": False, "bg": "#f3f3f3", "panel": "#ffffff",
+        "field": "#ffffff", "fg": "#1a1a1a", "muted": "#5c5c5c",
+        "accent": "#0067c0", "selected": "#e5f1fb", "radius": 8,
+        "grad": None, "sv": True,
+    },
 }
 DEFAULT_THEME_KEY = "fluent"
 
@@ -124,7 +138,8 @@ class RoundedButton(tk.Frame):
     """
 
     def __init__(self, master, text: str, command=None, style: str = "Accent",
-                 radius: int = 7, padding: tuple = (12, 6), width: int = 0):
+                 radius: int = 7, padding: tuple = (12, 6), width: int = 0,
+                 icon: str | None = None):
         super().__init__(master)
         self.command = command
         self.style_name = style
@@ -134,6 +149,8 @@ class RoundedButton(tk.Frame):
         self._theme_dark = False
         self._text = text
         self._width = width
+        self._icon = icon
+        self._icon_photo = None
         shr = str(master.winfo_class())  # noqa
         self.canvas = tk.Canvas(self, highlightthickness=0, bd=0)
         # expand=False: канвас занимает ровно заданную ширину/высоту (configure
@@ -189,9 +206,25 @@ class RoundedButton(tk.Frame):
         # (tk.Canvas рисует овалы без антиалиасинга).
         self._photo = self._render_rounded_rect(w2, h2, r, base)
         c.create_image(x0, y0, anchor="nw", image=self._photo)
-        c.create_text((x0 + x1) / 2, (y0 + y1) / 2,
-                      text=self._text, fill=self._cfg["fg"],
-                      font=("Segoe UI", 9, "bold"))
+        # Иконка слева от подписи: блок «иконка + отступ» держит текст правее
+        # центра, поэтому вся группа центрируется как единое целое.
+        from tkinter import font as tkfont
+        font = ("Segoe UI", 9, "bold")
+        text_w = tkfont.Font(font=font).measure(self._text)
+        icon_photo = None
+        icon_w = 0
+        if self._icon:
+            icon_photo = icon_image(self._icon, 16, self._cfg["fg"])
+            if icon_photo is not None:
+                icon_w = 22
+        content_w = icon_w + text_w
+        start_x = x0 + (w2 - content_w) / 2
+        cy = (y0 + y1) / 2
+        if icon_photo is not None:
+            self._icon_photo = icon_photo
+            c.create_image(start_x, cy, anchor="w", image=icon_photo)
+        c.create_text(start_x + icon_w, cy, anchor="w",
+                      text=self._text, fill=self._cfg["fg"], font=font)
         # Канвас ровно по размеру (без растягивания — края не обрезаются).
         c.configure(width=w, height=h)
 
@@ -215,7 +248,7 @@ class RoundedButton(tk.Frame):
     def _min_w(self) -> int:
         from tkinter import font as tkfont
         f = tkfont.Font(font=("Segoe UI", 9, "bold"))
-        return f.measure(self._text) + self.padx * 2 + 8
+        return f.measure(self._text) + self.padx * 2 + 8 + (22 if self._icon else 0)
 
     def _on_click(self, _e=None) -> None:
         if not self._enabled:
@@ -630,11 +663,6 @@ class ConverterGui:
         self.et_zoom_var = tk.BooleanVar(value=False)
         self._et_preview_image: object | None = None
 
-        # видимость вкладок (галочки в меню «Вид»)
-        self._tab_order = ["PDF → CSV", "Этикетки DataMatrix",
-                           "Быстрый DataMatrix", "Сканер", "Конвертер", "Этикетка", "Журнал"]
-        self._tab_visible = {name: tk.BooleanVar(value=True)
-                             for name in self._tab_order}
         # рамки-держатели подписей ошибок дат — фон обновляется вместе с темой
         self._error_holders: list[tk.Frame] = []
         # скачанное, но ещё не установленное обновление
@@ -724,12 +752,6 @@ class ConverterGui:
                 label=_theme["name"], variable=self._theme_var,
                 value=_key, command=self._apply_theme)
         view_menu.add_cascade(label="Тема", menu=themes_menu)
-        view_menu.add_separator()
-        for _name in ("PDF → CSV", "Этикетки DataMatrix", "Быстрый DataMatrix",
-                      "Сканер", "Конвертер", "Этикетка", "Журнал"):
-            view_menu.add_command(
-                label=_name,
-                command=lambda n=_name: self._select_tab(n))
         menubar.add_cascade(label="Вид", menu=view_menu)
 
         scanner_menu = tk.Menu(menubar, tearoff=0)
@@ -1511,6 +1533,15 @@ class ConverterGui:
         if hasattr(self, "_theme_var") and self._theme_var.get() in DESIGN_THEMES:
             self.theme_key = self._theme_var.get()
         pal = _theme(self.theme_key)
+        # Sun Valley: контролы рисует sv-ttk, поэтому палитра для остальных
+        # элементов (фон root, tk-виджеты) должна совпадать с его фоном.
+        if self.theme_key == "sunvalley":
+            if sv_ttk is None:
+                self.theme_key = DEFAULT_THEME_KEY
+                pal = _theme(self.theme_key)
+            elif dark:
+                pal = dict(pal, bg="#202020", panel="#272727", field="#2d2d2d",
+                           fg="#ffffff", muted="#a0a0a0", selected="#3a3a3a")
         bg = pal.get("bg", "#f0f0f0")
         fg = pal.get("fg", "#000000")
         field = pal.get("field", "#ffffff")
@@ -1522,7 +1553,16 @@ class ConverterGui:
         radius = pal.get("radius", 6)
         self._current_palette = pal
 
-        if dark:
+        if self.theme_key == "sunvalley" and sv_ttk is not None:
+            # Windows 11: кнопки, поля, вкладки и скроллбары — родные sv-ttk;
+            # свои стили действий не трогаем (Accent.TButton у sv-ttk уже
+            # акцентный), красим только подпись ошибки валидации.
+            sv_ttk.set_theme("dark" if dark else "light")
+            style.configure(
+                "Error.TLabel", background=bg,
+                foreground="#f1707b" if dark else "#c42b1c",
+            )
+        elif dark:
             try:
                 style.theme_use("clam")
             except tk.TclError:
@@ -1998,7 +2038,7 @@ class ConverterGui:
         """Компактная верхняя панель с логотипом и названием «DC Tools»."""
         header = ttk.Frame(parent, padding=(8, 4))
         self._header_frame = header
-        header.grid(row=0, column=0, sticky="ew")
+        header.grid(row=0, column=0, columnspan=2, sticky="ew")
         header.columnconfigure(1, weight=1)
         self._header_photo = None
         # цвет фона шапки берём из текущей темы, чтобы label не имел пустого bg
@@ -2025,112 +2065,42 @@ class ConverterGui:
         self._header_title.grid(row=0, column=1, sticky="w")
 
     def _build_nav(self, parent: ttk.Frame) -> None:
-        """Верхняя навигация (вместо вкладок): кнопки перехода по страницам."""
-        self._nav_frame = ttk.Frame(parent)
-        self._nav_frame.grid(row=1, column=0, sticky="ew", pady=(4, 0))
+        """Левая навигация: вертикальный рельс со значками страниц."""
+        self._nav_frame = ttk.Frame(parent, padding=(0, 6))
+        self._nav_frame.grid(row=1, column=0, sticky="ns", padx=(0, 10))
         self._nav_buttons: dict[str, RoundedButton] = {}
         for name in ("PDF → CSV", "Этикетки DataMatrix", "Быстрый DataMatrix",
                      "Сканер", "Конвертер", "Этикетка", "Журнал"):
             btn = RoundedButton(
                 self._nav_frame, text=name,
                 command=lambda n=name: self._select_tab(n),
-                style="Neutral", padding=(10, 5),
+                style="Neutral", padding=(12, 6), icon=NAV_ICONS.get(name),
             )
-            btn.pack(side="left", padx=(0, 6))
+            btn.pack(side="top", fill="x", pady=(0, 6))
             self._nav_buttons[name] = btn
-        nav_max = RoundedButton(
-            self._nav_frame, text="MAX",
-            command=self._open_max,
-            style="Neutral", padding=(10, 5),
-        )
-        nav_max.pack(side="right", padx=(6, 0))
 
-    def _quick_action_defs(self) -> dict[str, tuple[str, object]]:
-        """Реестр доступных быстрых действий: ключ → (подпись, команда)."""
-        return {
-            "select_pdf": ("Выбрать PDF", self._select_pdf),
-            "select_folder": ("Выбрать папку", self._select_source_folder),
-            "convert": ("Начать конвертацию", self._start),
-            "stop": ("Остановить", self._stop),
-            "dm_generate": ("Сгенерировать PDF", self._generate_dm_pdf),
-            "dm_print": ("Печать", self._print_dm_pdf),
-            "dm_png": ("Экспорт PNG", self._export_dm_png),
-            "dm_check": ("Проверить коды", self._check_dm_codes),
-            "excel": ("Выгрузить Excel", self._export_excel),
-            "open_folder": ("Открыть папку", self._open_output_folder),
-            "journal": ("Журнал", lambda: self._select_tab("Журнал")),
-            "feedback": ("Сообщить об ошибке", self._open_feedback_dialog),
-        }
 
-    def _build_quick_bar(self, parent: ttk.Frame) -> None:
-        """Панель быстрых кнопок как в 1С — под шапкой, настраивается.
 
-        Правый клик по панели — меню «Настроить». Состав хранится в конфиге
-        (quick_actions), у каждого пользователя свой.
-        """
-        self._quick_frame = ttk.Frame(parent)
-        self._quick_frame.grid(row=2, column=0, sticky="ew", pady=(4, 0))
-        self._quick_frame.bind("<Button-3>", lambda e: self._quick_customize_menu(e))
-        saved = getattr(self, "_quick_keys", None)
-        self._quick_keys: list[str] = list(saved) if saved else [
-            "select_pdf", "convert", "stop", "journal", "feedback",
-        ]
-        self._rebuild_quick_bar()
 
-    def _rebuild_quick_bar(self) -> None:
-        """Перерисовывает быстрые кнопки по текущему составу _quick_keys."""
-        for child in self._quick_frame.winfo_children():
-            child.destroy()
-        defs = self._quick_action_defs()
-        for key in self._quick_keys:
-            item = defs.get(key)
-            if item is None:
-                continue
-            label, command = item
-            btn = RoundedButton(
-                self._quick_frame, text=label, command=command,
-                style="Accent", padding=(10, 5),
-            )
-            btn.pack(side="left", padx=(0, 6))
 
-    def _quick_customize_menu(self, event=None) -> None:
-        """Меню правой кнопки: показать/скрыть быстрые кнопки."""
-        menu = tk.Menu(self._quick_frame, tearoff=0)
-        defs = self._quick_action_defs()
-        for key, (label, _cmd) in defs.items():
-            menu.add_checkbutton(
-                label=label,
-                variable=tk.BooleanVar(value=key in self._quick_keys),
-                command=lambda k=key: self._toggle_quick_action(k),
-            )
-        try:
-            menu.tk_popup(event.x_root, event.y_root)
-        finally:
-            menu.grab_release()
-
-    def _toggle_quick_action(self, key: str) -> None:
-        """Выключает/включает быструю кнопку и сохраняет состав в конфиг."""
-        if key in self._quick_keys:
-            self._quick_keys.remove(key)
-        else:
-            self._quick_keys.append(key)
-        self._save_config()
-        self._rebuild_quick_bar()
 
     def _refresh_nav_active(self) -> None:
-        """Подсвечивает активную страницу в навигации (серый/палитра, без цвета)."""
+        """Подсвечивает активную страницу в навигации палитрой темы."""
         current = getattr(self, "_current_page", None)
         dark = self.dark_var.get()
         pal = _theme(self.theme_key)
-        active_bg = pal.get("selected", "#e4e9f0") if not dark else pal.get("selected", "#3a3a3a")
+        active_bg = pal.get("selected", "#e4e9f0")
+        normal_bg = "#2d2d2d" if dark else pal.get("panel", "#ffffff")
+        fg = "#ffffff" if dark else pal.get("fg", "#1a1a1a")
         for name, btn in getattr(self, "_nav_buttons", {}).items():
             try:
                 if not btn.winfo_exists():
                     continue
                 btn.set_theme(dark)
-                if name == current:
-                    btn._cfg["base"] = active_bg
-                    btn._redraw()
+                btn._cfg["base"] = active_bg if name == current else normal_bg
+                btn._cfg["active"] = pal.get("field", "#ffffff")
+                btn._cfg["fg"] = fg
+                btn._redraw()
             except Exception:
                 pass
 
@@ -2139,15 +2109,18 @@ class ConverterGui:
         root_container.grid(row=0, column=0, sticky="nsew")
         self.root.columnconfigure(0, weight=1)
         self.root.rowconfigure(0, weight=1)
+        # Колонка 0 — рельс навигации, колонка 1 — рабочая область страниц.
+        root_container.columnconfigure(1, weight=1)
+        root_container.rowconfigure(1, weight=1)
 
         # Верхняя панель с заголовком и логотипом
         self._build_header(root_container)
         self.dark_check = None
+        self._build_nav(root_container)
 
-        # Вместо «вкладок» — страницы внутри одного контейнера: показывается
-        # только одна (переключение через меню «Вид»).
+        # Страницы внутри контейнера справа от рельса: показывается одна.
         self.page_container = ttk.Frame(root_container)
-        self.page_container.grid(row=1, column=0, sticky="nsew")
+        self.page_container.grid(row=1, column=1, sticky="nsew")
         root_container.rowconfigure(1, weight=1)
         self.pages: dict[str, ttk.Frame] = {}
 
@@ -2191,12 +2164,12 @@ class ConverterGui:
         self.select_file_button = RoundedButton(
             source_buttons, text="Выбрать PDF", command=self._select_pdf,
             style="Neutral", padding=(10, 5),
-        )
+            icon=ACTION_ICONS["select_pdf"])
         self.select_file_button.grid(row=0, column=0, padx=(0, 6))
         self.select_folder_button = RoundedButton(
             source_buttons, text="Выбрать папку", command=self._select_source_folder,
             style="Neutral", padding=(10, 5),
-        )
+            icon=ACTION_ICONS["select_folder"])
         self.select_folder_button.grid(row=0, column=1)
 
         self.merge_csv_check = ttk.Checkbutton(
@@ -2217,7 +2190,7 @@ class ConverterGui:
         self.select_output_button = RoundedButton(
             outer, text="Выбрать файл", command=self._select_output_file,
             style="Neutral", padding=(10, 5),
-        )
+            icon=ACTION_ICONS["select_file"])
         self.select_output_button.grid(
             row=3, column=2, sticky="ew", padx=(8, 0), pady=(0, 8)
         )
@@ -2254,28 +2227,28 @@ class ConverterGui:
         self.start_button = RoundedButton(
             actions, text="Начать конвертацию", command=self._start,
             style="Accent", padding=(16, 8),
-        )
+            icon=ACTION_ICONS["convert"])
         self.start_button.grid(row=0, column=0, padx=(0, 8))
         self.stop_button = RoundedButton(
             actions, text="Остановить", command=self._stop,
             style="Danger", padding=(14, 8),
-        )
+            icon=ACTION_ICONS["stop"])
         self.stop_button.set_enabled(False)
         self.stop_button.grid(row=0, column=1)
         self.open_folder_button = RoundedButton(
             actions, text="Перейти в папку", command=self._open_output_folder,
             style="Neutral", padding=(12, 6),
-        )
+            icon=ACTION_ICONS["open_folder"])
         self.open_folder_button.grid(row=0, column=2, sticky="w", padx=(12, 0))
         self.open_codes_button = RoundedButton(
             actions, text="Открыть код", command=self._open_codes_dialog,
             style="Info", padding=(12, 6),
-        )
+            icon=ACTION_ICONS["open_code"])
         self.open_codes_button.grid(row=0, column=3, sticky="w", padx=(12, 0))
         self.excel_button = RoundedButton(
             actions, text="Выгрузить Excel", command=self._export_excel,
             style="Warn", padding=(12, 6),
-        )
+            icon=ACTION_ICONS["excel"])
         self.excel_button.grid(row=0, column=4, sticky="w", padx=(12, 0))
         ttk.Label(actions, textvariable=self.status_var).grid(
             row=0, column=5, sticky="e", padx=(12, 0)
@@ -2329,12 +2302,12 @@ class ConverterGui:
         self.dm_pick_files_btn = RoundedButton(
             data_frame, text="Выбрать файлы", command=self._select_dm_csv,
             style="Neutral", padding=(10, 5),
-        )
+            icon=ACTION_ICONS["select_file"])
         self.dm_pick_files_btn.grid(row=0, column=2, padx=(8, 0), pady=(0, 8))
         self.dm_pick_folder_btn = RoundedButton(
             data_frame, text="Выбрать папку", command=self._select_dm_folder,
             style="Neutral", padding=(10, 5),
-        )
+            icon=ACTION_ICONS["select_folder"])
         self.dm_pick_folder_btn.grid(row=0, column=3, padx=(8, 0), pady=(0, 8))
 
         # --- Строка: группа товара ---
@@ -2501,7 +2474,7 @@ class ConverterGui:
             manual_row, text="Сгенерировать DataMatrix",
             command=self._manual_code_generate, style="Accent",
             padding=(12, 6),
-        ).grid(row=0, column=1)
+            icon=ACTION_ICONS["dm_generate"]).grid(row=0, column=1)
 
         # ===== Блок 2: Вывод =====
         output_frame = ttk.LabelFrame(left, text="Вывод", padding=(10, 6))
@@ -2518,7 +2491,8 @@ class ConverterGui:
         self.dm_pdf_entry = ttk.Entry(output_frame, textvariable=self.dm_pdf_var)
         self.dm_pdf_entry.grid(row=0, column=1, sticky="ew", pady=(0, 8))
         RoundedButton(output_frame, text="Выбрать PDF", command=self._select_dm_pdf,
-                  style="Neutral", padding=(10, 5)).grid(
+                  style="Neutral", padding=(10, 5),
+                      icon=ACTION_ICONS["select_pdf"]).grid(
             row=0, column=2, padx=(8, 0), pady=(0, 8)
         )
 
@@ -2572,7 +2546,7 @@ class ConverterGui:
         self.dm_generate_button = RoundedButton(
             dm_actions, text="Сгенерировать PDF", command=self._generate_dm_pdf,
             style="Accent", padding=(14, 6),
-        )
+            icon=ACTION_ICONS["dm_generate"])
         self.dm_generate_button.grid(row=0, column=0, padx=(0, 6), pady=2)
         self.dm_generate_tooltip = _make_tooltip(
             self.dm_generate_button, "Создать PDF с этикетками из выбранных CSV или PDF."
@@ -2580,17 +2554,17 @@ class ConverterGui:
         self.dm_preview_button = RoundedButton(
             dm_actions, text="Предпросмотр", command=self._open_full_preview,
             style="Info", padding=(12, 6),
-        )
+            icon=ACTION_ICONS["dm_preview"])
         self.dm_preview_button.grid(row=0, column=2, padx=(0, 6), pady=2)
         self.dm_print_button = RoundedButton(
             dm_actions, text="Печать", command=self._print_dm_pdf,
             style="Warn", padding=(12, 6),
-        )
+            icon=ACTION_ICONS["dm_print"])
         self.dm_print_button.grid(row=0, column=3, padx=(0, 6), pady=2)
         self.dm_textlabel_button = RoundedButton(
             dm_actions, text="Этикетка без DataMatrix", command=self._dm_generate_text_label,
             style="Neutral", padding=(12, 6),
-        )
+            icon=ACTION_ICONS["dm_plain"])
         self.dm_textlabel_button.grid(row=0, column=4, padx=(0, 6), pady=2)
         self.dm_textlabel_tooltip = _make_tooltip(
             self.dm_textlabel_button,
@@ -2600,39 +2574,39 @@ class ConverterGui:
         self.dm_exportpng_button = RoundedButton(
             dm_actions, text="Экспорт PNG", command=self._export_dm_png,
             style="Warn", padding=(12, 6),
-        )
+            icon=ACTION_ICONS["png"])
         self.dm_exportpng_button.grid(row=1, column=0, padx=(0, 6), pady=2)
         self.dm_openpdf_button = RoundedButton(
             dm_actions, text="Открыть PDF", command=self._open_dm_pdf,
             style="Neutral", padding=(12, 6),
-        )
+            icon=ACTION_ICONS["open_pdf"])
         self.dm_openpdf_button.grid(row=1, column=2, padx=(0, 6), pady=2)
         self.dm_openfolder_button = RoundedButton(
             dm_actions, text="Открыть папку", command=self._open_dm_output_folder,
             style="Neutral", padding=(12, 6),
-        )
+            icon=ACTION_ICONS["open_folder"])
         self.dm_openfolder_button.grid(row=1, column=3, padx=(0, 6), pady=2)
         self.dm_checkcodes_button = RoundedButton(
             dm_actions, text="Проверить коды", command=self._check_dm_codes,
             style="Info", padding=(12, 6),
-        )
+            icon=ACTION_ICONS["dm_check"])
         self.dm_checkcodes_button.grid(row=1, column=4, padx=(0, 6), pady=2)
         self.dm_batchreport_button = RoundedButton(
             dm_actions, text="Отчёт о партии", command=self._export_batch_report,
             style="Neutral", padding=(12, 6),
-        )
+            icon=ACTION_ICONS["dm_report"])
         self.dm_batchreport_button.grid(row=1, column=5, padx=(0, 6), pady=2)
 
         self.dm_help_button = RoundedButton(
             dm_actions, text="Что делают кнопки?", command=self._show_dm_help,
             style="Neutral", padding=(12, 6),
-        )
+            icon=ACTION_ICONS["help"])
         self.dm_help_button.grid(row=0, column=5, padx=(0, 6), pady=2)
 
         self.dm_clear_button = RoundedButton(
             dm_actions, text="Очистить поля", command=self._clear_input_fields,
             style="Neutral", padding=(12, 6),
-        )
+            icon=ACTION_ICONS["dm_clear"])
         self.dm_clear_button.grid(row=0, column=6, padx=(0, 6), pady=2)
 
         # короткие подсказки при наведении на каждую кнопку
@@ -2682,12 +2656,12 @@ class ConverterGui:
         self.dm_save_profile_button = RoundedButton(
             profile_row, text="Сохранить шаблон", command=self._save_profile_dialog,
             style="Info", padding=(10, 5),
-        )
+            icon=ACTION_ICONS["template_save"])
         self.dm_save_profile_button.grid(row=0, column=2, padx=(0, 6))
         self.dm_load_profile_button = RoundedButton(
             profile_row, text="Загрузить шаблон", command=self._load_profile_dialog,
             style="Neutral", padding=(10, 5),
-        )
+            icon=ACTION_ICONS["template_load"])
         self.dm_load_profile_button.grid(row=0, column=3)
         self._refresh_profiles_combo()
 
@@ -2749,7 +2723,8 @@ class ConverterGui:
         self.quick_code_text.bind("<KeyRelease>", self._on_quick_code_change)
         self.quick_code_text.bind("<Control-Return>", self._quick_generate)
         RoundedButton(qrow, text="Проверить", command=self._quick_generate,
-                   style="Accent", padding=(12, 6)).grid(
+                   style="Accent", padding=(12, 6),
+                       icon=ACTION_ICONS["quick_check"]).grid(
             row=2, column=0, sticky="w", padx=(0, 6), pady=(6, 0))
         # Enter запускает проверку/генерацию — так работают сканеры штрихкодов
         self.quick_code_text.bind("<Return>", self._quick_generate)
@@ -2778,15 +2753,15 @@ class ConverterGui:
         RoundedButton(
             tab7, text="Очистить список", command=self._scanner_clear,
             style="Neutral", padding=(10, 5),
-        ).grid(row=1, column=0, sticky="w", pady=(0, 6))
+            icon=ACTION_ICONS["scanner_clear"]).grid(row=1, column=0, sticky="w", pady=(0, 6))
         RoundedButton(
             tab7, text="Сохранить в CSV…", command=self._scanner_save_csv,
             style="Accent", padding=(10, 5),
-        ).grid(row=1, column=1, sticky="w", pady=(0, 6), padx=(8, 0))
+            icon=ACTION_ICONS["csv"]).grid(row=1, column=1, sticky="w", pady=(0, 6), padx=(8, 0))
         RoundedButton(
             tab7, text="Экспорт в Excel…", command=self._scanner_export_xlsx,
             style="Info", padding=(10, 5),
-        ).grid(row=1, column=2, sticky="w", pady=(0, 6), padx=(8, 0))
+            icon=ACTION_ICONS["excel"]).grid(row=1, column=2, sticky="w", pady=(0, 6), padx=(8, 0))
 
         self.scanner_log = scrolledtext.ScrolledText(
             tab7, height=12, wrap="none", state="disabled",
@@ -2846,7 +2821,7 @@ class ConverterGui:
         RoundedButton(
             conv_frame, text="Выбрать файл", command=self._conv_select_file,
             style="Neutral", padding=(10, 5),
-        ).grid(row=0, column=2, padx=(8, 0), pady=(0, 6))
+            icon=ACTION_ICONS["select_file"]).grid(row=0, column=2, padx=(8, 0), pady=(0, 6))
 
         ttk.Label(conv_frame, text="Из формата:").grid(
             row=1, column=0, sticky="e", padx=(0, 8), pady=(0, 6))
@@ -2869,7 +2844,7 @@ class ConverterGui:
         RoundedButton(
             conv_frame, text="Конвертировать", command=self._conv_convert,
             style="Accent", padding=(12, 6),
-        ).grid(row=2, column=2, padx=(8, 0), pady=(0, 6))
+            icon=ACTION_ICONS["converter"]).grid(row=2, column=2, padx=(8, 0), pady=(0, 6))
 
         ttk.Label(
             conv_frame,
@@ -2880,7 +2855,7 @@ class ConverterGui:
         RoundedButton(
             conv_frame, text="Открыть папку", command=self._conv_open_folder,
             style="Neutral", padding=(10, 5),
-        ).grid(row=3, column=2, padx=(8, 0), pady=(6, 0))
+            icon=ACTION_ICONS["open_folder"]).grid(row=3, column=2, padx=(8, 0), pady=(6, 0))
 
 # --- Блок: пакетная конвертация папки (все файлы исходного формата) ---
         ttk.Separator(conv_frame).grid(row=4, column=0, columnspan=3,
@@ -2894,7 +2869,7 @@ class ConverterGui:
         RoundedButton(
             conv_frame, text="Выбрать папку", command=self._conv_select_folder,
             style="Neutral", padding=(10, 5),
-        ).grid(row=5, column=2, padx=(8, 0), pady=(0, 6))
+            icon=ACTION_ICONS["select_folder"]).grid(row=5, column=2, padx=(8, 0), pady=(0, 6))
         self.conv_folder_status = ttk.Label(
             conv_frame, text="", foreground="#666",
         )
@@ -2902,7 +2877,7 @@ class ConverterGui:
         RoundedButton(
             conv_frame, text="Конвертировать папку",
             command=self._conv_folder_convert, style="Accent", padding=(12, 6),
-        ).grid(row=7, column=1, sticky="w", pady=(6, 0))
+            icon=ACTION_ICONS["converter"]).grid(row=7, column=1, sticky="w", pady=(6, 0))
         ttk.Label(
             conv_frame,
             text="Все файлы выбранного исходного формата в этой папке будут\n"
@@ -3060,19 +3035,23 @@ class ConverterGui:
         btn_row.grid(row=2, column=0, sticky="w")
         self.et_preview_btn = RoundedButton(
             btn_row, text="Открыть в окне", command=self._et_open_preview_window,
-            style="Neutral", padding=(12, 6))
+            style="Neutral", padding=(12, 6),
+                icon=ACTION_ICONS["label_window"])
         self.et_preview_btn.grid(row=0, column=0, padx=(0, 8))
         self.et_print_btn = RoundedButton(
             btn_row, text="Печать", command=self._et_print,
-            style="Accent", padding=(12, 6))
+            style="Accent", padding=(12, 6),
+                icon=ACTION_ICONS["dm_print"])
         self.et_print_btn.grid(row=0, column=1, padx=(0, 8))
         self.et_save_pdf_btn = RoundedButton(
             btn_row, text="Сохранить PDF", command=self._et_save_pdf,
-            style="Info", padding=(12, 6))
+            style="Info", padding=(12, 6),
+                icon=ACTION_ICONS["label_pdf"])
         self.et_save_pdf_btn.grid(row=0, column=2, padx=(0, 8))
         self.et_open_folder_btn = RoundedButton(
             btn_row, text="Открыть папку", command=self._et_open_folder,
-            style="Neutral", padding=(12, 6))
+            style="Neutral", padding=(12, 6),
+                icon=ACTION_ICONS["open_folder"])
         self.et_open_folder_btn.grid(row=0, column=3, padx=(0, 8))
         ttk.Label(
             et_left, textvariable=self.et_status_var, foreground="#555555",
@@ -3192,7 +3171,7 @@ class ConverterGui:
         RoundedButton(
             log_btns, text="Очистить журнал",
             command=self._clear_global_log, style="Neutral", padding=(10, 5),
-        ).pack(side="left")
+            icon=ACTION_ICONS["journal_clear"]).pack(side="left")
         ttk.Label(
             log_btns, text="Двойной клик по строке — подробности кода (если это код маркировки)."
         ).pack(side="left", padx=12)
@@ -5203,11 +5182,11 @@ class ConverterGui:
             btn_row, text="Обновить предпросмотр",
             command=lambda: self._render_full_preview(),
             style="Info", padding=(12, 6),
-        ).pack(side="left")
+            icon=ACTION_ICONS["refresh"]).pack(side="left")
         RoundedButton(
             btn_row, text="Закрыть", command=lambda: self._close_preview(),
             style="Neutral", padding=(12, 6),
-        ).pack(side="right")
+            icon=ACTION_ICONS["close"]).pack(side="right")
 
         self._preview_win = win
         win.update_idletasks()
@@ -8022,13 +8001,6 @@ class ConverterGui:
             self.recent_files = [p for p in saved_recent
                                  if isinstance(p, str) and p]
         try:
-            saved_quick = data.get("quick_actions")
-            if isinstance(saved_quick, list):
-                self._quick_keys = [k for k in saved_quick
-                                    if isinstance(k, str) and k]
-        except Exception:
-            pass
-        try:
             self.dark_var.set(bool(data.get("dark_mode", False)))
         except Exception:
             pass
@@ -8036,7 +8008,10 @@ class ConverterGui:
             saved_theme = data.get("theme")
             if saved_theme in DESIGN_THEMES:
                 self.theme_key = saved_theme
-                self.dark_var.set(bool(DESIGN_THEMES[saved_theme].get("dark", False)))
+                # Тёмный режим восстанавливаем из dark_mode: тема лишь может
+                # требовать его сама, а не сбрасывать выбор пользователя.
+                if DESIGN_THEMES[saved_theme].get("dark"):
+                    self.dark_var.set(True)
         except Exception:
             pass
         try:
@@ -8198,7 +8173,6 @@ class ConverterGui:
             "pending_update_url": getattr(self, "_pending_update_url", "") or "",
             "recent_loaded": list(self.recent_loaded),
             "recent_generated": list(self.recent_generated),
-            "quick_actions": list(getattr(self, "_quick_keys", [])),
         }
         try:
             with open(cfg, "w", encoding="utf-8") as fh:
@@ -8479,7 +8453,7 @@ class ConverterGui:
         RoundedButton(
             win, text="Закрыть", command=win.destroy,
             style="Neutral", padding=(12, 6),
-        ).pack(pady=(0, 10))
+            icon=ACTION_ICONS["close"]).pack(pady=(0, 10))
         win.update_idletasks()
         _center_window_over(win, self.root)
 
@@ -9177,3 +9151,4 @@ def run_gui() -> None:
     global _APP_INSTANCE
     _APP_INSTANCE = app
     root.mainloop()
+

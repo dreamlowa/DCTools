@@ -17,7 +17,8 @@ tmp_ret = collect_all('pymupdf')
 datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 tmp_ret = collect_all('zxingcpp')
 datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
-for _mod in ('tkinterdnd2', 'openpyxl', 'docx', 'markdown'):
+for _mod in ('tkinterdnd2', 'openpyxl', 'docx', 'markdown',
+             'sv_ttk', 'tkinter_icons', 'tkinter_icons_bs'):
     try:
         tmp_ret = collect_all(_mod)
     except Exception:
