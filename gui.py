@@ -8694,8 +8694,8 @@ class ConverterGui:
 
         win = tk.Toplevel(self.root)
         self._add_dialog_logo(win)
-        win.title("Сообщить об ошибке (MAX)")
-        win.geometry("660x700")
+        win.title("Сообщить об ошибке")
+        win.geometry("820x640")
         win.transient(self.root)
         frame = ttk.Frame(win, padding=12)
         frame.pack(fill="both", expand=True)
@@ -8721,25 +8721,48 @@ class ConverterGui:
         desc = tk.Text(frame, height=9, wrap="word")
         desc.grid(row=1, column=1, sticky="ew", pady=(8, 0))
 
-        ttk.Label(frame, text="Контакт:").grid(
-            row=2, column=0, sticky="e", padx=(0, 8), pady=(8, 0)
+        ttk.Label(frame, text="Связаться со мной\n(необязательно):").grid(
+            row=2, column=0, sticky="ne", padx=(0, 8), pady=(8, 0)
         )
-        contact_var = tk.StringVar()
-        ttk.Entry(frame, textvariable=contact_var).grid(
-            row=2, column=1, sticky="ew", pady=(8, 0)
-        )
+        contact_row = ttk.Frame(frame)
+        contact_row.grid(row=2, column=1, columnspan=2, sticky="ew", pady=(8, 0))
+        ttk.Label(contact_row, text="Имя:").grid(row=0, column=0, padx=(0, 6))
+        contact_name_var = tk.StringVar()
+        ttk.Entry(contact_row, textvariable=contact_name_var, width=18).grid(
+            row=0, column=1, sticky="ew")
+        ttk.Label(contact_row, text="Телефон или почта:").grid(
+            row=0, column=2, padx=(10, 6))
+        contact_info_var = tk.StringVar()
+        ttk.Entry(contact_row, textvariable=contact_info_var).grid(
+            row=0, column=3, sticky="ew")
+        contact_row.columnconfigure(1, weight=1)
+        contact_row.columnconfigure(3, weight=1)
+
+        def contact_text() -> str:
+            name = contact_name_var.get().strip()
+            info = contact_info_var.get().strip()
+            if name and info:
+                return f"{name} — {info}"
+            return name or info
 
         ttk.Label(frame, text="Вложения:").grid(
             row=3, column=0, sticky="ne", padx=(0, 8), pady=(8, 0)
         )
         files_frame = ttk.Frame(frame)
-        files_frame.grid(row=3, column=1, sticky="ew", pady=(8, 0))
-        files_list = tk.Listbox(files_frame, height=4)
-        files_list.pack(side="left", fill="both", expand=True)
+        files_frame.grid(row=3, column=1, columnspan=2, sticky="ew", pady=(8, 0))
+        files_frame.columnconfigure(0, weight=1)
+        files_list = tk.Listbox(
+            files_frame, height=3, relief="flat", borderwidth=0,
+            highlightthickness=0, activestyle="none")
+        files_list.grid(row=0, column=0, sticky="ew")
         attachments: list[Path] = []
 
         def refresh_files() -> None:
             files_list.delete(0, "end")
+            if not attachments:
+                files_list.insert(
+                    "end", "  файлов нет — нажмите «Прикрепить файл» или Ctrl+V")
+                return
             for path in attachments:
                 kind = "картинка" if feedback.attachment_kind(path) == "image" else "файл"
                 size_mb = path.stat().st_size / (1024 * 1024)
@@ -8798,67 +8821,27 @@ class ConverterGui:
         desc.bind("<Control-v>", on_ctrl_v)
         win.bind("<Control-v>", on_ctrl_v)
 
-        self._rbtn(files_frame, text="Добавить…", command=add_files,
+        files_buttons = ttk.Frame(files_frame)
+        files_buttons.grid(row=1, column=0, sticky="w", pady=(6, 0))
+        self._rbtn(files_buttons, text="Прикрепить файл", command=add_files,
+                   style="Neutral", padding=(10, 5)).pack(side="left")
+        self._rbtn(files_buttons, text="Вставить скриншот", command=paste_clipboard,
                    style="Neutral", padding=(10, 5)).pack(side="left", padx=(6, 0))
-        self._rbtn(files_frame, text="Убрать", command=remove_file,
+        self._rbtn(files_buttons, text="Убрать", command=remove_file,
                    style="Neutral", padding=(10, 5)).pack(side="left", padx=(6, 0))
-        self._rbtn(files_frame, text="Вставить (Ctrl+V)", command=paste_clipboard,
-                   style="Neutral", padding=(10, 5)).pack(side="left", padx=(6, 0))
+        refresh_files()
 
         ttk.Label(
             frame,
-            text="Сообщение будет отправлено в мессенджер MAX (бот DC Tools).\n"
-                 "Лимиты MAX: изображения до 50 МБ, документы до 4 ГБ, "
-                 "не больше 12 вложений. Токен и ID выдаёт бот MAX.",
+            text="Отчёт уйдёт в MAX боту DC Tools — настраивать ничего не нужно.\n"
+                 "Скриншот из буфера добавляется по Ctrl+V. Лимиты MAX: "
+                 "изображения до 50 МБ, документы до 4 ГБ, до 12 вложений.",
             foreground="#666666", wraplength=560, justify="left",
         ).grid(row=4, column=0, columnspan=2, sticky="w", pady=(6, 0))
 
-        ttk.Label(frame, text="Токен бота MAX (если не встроен):").grid(
-            row=5, column=0, sticky="e", padx=(0, 8), pady=(8, 0)
-        )
-        ttk.Entry(frame, textvariable=self.max_token_var, show="*").grid(
-            row=5, column=1, sticky="ew", pady=(8, 0)
-        )
-
-        def fetch_id() -> None:
-            """Ждёт /start от пользователя и подставляет его user_id."""
-            token = feedback.effective_token(self.max_token_var.get())
-            if not token:
-                messagebox.showerror("MAX", "Сначала вставьте токен бота.", parent=win)
-                return
-            self._feedback_status_var.set("Отправьте /start боту в MAX…")
-            self._feedback_id_button.configure(state="disabled")
-
-            def work() -> None:
-                try:
-                    user_id = feedback.wait_for_user_id(
-                        token, timeout=120,
-                        progress=lambda message: self.events.put(
-                            ("feedback_status", message)))
-                    self.events.put(("feedback_user_id", user_id))
-                except Exception as exc:
-                    self.events.put(("feedback_error", str(exc)))
-                finally:
-                    self.events.put(("feedback_id_done", None))
-
-            threading.Thread(target=work, daemon=True).start()
-
-        ttk.Label(frame, text="ID получателя:").grid(
-            row=6, column=0, sticky="e", padx=(0, 8), pady=(4, 0)
-        )
-        id_row = ttk.Frame(frame)
-        id_row.grid(row=6, column=1, sticky="ew", pady=(4, 0))
-        id_row.columnconfigure(0, weight=1)
-        ttk.Entry(id_row, textvariable=self.max_user_id_var).grid(
-            row=0, column=0, sticky="ew"
-        )
-        self._feedback_id_button = self._rbtn(
-            id_row, text="Получить ID", command=fetch_id,
-            style="Info", padding=(10, 5))
-        self._feedback_id_button.grid(row=0, column=1, padx=(6, 0))
 
         self._feedback_status_var = tk.StringVar(
-            value="Готово к отправке — сообщение уйдёт в MAX")
+            value="Проверьте отчёт и нажмите «Отправить»")
         ttk.Label(
             frame, textvariable=self._feedback_status_var,
             foreground="#666666", wraplength=560, justify="left",
@@ -8875,11 +8858,11 @@ class ConverterGui:
                 return
             self._save_config()
             report = feedback.build_report(
-                topic_var.get(), text_body, contact_var.get(), APP_VERSION
+                topic_var.get(), text_body, contact_text(), APP_VERSION
             )
             paths = list(attachments)
             token = feedback.effective_token(self.max_token_var.get())
-            user_id = self.max_user_id_var.get().strip()
+            user_id = feedback.effective_user_id(self.max_user_id_var.get())
             server_url = self.feedback_server_url_var.get().strip()
             if server_url:
                 # Приоритет — сервер отчётности: токен MAX остаётся на сервере.
@@ -8935,22 +8918,6 @@ class ConverterGui:
 
             threading.Thread(target=work, daemon=True).start()
 
-        def check() -> None:
-            """Проверяет токен бота отдельным запросом GET /me."""
-            token = feedback.effective_token(self.max_token_var.get())
-            self._feedback_status_var.set("Проверка подключения к MAX…")
-            self._feedback_check_button.configure(state="disabled")
-
-            def work() -> None:
-                try:
-                    name = feedback.check_token(token)
-                    self.events.put(("feedback_check_ok", name))
-                except Exception as exc:
-                    self.events.put(("feedback_error", str(exc)))
-                finally:
-                    self.events.put(("feedback_check_done", None))
-
-            threading.Thread(target=work, daemon=True).start()
 
         btn_row = ttk.Frame(frame)
         btn_row.grid(row=8, column=0, columnspan=2, sticky="ew", pady=(10, 0))
@@ -8963,7 +8930,7 @@ class ConverterGui:
                 messagebox.showerror("Сообщить об ошибке", "Опишите проблему.", parent=win)
                 return None
             return feedback.build_report(
-                topic_var.get(), body, contact_var.get(), APP_VERSION)
+                topic_var.get(), body, contact_text(), APP_VERSION)
 
         def save_zip() -> None:
             text_body = build_text()
@@ -9011,31 +8978,23 @@ class ConverterGui:
                    style="Neutral", padding=(12, 6)).pack(
             side="right", padx=(0, 8)
         )
-        self._feedback_check_button = self._rbtn(
-            btn_row, text="Проверить подключение", command=check,
-            style="Info", padding=(12, 6))
-        self._feedback_check_button.pack(side="left")
         self._rbtn(
-            btn_row, text="Сервер отчётов…",
-            command=lambda: self._feedback_server_settings(win),
+            alt_row, text="В файл…", command=save_zip,
+            style="Neutral", padding=(12, 6),
+        ).pack(side="left")
+        self._rbtn(
+            alt_row, text="Письмом…", command=make_email,
             style="Neutral", padding=(12, 6),
         ).pack(side="left", padx=(8, 0))
         self._rbtn(
-            btn_row, text="Открыть GitHub",
+            alt_row, text="GitHub",
             command=lambda: self._open_github_issue(
                 "bug" if topic_var.get() == "Ошибка" else "feature"),
             style="Neutral", padding=(12, 6),
         ).pack(side="left", padx=(8, 0))
         self._rbtn(
-            btn_row, text="MAX", command=self._open_max,
-            style="Info", padding=(10, 6),
-        ).pack(side="left", padx=(8, 0))
-        self._rbtn(
-            alt_row, text="Сохранить отчёт…", command=save_zip,
-            style="Neutral", padding=(12, 6),
-        ).pack(side="left")
-        self._rbtn(
-            alt_row, text="Письмо…", command=make_email,
+            alt_row, text="Сервер…",
+            command=lambda: self._feedback_server_settings(win),
             style="Neutral", padding=(12, 6),
         ).pack(side="left", padx=(8, 0))
         self._theme_dialog(win)

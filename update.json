@@ -1,5 +1,5 @@
 {
-  "version": "1.9.59",
-  "url": "https://github.com/dreamlowa/DMTools/releases/download/v1.9.59/DCTools.exe",
-  "notes": "Отчёты об ошибке уходят в MAX без настройки: токен бота встроен в сборку. Достаточно описать проблему и нажать «Отправить»."
+  "version": "1.9.61",
+  "url": "https://github.com/dreamlowa/DMTools/releases/download/v1.9.61/DCTools.exe",
+  "notes": "Форма «Сообщить об ошибке» переделана: убраны поля токена и ID (они встроены), аккуратный список вложений без рамки, поля «Имя» и «Телефон или почта», понятные кнопки."
 }
