@@ -1,5 +1,5 @@
 {
-  "version": "1.9.54",
-  "url": "https://github.com/dreamlowa/DMTools/releases/download/v1.9.54/DCTools.exe",
-  "notes": "Исправлены белые плашки на подписях и полях в темах ttkbootstrap. Для тёмных тем переключатель «Тёмная тема» заблокирован. В «Справке» появился пункт «Скачать установщик»."
+  "version": "1.9.55",
+  "url": "https://github.com/dreamlowa/DMTools/releases/download/v1.9.55/DCTools.exe",
+  "notes": "В форме «Сообщить об ошибке» работает Ctrl+V: скриншот из буфера прикрепляется вложением. Если токен MAX не задан, отчёт можно отправить через GitHub."
 }

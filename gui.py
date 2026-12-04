@@ -154,6 +154,35 @@ for _tb_name, _tb_def in _TB_THEMES.items():
 DEFAULT_THEME_KEY = "sunvalley"
 
 
+def clipboard_attachments() -> list[Path]:
+    """Вложения из буфера обмена: скопированные файлы или скриншот.
+
+    Скриншот сохраняется в %TEMP%\\dctools_feedback как PNG и возвращается
+    путём к файлу — его можно приложить к сообщению об ошибке.
+    """
+    try:
+        from PIL import ImageGrab
+
+        data = ImageGrab.grabclipboard()
+    except Exception:
+        return []
+    if data is None:
+        return []
+    if isinstance(data, list):
+        return [Path(item) for item in data if Path(item).is_file()]
+    import tempfile
+    import time as _time
+
+    out_dir = Path(tempfile.gettempdir()) / "dctools_feedback"
+    try:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        path = out_dir / f"skrin_{_time.strftime('%Y%m%d_%H%M%S')}.png"
+        data.save(path)
+    except Exception:
+        return []
+    return [path]
+
+
 def _theme(key: str) -> dict:
     """Возвращает палитру темы (если ключа нет — стандартная светлая)."""
     return DESIGN_THEMES.get(key, DESIGN_THEMES[DEFAULT_THEME_KEY])
@@ -8681,9 +8710,42 @@ class ConverterGui:
                 attachments.pop(selection[0])
                 refresh_files()
 
+        def paste_clipboard() -> None:
+            """Добавляет вложение из буфера обмена: скриншот или копии файлов."""
+            paths = clipboard_attachments()
+            if not paths:
+                messagebox.showinfo(
+                    "Вставить из буфера",
+                    "В буфере обмена нет картинки или файлов.\n"
+                    "Скопируйте скриншот (Win+Shift+S, затем Ctrl+C) и снова Ctrl+V.",
+                    parent=win,
+                )
+                return
+            added = 0
+            for path in paths:
+                if path not in attachments:
+                    attachments.append(path)
+                    added += 1
+            refresh_files()
+            if added:
+                self._feedback_status_var.set(
+                    f"Добавлено из буфера: {added}. Проверьте список вложений.")
+
+        def on_ctrl_v(_event=None):
+            """Ctrl+V: картинка/файлы из буфера идут во вложения, текст — в поле."""
+            if not clipboard_attachments():
+                return None
+            paste_clipboard()
+            return "break"
+
+        desc.bind("<Control-v>", on_ctrl_v)
+        win.bind("<Control-v>", on_ctrl_v)
+
         self._rbtn(files_frame, text="Добавить…", command=add_files,
                    style="Neutral", padding=(10, 5)).pack(side="left", padx=(6, 0))
         self._rbtn(files_frame, text="Убрать", command=remove_file,
+                   style="Neutral", padding=(10, 5)).pack(side="left", padx=(6, 0))
+        self._rbtn(files_frame, text="Вставить (Ctrl+V)", command=paste_clipboard,
                    style="Neutral", padding=(10, 5)).pack(side="left", padx=(6, 0))
 
         ttk.Label(
@@ -8761,6 +8823,23 @@ class ConverterGui:
             paths = list(attachments)
             token = self.max_token_var.get().strip()
             user_id = self.max_user_id_var.get().strip()
+            if not token:
+                # Без токена MAX отправка невозможна — предлагаем GitHub,
+                # чтобы отчёт с описанием всё равно не потерялся.
+                body = report
+                if paths:
+                    body += "\n\nВложения: " + ", ".join(p.name for p in paths)
+                if messagebox.askyesno(
+                        "Сообщить об ошибке",
+                        "Токен бота MAX не задан, отправить в MAX не получится.\n"
+                        "Открыть создание issue на GitHub с этим отчётом?",
+                        parent=win):
+                    import urllib.parse
+                    import webbrowser as _wb
+                    title = f"[{topic_var.get()}] {text_body.splitlines()[0][:80]}"
+                    _wb.open("https://github.com/dreamlowa/DMTools/issues/new?"
+                             + urllib.parse.urlencode({"title": title, "body": body}))
+                return
             send_button.configure(state="disabled")
             self._feedback_status_var.set("Отправка…")
 
