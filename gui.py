@@ -4862,6 +4862,13 @@ class ConverterGui:
         предпросмотры (dm_live_canvas, et_preview_canvas, quick_preview_canvas)
         пересчитываются и перерисовываются — это выглядит как «пересборка
         приложения» при переключении вкладок.
+
+        Чтобы окно не «дёргалось» при переключении:
+        - не вызываем tkraise(): при единственном видимом фрейме он не нужен
+          и лишь шлёт лишние <Configure> всем дочерним виджетам;
+        - между grid_remove старой и grid новой страницы не даём Tk
+          перерисоваться (см. update_idletasks после перестановки), чтобы
+          окно не меняло размер на мгновение.
         """
         if not hasattr(self, "pages"):
             return
@@ -4875,9 +4882,15 @@ class ConverterGui:
             if old is not None and old is not page:
                 old.grid_remove()
             page.grid(row=0, column=0, sticky="nsew")
-            page.tkraise()
+            # единственная видимая страница — tkraise() не нужен и вызывает
+            # пересборку всего содержимого (лишние <Configure>, «прыжки»)
             self._current_page = tab_text
             self._refresh_nav_active()
+            # даём Tk один раз пересчитать геометрию новым содержимым
+            try:
+                self.root.update_idletasks()
+            except Exception:
+                pass
             # Живые предпросмотры при скрытой странице пропускались — теперь
             # страница видна, догоняем их, чтобы канвас показал актуальное.
             if tab_text == "Этикетки DataMatrix":

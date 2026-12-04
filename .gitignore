@@ -9,6 +9,10 @@ __pycache__/
 .gigatool/
 DCTools_log.txt
 PDFDataMatrixToCSV_log.txt
+DCTools_config.key
+DCTools_config.json
+DCTools_config.backup.*.json
+PDFDataMatrixToCSV_config.backup.*.json
 tcltk/
 updater_helper.spec
 signing/

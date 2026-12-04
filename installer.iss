@@ -2,7 +2,7 @@
 ; Компиляция: ISCC.exe installer.iss
 
 #define AppName "DC Tools"
-#define  AppVersion "1.9.69"
+#define  AppVersion "1.9.70"
 #define AppExe "DCTools.exe"
 
 [Setup]
@@ -190,6 +190,7 @@ end;
 procedure RefreshShortcuts();
 var
   ExePath: String;
+  IconPath: String;
   LnkPath: String;
   Dirs: array of String;
   i: Integer;
@@ -200,6 +201,11 @@ begin
   ExePath := ExpandConstant('{app}\{#AppExe}');
   if not FileExists(ExePath) then
     Exit;
+  // иконка ярлыка — отдельный мультиразмерный ICO (чёткий на любом размере),
+  // а не растровая иконка из EXE
+  IconPath := ExpandConstant('{app}\centrdelfin.ico');
+  if not FileExists(IconPath) then
+    IconPath := ExePath;
 
   UserDesktop := ExpandConstant('{userdesktop}');
   PublicDesktop := ExpandConstant('{commondesktop}');
@@ -219,7 +225,7 @@ begin
     if FileExists(LnkPath) then
     begin
       DeleteFile(LnkPath);
-      CreateShellLink(LnkPath, '{#AppName}', ExePath, '', '', ExePath, 0, SW_SHOWNORMAL);
+      CreateShellLink(LnkPath, '{#AppName}', ExePath, '', '', IconPath, 0, SW_SHOWNORMAL);
     end;
   end;
 
@@ -228,7 +234,7 @@ begin
   if FileExists(LnkPath) then
   begin
     DeleteFile(LnkPath);
-    CreateShellLink(LnkPath, '{#AppName}', ExePath, '', '', ExePath, 0, SW_SHOWNORMAL);
+    CreateShellLink(LnkPath, '{#AppName}', ExePath, '', '', IconPath, 0, SW_SHOWNORMAL);
   end;
 end;
 
