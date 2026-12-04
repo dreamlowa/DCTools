@@ -389,6 +389,14 @@ def _centered_message(root, kind: str, title: str, message: str,
     win.title(title)
     win.transient(root)
     win.resizable(False, False)
+    # Логотип DC Tools в заголовке модального окна (слева сверху).
+    try:
+        _base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+        _ico = _base / "centrdelfin.ico"
+        if _ico.is_file():
+            win.iconbitmap(str(_ico))
+    except Exception:
+        pass
     icon, color = {
         "info": ("ℹ", "#2b6cb0"),
         "warning": ("⚠", "#b7791f"),
@@ -824,6 +832,8 @@ class ConverterGui:
         view_menu = tk.Menu(menubar, tearoff=0)
         view_menu.add_checkbutton(label="Тёмная тема", variable=self.dark_var,
                                   command=self._apply_theme)
+        self._view_menu = view_menu
+        self._dark_toggle_index = view_menu.index("end")
         view_menu.add_separator()
         # Вместо отдельного подменю «Тема» — подпись-заголовок и список тем
         # сразу в меню «Вид»: так до них один клик, а не два.
@@ -844,6 +854,10 @@ class ConverterGui:
             command=lambda: self._open_feedback_dialog("Предложение"),
         )
         help_menu.add_separator()
+        help_menu.add_command(
+            label="Скачать установщик…",
+            command=self._download_installer,
+        )
         help_menu.add_command(label="О программе", command=self._show_about)
         menubar.add_cascade(label="Справка", menu=help_menu)
         menubar.add_command(label="MAX", command=self._open_max)
@@ -942,6 +956,25 @@ class ConverterGui:
             "\n"
             "v1.0.0 — первая версия: PDF → CSV, этикетки с DataMatrix.\n"
         )
+
+    def _download_installer(self) -> None:
+        """Пункт «Справка → Скачать установщик…»: открывает загрузку setup.exe.
+
+        Ссылка ведёт на ассет dctools_setup.exe в последнем релизе GitHub,
+        поэтому всегда отдаёт актуальную версию установщика.
+        """
+        url = ("https://github.com/dreamlowa/DMTools/releases/latest/download/"
+               "dctools_setup.exe")
+        try:
+            webbrowser.open(url)
+        except Exception:
+            try:
+                messagebox.showerror(
+                    "Загрузка установщика",
+                    f"Не удалось открыть браузер. Скачайте вручную:\n{url}",
+                )
+            except Exception:
+                pass
 
     def _check_updates_manual(self) -> None:
         """Пункт меню: проверить наличие новой версии и, если есть, обновить."""
@@ -1622,20 +1655,23 @@ class ConverterGui:
         radius = pal.get("radius", 6)
         self._current_palette = pal
 
-        tb_name = pal.get("tb")
-        if tb_name and _tb is not None:
-            # Оформление ttkbootstrap: ttk-виджеты рисует выбранная тема
-            # (cosmo, darkly, minty и т.д.), палитра — для tk/Canvas-элементов.
+        # Темы ttkbootstrap: берём из них только палитру, а контролы рисуем
+        # проверенным clam-стилем — иначе часть подписей и полей остаётся с
+        # фоном предыдущей темы (белые плашки на тёмном фоне).
+        tb_only_dark = bool(pal.get("tb") and pal.get("dark"))
+        if pal.get("tb"):
+            self.dark_var.set(bool(pal.get("dark")))
+            dark = bool(pal.get("dark"))
+            border = "#3a3a3a" if dark else "#c0c0c0"
+        # Тема только с тёмным скином — переключатель «Тёмная тема» неактивен.
+        _view = getattr(self, "_view_menu", None)
+        if _view is not None:
             try:
-                _tb.Style(theme=tb_name)
+                _view.entryconfigure(getattr(self, "_dark_toggle_index", 0),
+                                     state="disabled" if tb_only_dark else "normal")
             except Exception:
                 pass
-            style = ttk.Style(self.root)
-            style.configure(
-                "Error.TLabel", background=bg,
-                foreground="#ff8080" if pal.get("dark") else "#c42b1c",
-            )
-        elif self.theme_key == "sunvalley" and sv_ttk is not None:
+        if self.theme_key == "sunvalley" and sv_ttk is not None:
             # Windows 11: кнопки, поля, вкладки и скроллбары — родные sv-ttk;
             # свои стили действий не трогаем (Accent.TButton у sv-ttk уже
             # акцентный), красим только подпись ошибки валидации.
