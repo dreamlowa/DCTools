@@ -35,6 +35,30 @@ RATE_WINDOW = 3600
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".tif", ".tiff"}
 
 _hits: dict[str, list[float]] = {}
+_HITS_MAX_KEYS = 10000  # защита от неограниченного роста словаря при спаме
+
+
+def _rate_check(ip: str) -> bool:
+    """True, если запрос входит в лимит RATE_LIMIT/RATE_WINDOW.
+
+    Чистит старые записи и ограничивает общий размер словаря, чтобы
+    спам/сканирование не приводили к неограниченному росту памяти.
+    """
+    now = time.time()
+    if len(_hits) > _HITS_MAX_KEYS:
+        # если словарь разросся — сбрасываем целиком (простое и безопасное
+        # решение против исчерпания памяти)
+        _hits.clear()
+    hits = [t for t in _hits.get(ip, []) if now - t < RATE_WINDOW]
+    if len(hits) >= RATE_LIMIT:
+        return False
+    hits.append(now)
+    # не храним пустые списки: запись без активных хитов удаляется
+    if hits:
+        _hits[ip] = hits
+    else:
+        _hits.pop(ip, None)
+    return True
 
 
 def api(url: str, data: bytes | None = None, headers: dict | None = None,
@@ -135,13 +159,9 @@ class Handler(BaseHTTPRequestHandler):
             self._json(404, {"status": "error", "message": "not found"})
             return
         ip = self.client_address[0]
-        now = time.time()
-        hits = [t for t in _hits.get(ip, []) if now - t < RATE_WINDOW]
-        if len(hits) >= RATE_LIMIT:
+        if not _rate_check(ip):
             self._json(429, {"status": "error", "message": "слишком много отчётов"})
             return
-        hits.append(now)
-        _hits[ip] = hits
         if FEEDBACK_KEY:
             key = self.headers.get("X-Feedback-Key", "")
             if not hmac.compare_digest(key, FEEDBACK_KEY):
@@ -183,7 +203,10 @@ class Handler(BaseHTTPRequestHandler):
                     sent += 1
             self._json(200, {"status": "ok", "attachments": len(files), "messages": sent})
         except Exception as exc:
-            self._json(502, {"status": "error", "message": str(exc)[:300]})
+            # Внутренние детали ошибки (пути, текст ответа MAX) не должны
+            # утекать наружу — пишем их в лог, клиенту — общее сообщение.
+            print("feedback error: %s: %s" % (type(exc).__name__, exc), flush=True)
+            self._json(502, {"status": "error", "message": "ошибка обработки отчёта"})
 
     def log_message(self, fmt: str, *args) -> None:
         print("%s - %s" % (self.address_string(), fmt % args), flush=True)

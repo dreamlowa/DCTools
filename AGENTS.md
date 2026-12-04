@@ -9,7 +9,7 @@
 | Файл | Назначение |
 |------|-----------|
 | `main.py` | Точка входа GUI-приложения |
-| `gui.py` | Tkinter-интерфейс: вкладки, меню, обработка событий (~8400 строк, стараться НЕ раздувать) |
+| `gui.py` | Tkinter-интерфейс: страницы-разделы, меню, обработка событий (~9500 строк, стараться НЕ раздувать) |
 | `converter.py` | Чтение PDF→CSV, генерация этикеток, GS1/GTIN-валидация, XLSX |
 | `converter_utils.py` | **Чистая логика конвертации файлов** (30 пар), хелперы кириллицы в PDF, `CONV_SUPPORTED` |
 | `label_dates.py` | Чистая логика дат этикеток: валидация и нормализация |
@@ -19,11 +19,14 @@
 | `scanner.py` | Приём объединённого сканера (клавиатура / COM) |
 | `scanner_devices.py` | Обнаружение COM-портов и HID-устройств |
 | `scanner_diag.py` | Диагностика сканера |
+| `feedback.py` | Отправка отчётов в MAX / на сервер отчётности (чистая логика, без Tk) |
+| `feedback_server/` | Сервер отчётности: принимает отчёт, пересылает в MAX (токен MAX хранится на сервере). Запуск: `MAX_TOKEN=... MAX_USER_ID=... FEEDBACK_KEY=... python server.py` |
+| `icons.py` | Реестр иконок навигации и кэш PhotoImage |
 | `updater.py` / `updater_helper.py` | Самообновление через `update.json` на GitHub |
 | `version.py` / `version_info.txt` | Единый источник версии `APP_VERSION` |
-| `build_exe.ps1` | Сборка EXE (PyInstaller) |
+| `build_exe.ps1` | Сборка EXE (PyInstaller); поддерживает `-FeedbackTokenFile`/`-FeedbackIdFile` для встраивания токена MAX и ID получателя |
 | `.github/workflows/ci.yml` | CI: автотесты на push, автосборка при теге |
-| `tests/` | Юнит-тесты (unittest): `test_gui.py`, `test_converter_utils.py`, `test_converter.py`, `test_label_dates.py`, `test_label_specs.py`, `test_updater.py` |
+| `tests/` | Юнит-тесты (unittest): `test_gui.py`, `test_converter_utils.py`, `test_converter.py`, `test_label_dates.py`, `test_label_specs.py`, `test_updater.py`, `test_feedback.py`, `test_feedback_advanced.py`, `test_feedback_server.py`, `test_scanner.py`, `test_config_files.py`, `test_max_setup.py` |
 | `tools/update_smoke_test.py` | Смоук-тест обновления: helper реально заменяет EXE и запускает его |
 
 ## Локальные нормы (что принято в этом репозитории)
@@ -52,6 +55,10 @@
 - Не коммить runtime-артефакты: `dist/`, `build/`, `*.log`, `.venv-build/`.
 - Версия поднимается и согласуется во всех местах перед релизом.
 - Кодировка исходников — UTF-8; комментарии на русском, где пишешь для себя/команды.
+- Токен MAX и ID получателя не коммитить (в .gitignore: `feedback_token.txt`,
+  `feedback_user_id.txt`); для сборки с ними используется
+  `.\build_exe.ps1 -FeedbackTokenFile feedback_token.txt -FeedbackIdFile feedback_user_id.txt`.
+- Секреты не попадают в репозиторий: `signing/` (PFX) и файлы токенов — в .gitignore.
 
 ## Самокоррекция
 

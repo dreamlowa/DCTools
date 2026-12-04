@@ -18,11 +18,12 @@ StringStruct('FileDescription', 'DC Tools'),
 StringStruct('InternalName', 'DCTools'),
 StringStruct('OriginalFilename', 'DCTools.exe'),
 StringStruct('ProductName', 'DC Tools'),
-         StringStruct('ProductVersion', '1.9.62')])
+         StringStruct('ProductVersion', '1.9.63')])
     ]),
     VarFileInfo([VarStruct('Translation', [1033, 1200])])
   ]
 )
+
 
 
 

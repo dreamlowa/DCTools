@@ -6,6 +6,39 @@
 
 ---
 
+## [1.9.63] — 2026-12-04
+
+### Исправлено (аудит всех агентов)
+- **HTTPS-валидация сервера отчётности**: адрес сервера обязан начинаться
+  с `https://`, иначе отчёт не отправляется (защита от перехвата ключа
+  и содержимого в открытой сети).
+- **Сервер отчётности** (`feedback_server/server.py`):
+  - лимит `_hits` больше не растёт бесконечно — словарь ограничен и
+    очищается при переполнении;
+  - внутренние детали ошибок больше не уходят клиенту (в лог — детали,
+    клиенту — общее сообщение);
+  - добавлен `requirements.txt` (стандартная библиотека, файл для явности).
+- **Мёртвый код**: убраны неиспользуемые обработчики событий фидбека
+  (`feedback_check_ok`, `feedback_check_done`, `feedback_user_id`,
+  `feedback_id_done`) и бессмысленное выражение в `fix_shortcut_at_startup`.
+
+### Добавлено (тесты)
+- `tests/test_feedback_advanced.py` — `make_report_zip`, `build_eml`,
+  `send_via_server`, `embedded_token`/`embedded_user_id`,
+  `effective_token`/`effective_user_id` (18 тестов).
+- `tests/test_feedback_server.py` — лимит/очистка rate-limit, `parse_parts`,
+  `do_POST`/`do_GET` сервера отчётности (16 тестов).
+- `tests/test_scanner.py` — чтение кодов сканером, терминаторы, кириллица (8).
+  Итого тестов: 171 (было 130).
+
+### Инфраструктура
+- `.gitignore`: добавлены `.multitool/`, `design_variants.html`.
+- Документация обновлена: README (обратная связь, левый рельс, темы, DCTools.exe),
+  AGENTS.md (кодовая карта: feedback.py, icons.py, feedback_server/, новые тесты),
+  THIRD_PARTY_LICENSES.md (zxing-cpp 3.1.x, zint, ttkbootstrap, sv-ttk, tkinter-icons).
+
+---
+
 ## [1.9.62] — 2026-12-04
 
 ### Изменено

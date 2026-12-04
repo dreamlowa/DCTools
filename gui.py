@@ -7512,28 +7512,6 @@ class ConverterGui:
                     if getattr(self, "_feedback_status_var", None) is not None:
                         self._feedback_status_var.set(str(payload))
                     messagebox.showerror("Сообщить об ошибке", str(payload))
-                elif event_type == "feedback_check_ok":
-                    if getattr(self, "_feedback_status_var", None) is not None:
-                        self._feedback_status_var.set(f"Бот на связи: {payload}")
-                    messagebox.showinfo("MAX", f"Подключение работает. Бот: {payload}")
-                elif event_type == "feedback_check_done":
-                    if getattr(self, "_feedback_check_button", None) is not None:
-                        try:
-                            self._feedback_check_button.configure(state="normal")
-                        except Exception:
-                            pass
-                elif event_type == "feedback_user_id":
-                    if getattr(self, "max_user_id_var", None) is not None:
-                        self.max_user_id_var.set(str(payload))
-                    if getattr(self, "_feedback_status_var", None) is not None:
-                        self._feedback_status_var.set(f"ID получателя: {payload}")
-                    self._save_config()
-                elif event_type == "feedback_id_done":
-                    if getattr(self, "_feedback_id_button", None) is not None:
-                        try:
-                            self._feedback_id_button.configure(state="normal")
-                        except Exception:
-                            pass
                 elif event_type == "live_preview":
                     self._draw_live_image(payload)
                 elif event_type == "et_preview_done":
@@ -8380,10 +8358,9 @@ class ConverterGui:
             "scanner_port": self.scanner_port_var.get(),
             "dm_label_size": self.dm_label_size_var.get(),
             "dm_code_pos": self.dm_code_pos_var.get(),
-            "max_token": self.max_token_var.get(),
-            "max_user_id": self.max_user_id_var.get(),
+            # Секреты (max_token/max_user_id/feedback_server_key) НЕ попадают
+            # в экспортируемый файл — только адрес сервера отчётности.
             "feedback_server_url": self.feedback_server_url_var.get(),
-            "feedback_server_key": self.feedback_server_key_var.get(),
             "dm_group": self.dm_group_var.get(),
             "dm_show_date": bool(self.dm_show_date_var.get()),
             "dm_show_expiry": bool(self.dm_show_expiry_var.get()),
@@ -8871,6 +8848,16 @@ class ConverterGui:
             user_id = feedback.effective_user_id(self.max_user_id_var.get())
             server_url = self.feedback_server_url_var.get().strip()
             if server_url:
+                # Безопасность: адрес сервера отчётности обязан быть HTTPS,
+                # иначе ключ (X-Feedback-Key) и отчёт уйдут открытым текстом
+                # и их сможет перехватить любой в локальной сети.
+                if not server_url.lower().startswith("https://"):
+                    messagebox.showwarning(
+                        "Сервер отчётности",
+                        "Адрес сервера отчётности должен начинаться с https://.\n"
+                        "Исправьте адрес в настройках и повторите отправку.",
+                    )
+                    return
                 # Приоритет — сервер отчётности: токен MAX остаётся на сервере.
                 server_key = self.feedback_server_key_var.get().strip()
                 send_button.configure(state="disabled")

@@ -101,11 +101,6 @@ def fix_shortcut_at_startup() -> None:
     Runs inside the app at startup so the rename happens even for users who
     updated from an old version whose updater_helper had no rename logic.
     Non-fatal on any error."""
-    try:
-        easy = True if False else True
-    except Exception:
-        easy = False
-    import os
     import subprocess
     target = str(Path(sys.executable).resolve())
     new_name = "DC Tools"
