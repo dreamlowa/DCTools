@@ -268,3 +268,56 @@ def send_feedback(
         sent += 1
 
     return sent
+
+def send_via_server(server_url: str, api_key: str, report: str,
+                    paths: list[Path], timeout: float = 90.0) -> int:
+    """Отправляет отчёт на собственный сервер отчётности.
+
+    Сервер держит токен бота MAX у себя и пересылает сообщение администратору,
+    поэтому в приложении токен не нужен. Возвращает число вложений.
+    """
+    if not server_url:
+        raise FeedbackError("Не задан адрес сервера отчётности.")
+    boundary = "----DCTools" + uuid.uuid4().hex
+    parts: list[bytes] = []
+
+    def field(name: str, value: str) -> None:
+        parts.append(
+            (f"--{boundary}\r\n"
+             f'Content-Disposition: form-data; name="{name}"\r\n\r\n'
+             f"{value}\r\n").encode("utf-8"))
+
+    field("text", report)
+    field("app", "DC Tools")
+    for index, path in enumerate(paths, start=1):
+        mime = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+        parts.append(
+            (f"--{boundary}\r\n"
+             f'Content-Disposition: form-data; name="file{index}"; '
+             f'filename="{path.name}"\r\n'
+             f"Content-Type: {mime}\r\n\r\n").encode("utf-8")
+            + path.read_bytes() + b"\r\n")
+    parts.append(f"--{boundary}--\r\n".encode("utf-8"))
+
+    request = urllib.request.Request(
+        server_url, data=b"".join(parts), method="POST",
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}",
+                 "User-Agent": "DCTools-feedback/1"},
+    )
+    if api_key:
+        request.add_header("X-Feedback-Key", api_key)
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            payload = response.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", "replace")[:300]
+        raise FeedbackError(f"Сервер отчётов ответил {exc.code}: {detail}") from exc
+    except Exception as exc:
+        raise FeedbackError(f"Нет связи с сервером отчётов: {exc}") from exc
+    try:
+        result = json.loads(payload)
+    except Exception:
+        result = {}
+    if result.get("status") not in (None, "ok"):
+        raise FeedbackError(str(result.get("message") or "Сервер отчётов вернул ошибку."))
+    return len(paths)

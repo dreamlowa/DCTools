@@ -698,6 +698,10 @@ class ConverterGui:
         self.dm_label_var = tk.BooleanVar(value=True)
         self.max_token_var = tk.StringVar()
         self.max_user_id_var = tk.StringVar()
+        # Сервер отчётности: если задан адрес, отчёты идут через него,
+        # а токен MAX хранится на сервере, не у пользователя.
+        self.feedback_server_url_var = tk.StringVar()
+        self.feedback_server_key_var = tk.StringVar()
         self.dm_show_date_var = tk.BooleanVar(value=True)
         self.dm_show_batch_var = tk.BooleanVar(value=True)
         self.dm_show_code_var = tk.BooleanVar(value=True)
@@ -8343,6 +8347,8 @@ class ConverterGui:
             "pending_update_version": self._pending_update_version or "",
             "max_token": self.max_token_var.get(),
             "max_user_id": self.max_user_id_var.get(),
+            "feedback_server_url": self.feedback_server_url_var.get(),
+            "feedback_server_key": self.feedback_server_key_var.get(),
             "pending_update_url": getattr(self, "_pending_update_url", "") or "",
             "recent_loaded": list(self.recent_loaded),
             "recent_generated": list(self.recent_generated),
@@ -8370,6 +8376,8 @@ class ConverterGui:
             "dm_code_pos": self.dm_code_pos_var.get(),
             "max_token": self.max_token_var.get(),
             "max_user_id": self.max_user_id_var.get(),
+            "feedback_server_url": self.feedback_server_url_var.get(),
+            "feedback_server_key": self.feedback_server_key_var.get(),
             "dm_group": self.dm_group_var.get(),
             "dm_show_date": bool(self.dm_show_date_var.get()),
             "dm_show_expiry": bool(self.dm_show_expiry_var.get()),
@@ -8484,6 +8492,12 @@ class ConverterGui:
             user_id = settings.get("max_user_id")
             if isinstance(user_id, str):
                 self.max_user_id_var.set(user_id)
+            server_url = settings.get("feedback_server_url")
+            if isinstance(server_url, str):
+                self.feedback_server_url_var.set(server_url)
+            server_key = settings.get("feedback_server_key")
+            if isinstance(server_key, str):
+                self.feedback_server_key_var.set(server_key)
         except Exception:
             pass
         try:
@@ -8629,6 +8643,49 @@ class ConverterGui:
             icon=ACTION_ICONS["close"]).pack(pady=(0, 10))
         win.update_idletasks()
         _center_window_over(win, self.root)
+
+    def _feedback_server_settings(self, parent: tk.Misc) -> None:
+        """Настройка адреса и ключа сервера отчётности (токен MAX — на сервере)."""
+        win = tk.Toplevel(self.root)
+        self._add_dialog_logo(win)
+        win.title("Сервер отчётности")
+        win.geometry("620x230")
+        win.transient(parent)
+        frame = ttk.Frame(win, padding=12)
+        frame.pack(fill="both", expand=True)
+        frame.columnconfigure(1, weight=1)
+
+        ttk.Label(frame, text="Адрес сервера:").grid(
+            row=0, column=0, sticky="e", padx=(0, 8), pady=4)
+        ttk.Entry(frame, textvariable=self.feedback_server_url_var).grid(
+            row=0, column=1, sticky="ew", pady=4)
+
+        ttk.Label(frame, text="Ключ (если задан):").grid(
+            row=1, column=0, sticky="e", padx=(0, 8), pady=4)
+        ttk.Entry(frame, textvariable=self.feedback_server_key_var, show="*").grid(
+            row=1, column=1, sticky="ew", pady=4)
+
+        ttk.Label(
+            frame,
+            text=("Например: https://feedback.example.ru/feedback\n"
+                  "Если адрес пуст, отчёт уходит напрямую в MAX по токену, "
+                  "а без токена — через GitHub."),
+            foreground="#666666", justify="left", wraplength=560,
+        ).grid(row=2, column=0, columnspan=2, sticky="w", pady=(8, 0))
+
+        row = ttk.Frame(frame)
+        row.grid(row=3, column=0, columnspan=2, sticky="e", pady=(12, 0))
+        self._rbtn(
+            row, text="Сохранить",
+            command=lambda: (self._save_config(), win.destroy()),
+            style="Accent", padding=(12, 6),
+        ).pack(side="right")
+        self._rbtn(
+            row, text="Отмена", command=win.destroy,
+            style="Neutral", padding=(12, 6),
+        ).pack(side="right", padx=(0, 8))
+        win.update_idletasks()
+        _center_window_over(win, parent)
 
     def _open_feedback_dialog(self, topic: str = "Ошибка") -> None:
         """Форма «Сообщить об ошибке»: текст и вложения уходят в MAX ботом."""
@@ -8823,6 +8880,25 @@ class ConverterGui:
             paths = list(attachments)
             token = self.max_token_var.get().strip()
             user_id = self.max_user_id_var.get().strip()
+            server_url = self.feedback_server_url_var.get().strip()
+            if server_url:
+                # Приоритет — сервер отчётности: токен MAX остаётся на сервере.
+                server_key = self.feedback_server_key_var.get().strip()
+                send_button.configure(state="disabled")
+                self._feedback_status_var.set("Отправка через сервер…")
+
+                def work_server() -> None:
+                    try:
+                        sent = feedback.send_via_server(
+                            server_url, server_key, report, paths)
+                        self.events.put(
+                            ("feedback_done",
+                             f"Отчёт отправлен через сервер ({sent} влож.)."))
+                    except Exception as exc:
+                        self.events.put(("feedback_error", str(exc)))
+
+                threading.Thread(target=work_server, daemon=True).start()
+                return
             if not token:
                 # Без токена MAX отправка невозможна — предлагаем GitHub,
                 # чтобы отчёт с описанием всё равно не потерялся.
@@ -8890,6 +8966,11 @@ class ConverterGui:
             btn_row, text="Проверить подключение", command=check,
             style="Info", padding=(12, 6))
         self._feedback_check_button.pack(side="left")
+        self._rbtn(
+            btn_row, text="Сервер отчётов…",
+            command=lambda: self._feedback_server_settings(win),
+            style="Neutral", padding=(12, 6),
+        ).pack(side="left", padx=(8, 0))
         self._rbtn(
             btn_row, text="Открыть GitHub",
             command=lambda: self._open_github_issue(

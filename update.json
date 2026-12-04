@@ -1,5 +1,5 @@
 {
-  "version": "1.9.55",
-  "url": "https://github.com/dreamlowa/DMTools/releases/download/v1.9.55/DCTools.exe",
-  "notes": "В форме «Сообщить об ошибке» работает Ctrl+V: скриншот из буфера прикрепляется вложением. Если токен MAX не задан, отчёт можно отправить через GitHub."
+  "version": "1.9.56",
+  "url": "https://github.com/dreamlowa/DMTools/releases/download/v1.9.56/DCTools.exe",
+  "notes": "Отчёты можно отправлять через собственный сервер отчётности: токен MAX хранится на сервере, в приложении настраивается только адрес и ключ («Сервер отчётов…» в форме обратной связи)."
 }
