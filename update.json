@@ -1,5 +1,5 @@
 {
-  "version": "1.9.63",
-  "url": "https://github.com/dreamlowa/DMTools/releases/download/v1.9.63/DCTools.exe",
-  "notes": "Аудит: сервер отчётности только по https://, лимит rate-limit, скрытие деталей ошибок, 41 новый тест (всего 171), чистка мёртвого кода, обновление документации."
+  "version": "1.9.64",
+  "url": "https://github.com/dreamlowa/DMTools/releases/download/v1.9.64/DCTools.exe",
+  "notes": "Автопечать из папки, шаблоны этикеток в один клик из меню, живая проверка кода в «Быстром DataMatrix», авто-тема по времени суток, отчёт о печати за день (XLSX/CSV), бэкап конфига перед обновлением."
 }

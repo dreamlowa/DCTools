@@ -72,7 +72,15 @@ function Read-PfxPassword {
     Add-Type -AssemblyName System.Security
     $pwd = [Security.Cryptography.ProtectedData]::Unprotect(
         $blob, $null, [Security.Cryptography.DataProtectionScope]::CurrentUser)
-    return [Text.Encoding]::UTF8.GetString($pwd)
+    # Пароль в DPAPI-файле пишется как UTF-16LE (Unicode). Простая попытка
+    # UTF-8 даёт строку с \x00 между символами — она не подходит к PFX и
+    # подпись падает с «Сетевой пароль указан неверно». Детектируем нули и
+    # декодируем как Unicode.
+    $utf8 = [Text.Encoding]::UTF8.GetString($pwd)
+    if ($utf8.Contains([char]0)) {
+        return [Text.Encoding]::Unicode.GetString($pwd)
+    }
+    return $utf8
 }
 
 function Get-SigningCertificate {
