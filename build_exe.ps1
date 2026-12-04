@@ -16,8 +16,11 @@ if ($FeedbackTokenFile) {
     if (-not (Test-Path -LiteralPath $FeedbackTokenFile)) {
         throw "Файл с токеном не найден: $FeedbackTokenFile"
     }
-    Copy-Item -LiteralPath $FeedbackTokenFile -Destination `
-        (Join-Path $ProjectDirectory "feedback_token.txt") -Force
+    $tokenDest = Join-Path $ProjectDirectory "feedback_token.txt"
+    $tokenSrc = (Resolve-Path -LiteralPath $FeedbackTokenFile).Path
+    if ($tokenSrc -ne $tokenDest) {
+        Copy-Item -LiteralPath $tokenSrc -Destination $tokenDest -Force
+    }
     Write-Host "Токен бота MAX будет встроен в сборку."
 }
 

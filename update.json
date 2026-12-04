@@ -1,5 +1,5 @@
 {
-  "version": "1.9.58",
-  "url": "https://github.com/dreamlowa/DMTools/releases/download/v1.9.58/DCTools.exe",
-  "notes": "Подготовлена отправка отчётов через встроенный токен бота MAX: токен зашивается при сборке, пользователю настраивать нечего."
+  "version": "1.9.59",
+  "url": "https://github.com/dreamlowa/DMTools/releases/download/v1.9.59/DCTools.exe",
+  "notes": "Отчёты об ошибке уходят в MAX без настройки: токен бота встроен в сборку. Достаточно описать проблему и нажать «Отправить»."
 }
