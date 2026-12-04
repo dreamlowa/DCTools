@@ -92,36 +92,38 @@ _BTN_COLORS = {
 #        список цветов — рисуется на Canvas за страницами).
 # ---------------------------------------------------------------------------
 DESIGN_THEMES = {
-    "fluent": {
-        "name": "1. Fluent / Mica",
-        "dark": False, "bg": "#f3f3f3", "panel": "#ffffff",
-        "field": "#ffffff", "fg": "#1a1a1a", "muted": "#5b6b83",
-        "accent": "#0b57d0", "selected": "#e8eef9", "radius": 6,
-        "grad": None,
-    },
-    "glass": {
-        "name": "2. Liquid Glass",
-        "dark": False, "bg": "#e8dff4", "panel": "#ffffff",
-        "field": "#ffffff", "fg": "#1a1a2e", "muted": "#63638c",
-        "accent": "#5b6cff", "selected": "#e4e2ff", "radius": 14,
-        "grad": ["#dce6f2", "#f6f2ea", "#e8d9ee"],
-    },
-    "brutal": {
-        "name": "8. Neobrutalism",
-        "dark": False, "bg": "#ffe9a8", "panel": "#ffffff",
-        "field": "#ffffff", "fg": "#111111", "muted": "#5a4632",
-        "accent": "#4d7cfe", "selected": "#ffd23f", "radius": 2,
-        "grad": None,
-    },
     "sunvalley": {
-        "name": "3. Windows 11 (Sun Valley)",
+        "name": "Windows 11 (Sun Valley)",
         "dark": False, "bg": "#f3f3f3", "panel": "#ffffff",
         "field": "#ffffff", "fg": "#1a1a1a", "muted": "#5c5c5c",
         "accent": "#0067c0", "selected": "#e5f1fb", "radius": 8,
         "grad": None, "sv": True,
     },
 }
-DEFAULT_THEME_KEY = "fluent"
+
+# Дополнительные оформления из ttkbootstrap — пользователь выбирает сам.
+# Пакет необязателен: без него в меню остаётся только Sun Valley.
+try:  # pragma: no cover - зависит от установленного пакета
+    import ttkbootstrap as _tb
+    from ttkbootstrap.themes.standard import STANDARD_THEMES as _TB_THEMES
+except Exception:
+    _tb = None
+    _TB_THEMES = {}
+
+for _tb_name, _tb_def in _TB_THEMES.items():
+    _c = _tb_def.get("colors", {})
+    _is_dark = _tb_def.get("type") == "dark"
+    DESIGN_THEMES[f"tb_{_tb_name}"] = {
+        "name": _tb_name.capitalize() + (" (тёмная)" if _is_dark else ""),
+        "dark": _is_dark,
+        "bg": _c.get("bg", "#f0f0f0"), "panel": _c.get("bg", "#f0f0f0"),
+        "field": _c.get("inputbg", "#ffffff"), "fg": _c.get("fg", "#000000"),
+        "muted": _c.get("secondary", "#666666"), "accent": _c.get("primary", "#0d6efd"),
+        "selected": _c.get("selectbg", "#e4e9f0"), "radius": 6, "grad": None,
+        "tb": _tb_name,
+    }
+
+DEFAULT_THEME_KEY = "sunvalley"
 
 
 def _theme(key: str) -> dict:
@@ -166,14 +168,26 @@ class RoundedButton(tk.Frame):
     def palette(self):
         return _BTN_COLORS.get(self.style_name, _BTN_COLORS["Neutral"])
 
-    def set_theme(self, dark: bool) -> None:
-        """Перекрашивает кнопку под тёмную/светлую тему (и её фон)."""
+    def set_theme(self, dark: bool, palette: dict | None = None) -> None:
+        """Перекрашивает кнопку под тёмную/светлую тему (и её фон).
+
+        Если передан palette, акцентная кнопка берёт цвет из палитры темы и
+        внешний фон канваса совпадает с фоном страницы — так главное действие
+        остаётся ярким, а углы не сереют в любой выбранной теме.
+        """
         self._theme_dark = dark
         base = self.palette["dark_bg"]
+        active = self.palette["active_bg"]
+        if palette and self.style_name == "Accent":
+            accent = palette.get("accent")
+            if accent:
+                base = active = accent
         bg_outer = "#1f1f1f" if dark else "#f0f0f0"
+        if palette:
+            bg_outer = palette.get("bg", bg_outer)
         fg = "#ffffff"
         self._bg_outer = bg_outer
-        self._cfg = {"base": base, "fg": fg, "active": self.palette["active_bg"]}
+        self._cfg = {"base": base, "fg": fg, "active": active}
         self.canvas.configure(bg=bg_outer)
         self._redraw()
 
@@ -747,9 +761,9 @@ class ConverterGui:
         view_menu.add_separator()
         themes_menu = tk.Menu(view_menu, tearoff=0)
         self._theme_var = tk.StringVar(value=self.theme_key)
-        for _key, _theme in DESIGN_THEMES.items():
+        for _num, (_key, _theme) in enumerate(DESIGN_THEMES.items(), start=1):
             themes_menu.add_radiobutton(
-                label=_theme["name"], variable=self._theme_var,
+                label=f"{_num}. {_theme['name']}", variable=self._theme_var,
                 value=_key, command=self._apply_theme)
         view_menu.add_cascade(label="Тема", menu=themes_menu)
         menubar.add_cascade(label="Вид", menu=view_menu)
@@ -1478,7 +1492,8 @@ class ConverterGui:
         """RoundedButton с применённой текущей темой (для диалогов)."""
         btn = RoundedButton(master, **kwargs)
         try:
-            btn.set_theme(bool(self.dark_var.get()))
+            btn.set_theme(bool(self.dark_var.get()),
+                          getattr(self, "_current_palette", None))
         except Exception:
             pass
         return btn
@@ -1553,7 +1568,20 @@ class ConverterGui:
         radius = pal.get("radius", 6)
         self._current_palette = pal
 
-        if self.theme_key == "sunvalley" and sv_ttk is not None:
+        tb_name = pal.get("tb")
+        if tb_name and _tb is not None:
+            # Оформление ttkbootstrap: ttk-виджеты рисует выбранная тема
+            # (cosmo, darkly, minty и т.д.), палитра — для tk/Canvas-элементов.
+            try:
+                _tb.Style(theme=tb_name)
+            except Exception:
+                pass
+            style = ttk.Style(self.root)
+            style.configure(
+                "Error.TLabel", background=bg,
+                foreground="#ff8080" if pal.get("dark") else "#c42b1c",
+            )
+        elif self.theme_key == "sunvalley" and sv_ttk is not None:
             # Windows 11: кнопки, поля, вкладки и скроллбары — родные sv-ttk;
             # свои стили действий не трогаем (Accent.TButton у sv-ttk уже
             # акцентный), красим только подпись ошибки валидации.
@@ -1965,7 +1993,7 @@ class ConverterGui:
             if isinstance(widget, RoundedButton):
                 pal = _theme(self.theme_key)
                 widget.radius = int(pal.get("radius", widget.radius))
-                widget.set_theme(dark)
+                widget.set_theme(dark, pal)
         except Exception:
             pass
         for child in widget.winfo_children():

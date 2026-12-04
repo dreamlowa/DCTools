@@ -6,6 +6,23 @@
 
 ---
 
+## [1.9.50] — 2026-12-04
+
+### Изменено
+- В «Вид → Тема» собственных палитр осталась только **Windows 11 (Sun Valley)**;
+  Fluent / Mica, Liquid Glass и Neobrutalism удалены по решению владельца.
+- Добавлены **все 18 оформлений ttkbootstrap**: Cosmo, Flatly, Litera, Minty,
+  Lumen, Sandstone, Yeti, Pulse, United, Morph, Journal, Darkly, Superhero,
+  Solar, Cyborg, Vapor, Simplex, Cerculean — пользователь выбирает дизайн сам.
+- Акцентная кнопка берёт цвет из выбранной темы, список тем нумеруется сам.
+  Сохранённая тема, которой больше нет, откатывается на Sun Valley.
+
+### Технически
+- `ttkbootstrap>=2.2.7` добавлен в `requirements.txt`, в `DMTools.spec` —
+  `collect_all`, чтобы темы попали в EXE.
+
+---
+
 ## [1.9.49] — 2026-12-04
 
 ### Добавлено

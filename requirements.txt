@@ -7,3 +7,4 @@ python-docx>=1.2.0
 markdown>=3.11.3
 sv-ttk>=2.6.1
 tkinter-icons[bootstrap]>=5.1.0
+ttkbootstrap>=2.2.7
