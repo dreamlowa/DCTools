@@ -1,5 +1,5 @@
 {
-  "version": "1.9.56",
-  "url": "https://github.com/dreamlowa/DMTools/releases/download/v1.9.56/DCTools.exe",
-  "notes": "Отчёты можно отправлять через собственный сервер отчётности: токен MAX хранится на сервере, в приложении настраивается только адрес и ключ («Сервер отчётов…» в форме обратной связи)."
+  "version": "1.9.57",
+  "url": "https://github.com/dreamlowa/DMTools/releases/download/v1.9.57/DCTools.exe",
+  "notes": "Отчёт об ошибке можно сохранить в ZIP или открыть готовым письмом с вложениями — без токена MAX и без сервера."
 }

@@ -8695,7 +8695,7 @@ class ConverterGui:
         win = tk.Toplevel(self.root)
         self._add_dialog_logo(win)
         win.title("Сообщить об ошибке (MAX)")
-        win.geometry("660x640")
+        win.geometry("660x700")
         win.transient(self.root)
         frame = ttk.Frame(win, padding=12)
         frame.pack(fill="both", expand=True)
@@ -8954,6 +8954,55 @@ class ConverterGui:
 
         btn_row = ttk.Frame(frame)
         btn_row.grid(row=8, column=0, columnspan=2, sticky="ew", pady=(10, 0))
+        alt_row = ttk.Frame(frame)
+        alt_row.grid(row=9, column=0, columnspan=2, sticky="w", pady=(8, 0))
+
+        def build_text() -> str | None:
+            body = desc.get("1.0", "end").strip()
+            if not body:
+                messagebox.showerror("Сообщить об ошибке", "Опишите проблему.", parent=win)
+                return None
+            return feedback.build_report(
+                topic_var.get(), body, contact_var.get(), APP_VERSION)
+
+        def save_zip() -> None:
+            text_body = build_text()
+            if text_body is None:
+                return
+            target = filedialog.asksaveasfilename(
+                parent=win, title="Сохранить отчёт", defaultextension=".zip",
+                initialfile="dctools_report.zip",
+                filetypes=(("ZIP архив", "*.zip"),))
+            if not target:
+                return
+            try:
+                feedback.make_report_zip(Path(target), text_body, list(attachments))
+            except Exception as exc:
+                messagebox.showerror("Сохранить отчёт", str(exc), parent=win)
+                return
+            messagebox.showinfo(
+                "Сохранить отчёт",
+                f"Отчёт сохранён:\n{target}\n\nЕго можно отправить любым способом — "
+                "почтой, в мессенджере или приложить к задаче.",
+                parent=win)
+
+        def make_email() -> None:
+            text_body = build_text()
+            if text_body is None:
+                return
+            import tempfile
+            try:
+                payload = feedback.build_eml(
+                    text_body, f"[DC Tools] {topic_var.get()}", "", list(attachments))
+                path = Path(tempfile.gettempdir()) / "dctools_report.eml"
+                path.write_bytes(payload)
+                os.startfile(str(path))
+            except Exception as exc:
+                messagebox.showerror("Письмо", f"Не удалось открыть письмо: {exc}",
+                                     parent=win)
+                return
+            self._feedback_status_var.set(
+                "Открыто письмо с отчётом — впишите адрес получателя и отправьте.")
         send_button = self._rbtn(btn_row, text="Отправить", command=send,
                                  style="Accent", padding=(14, 6))
         send_button.pack(side="right")
@@ -8980,6 +9029,14 @@ class ConverterGui:
         self._rbtn(
             btn_row, text="MAX", command=self._open_max,
             style="Info", padding=(10, 6),
+        ).pack(side="left", padx=(8, 0))
+        self._rbtn(
+            alt_row, text="Сохранить отчёт…", command=save_zip,
+            style="Neutral", padding=(12, 6),
+        ).pack(side="left")
+        self._rbtn(
+            alt_row, text="Письмо…", command=make_email,
+            style="Neutral", padding=(12, 6),
         ).pack(side="left", padx=(8, 0))
         self._theme_dialog(win)
         win.update_idletasks()

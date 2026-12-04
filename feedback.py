@@ -321,3 +321,42 @@ def send_via_server(server_url: str, api_key: str, report: str,
     if result.get("status") not in (None, "ok"):
         raise FeedbackError(str(result.get("message") or "Сервер отчётов вернул ошибку."))
     return len(paths)
+
+def make_report_zip(target: Path, text: str, attachments: list[Path]) -> Path:
+    """Сохраняет отчёт и вложения в ZIP — можно отправить любым способом."""
+    import zipfile
+
+    with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("report.txt", text)
+        for path in attachments:
+            try:
+                archive.write(path, arcname=Path(path).name)
+            except Exception:
+                continue
+    return target
+
+
+def build_eml(text: str, subject: str, recipient: str,
+              attachments: list[Path]) -> bytes:
+    """Готовое письмо (.eml) с текстом и вложениями — без токенов и серверов.
+
+    Файл открывается в почтовом клиенте как черновик: остаётся нажать
+    «Отправить». Получателя можно оставить пустым и указать вручную.
+    """
+    from email.message import EmailMessage
+
+    message = EmailMessage()
+    message["Subject"] = subject
+    if recipient:
+        message["To"] = recipient
+    message.set_content(text)
+    for path in attachments:
+        mime = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+        maintype, _, subtype = mime.partition("/")
+        try:
+            message.add_attachment(path.read_bytes(), maintype=maintype or "application",
+                                   subtype=subtype or "octet-stream",
+                                   filename=path.name)
+        except Exception:
+            continue
+    return message.as_bytes()
