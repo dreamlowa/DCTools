@@ -805,6 +805,7 @@ class ConverterGui:
         help_menu.add_separator()
         help_menu.add_command(label="О программе", command=self._show_about)
         menubar.add_cascade(label="Справка", menu=help_menu)
+        menubar.add_command(label="MAX", command=self._open_max)
 
         self.root.config(menu=menubar)
 
@@ -1905,47 +1906,52 @@ class ConverterGui:
     def _apply_background_effect(self) -> None:
         """Рисует декоративные эффекты темы.
 
-        grad-темы (Liquid Glass, Glassmorphism) получают градиентную полосу
-        в шапке и тонированный фон; остальные — чистый цвет фона из палитры.
-        Честное ограничение Tk: живое размытие под панелями невозможно,
-        поэтому «стекло» имитируется светлой полупрозрачной панелью.
+        grad-темы (Liquid Glass, Glassmorphism) получают полноэкранный
+        градиентный фон под всей рабочей областью; остальные — чистый цвет
+        фона из палитры. Честное ограничение Tk: живое размытие под панелями
+        невозможно, поэтому «стекло» имитируется светлыми панелями поверх
+        градиента.
         """
         pal = _theme(self.theme_key)
         grad = pal.get("grad") or []
-        if getattr(self, "_header_top_canvas", None) is not None:
-            try:
-                self._header_top_canvas.destroy()
-                self._header_top_canvas = None
-            except Exception:
-                pass
+        # Удаляем старый градиентный канвас, если был
+        for attr in ("_bg_grad_canvas", "_header_top_canvas"):
+            old = getattr(self, attr, None)
+            if old is not None:
+                try:
+                    old.destroy()
+                except Exception:
+                    pass
+                setattr(self, attr, None)
         if not grad or len(grad) < 2:
             return
         try:
-            header = self._header_frame
-            c = tk.Canvas(header, height=46, highlightthickness=0, bd=0)
-            c.place(x=0, y=0, relwidth=1.0, rely=0.0)
-            self._header_top_canvas = c
-            # Поднимаем логотип и заголовок НАД градиентным канвасом.
-            # Нельзя использовать c.lift(widget): Canvas.lift трактует аргумент
-            # как тег и падает на путях вида ".!frame.!label".
-            if getattr(self, "_header_logo", None) is not None:
-                try:
-                    self._header_logo.lift()
-                except Exception:
-                    pass
+            w = max(self.root.winfo_width(), 800)
+            h = max(self.root.winfo_height(), 600)
+            c = tk.Canvas(self.root, width=w, height=h,
+                          highlightthickness=0, bd=0)
+            c.place(x=0, y=0, relwidth=1.0, relheight=1.0)
+            self._bg_grad_canvas = c
+            # Канвас опускаем под виджеты: lower() у Canvas требует tag,
+            # поэтому переставляем его среди детей root первым элементом.
             try:
-                self._header_title.lift()
+                children = self.root.winfo_children()
+                if children and children[0] is not c:
+                    c.tk.call("lower", str(c))  # в списке детей root канвас станет первым
             except Exception:
                 pass
-            self.root.after_idle(lambda: self._redraw_gradient(c, grad))
+            # Рисуем сразу (синхронно) — after_idle ненадёжен при частом
+            # переключении тем и в смоук-рендерах.
+            self._redraw_gradient(c, grad, w, h)
         except Exception:
             pass
 
-    def _redraw_gradient(self, canvas: tk.Canvas, colors: list[str]) -> None:
-        """Рисует диагональный градиент на канвасе шапки."""
+    def _redraw_gradient(self, canvas: tk.Canvas, colors: list[str],
+                         w: int | None = None, h: int | None = None) -> None:
+        """Рисует вертикальный градиент на весь канвас."""
         try:
-            w = max(canvas.winfo_width(), 200)
-            h = max(canvas.winfo_height(), 46)
+            w = w or max(canvas.winfo_width(), 400)
+            h = h or max(canvas.winfo_height(), 400)
             canvas.delete("all")
             from PIL import Image, ImageDraw, ImageTk
             scale = 2
@@ -2188,16 +2194,11 @@ class ConverterGui:
         self.dark_check = None
 
         # Вместо «вкладок» — страницы внутри одного контейнера: показывается
-        # только одна (переключение через шапку/быструю панель).
+        # только одна (переключение через меню «Вид»).
         self.page_container = ttk.Frame(root_container)
-        self.page_container.grid(row=3, column=0, sticky="nsew")
-        root_container.rowconfigure(3, weight=1)
+        self.page_container.grid(row=1, column=0, sticky="nsew")
+        root_container.rowconfigure(1, weight=1)
         self.pages: dict[str, ttk.Frame] = {}
-
-        self._build_nav(root_container)
-        self._build_quick_bar(root_container)
-        ttk.Separator(root_container, orient="horizontal").grid(
-            row=4, column=0, sticky="ew", pady=(4, 0))
 
         # --- Страница 1: PDF -> CSV ---
         tab1 = ttk.Frame(self.page_container, padding=10)
