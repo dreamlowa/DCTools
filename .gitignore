@@ -13,3 +13,4 @@ tcltk/
 updater_helper.spec
 signing/
 feedback_token.txt
+feedback_user_id.txt

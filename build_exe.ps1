@@ -1,6 +1,7 @@
 ﻿param(
     [string]$PfxPath = "",
     [string]$FeedbackTokenFile = "",
+    [string]$FeedbackUserIdFile = "",
     [switch]$BuildInstaller
 )
 
@@ -22,6 +23,18 @@ if ($FeedbackTokenFile) {
         Copy-Item -LiteralPath $tokenSrc -Destination $tokenDest -Force
     }
     Write-Host "Токен бота MAX будет встроен в сборку."
+}
+
+if ($FeedbackUserIdFile) {
+    if (-not (Test-Path -LiteralPath $FeedbackUserIdFile)) {
+        throw "Файл с ID получателя не найден: $FeedbackUserIdFile"
+    }
+    $idDest = Join-Path $ProjectDirectory "feedback_user_id.txt"
+    $idSrc = (Resolve-Path -LiteralPath $FeedbackUserIdFile).Path
+    if ($idSrc -ne $idDest) {
+        Copy-Item -LiteralPath $idSrc -Destination $idDest -Force
+    }
+    Write-Host "ID получателя MAX будет встроен в сборку."
 }
 
 function Get-BasePythonCommand {

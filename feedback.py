@@ -385,3 +385,25 @@ def embedded_token() -> str:
 def effective_token(user_token: str) -> str:
     """Токен пользователя, а если он пуст — встроенный в сборку."""
     return (user_token or "").strip() or embedded_token()
+
+def embedded_user_id() -> str:
+    """ID получателя отчётов, зашитый в сборку (feedback_user_id.txt).
+
+    Нужен, чтобы пользователю не требовалось настраивать, кому отправлять.
+    """
+    user_id = os.environ.get("DCTOOLS_FEEDBACK_USER_ID", "").strip()
+    if user_id:
+        return user_id
+    try:
+        base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+        path = base / "feedback_user_id.txt"
+        if path.is_file():
+            return path.read_text(encoding="utf-8").strip()
+    except Exception:
+        pass
+    return ""
+
+
+def effective_user_id(user_id: str) -> str:
+    """ID пользователя, а если он пуст — встроенный в сборку."""
+    return (user_id or "").strip() or embedded_user_id()

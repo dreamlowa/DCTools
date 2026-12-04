@@ -15,6 +15,8 @@ datas = [
 ]
 if os.path.isfile('feedback_token.txt'):
     datas.append(('feedback_token.txt', '.'))
+if os.path.isfile('feedback_user_id.txt'):
+    datas.append(('feedback_user_id.txt', '.'))
 
 binaries = [('zint.exe', '.'), ('dist\\updater_helper.exe', '.')]
 hiddenimports = ['scanner', 'scanner_devices', 'scanner_diag']
