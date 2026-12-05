@@ -42,6 +42,7 @@ from converter_utils import (
     unique_target as conv_unique_target,
     ext_from_src_label,
     ext_from_dst_label,
+    gs1_check_digit,
 )
 from label_dates import normalize_date, validate_date_text
 from label_specs import (
@@ -457,8 +458,11 @@ def _centered_message(root, kind: str, title: str, message: str,
 
     def choose(value) -> None:
         result["value"] = value
+        # освобождаем захват только если он принадлежит ЭТОМУ окну: иначе
+        # grab_release() снял бы чужой модальный захват (вложенные диалоги)
         try:
-            win.grab_release()
+            if win.grab_current() == win:
+                win.grab_release()
         except Exception:
             pass
         try:
@@ -477,19 +481,23 @@ def _centered_message(root, kind: str, title: str, message: str,
     win.bind("<Escape>", lambda _e: choose(
         buttons[-1][1] if len(buttons) > 1 else buttons[0][1]))
     _center_window_over(win, root)
-    win.deiconify()
+    # поднимаем диалог поверх главного окна ДО захвата grab: на Windows без
+    # этого модальное окно может «прятаться» под родительским и казаться
+    # зависшим (баг v1.9.71)
+    try:
+        win.deiconify()
+        win.lift()
+        win.focus_force()
+    except Exception:
+        pass
     if first is not None:
         first.focus_set()
     try:
         win.grab_set()
     except Exception:
         pass
-    # поднимаем диалог поверх главного окна, чтобы кнопки гарантированно
-    # принимали клики (без этого на Windows модальное окно может «прятаться»
-    # под родительским и казаться зависшим)
     try:
-        win.lift()
-        win.focus_force()
+        win.update_idletasks()
     except Exception:
         pass
     win.wait_window()
@@ -819,6 +827,9 @@ class ConverterGui:
         # о которой уже уведомили (чтобы не спамить одним тостом)
         self._update_check_after_id: str | None = None
         self._notified_update_version: str = ""
+        # планировщик _drain_events: id таймера и флаг остановки при закрытии
+        self._drain_after_id: str | None = None
+        self._events_closed: bool = False
         # после неудачного обновления не предлагаем его повторно в этом запуске
         self._update_failed_this_session: bool = False
         # буфер последних файлов: загруженные и сгенерированные
@@ -1206,27 +1217,17 @@ class ConverterGui:
         self._run_update_check(manual=False)
 
     def _run_update_check(self, manual: bool) -> None:
-        """Выполняет проверку обновлений в фоновом потоке."""
+        """Выполняет проверку обновлений в фоновом потоке.
+
+        Результат доставляется в главный поток через self.events (очередь,
+        разбирается в _drain_events) — прямой self.root.after из фонового
+        потока не потокобезопасен в Tkinter и мог «зависать» диалог."""
         def work() -> None:
             result = check_for_update()
-            if result.get("status") == "error":
-                if manual:
-                    self.root.after(0, lambda: messagebox.showwarning(
-                        "Обновления", result.get("message", "Не удалось проверить обновления.")))
-                return
-            update = result.get("update")
-            if (update is not None and not manual
-                    and (getattr(self, "_pending_update_path", None)
-                         or getattr(self, "_update_failed_this_session", False))):
-                # уже есть скачанное обновление или недавний сбой — не
-                # спрашиваем второй раз
-                return
-            if update is None:
-                if manual:
-                    self.root.after(0, lambda: messagebox.showinfo(
-                        "Обновления", f"У вас установлена последняя версия (v{APP_VERSION})."))
-                return
-            self.root.after(0, lambda: self._ask_update(update))
+            try:
+                self.events.put(("update_check_result", (manual, result)))
+            except Exception:
+                pass
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -6690,11 +6691,9 @@ class ConverterGui:
 
     @staticmethod
     def _gs1_check_digit(body: str) -> int:
-        """Контрольная цифра GS1 (mod 10) для номера БЕЗ контрольной цифры."""
-        total = 0
-        for i, ch in enumerate(reversed(body)):
-            total += int(ch) * (3 if i % 2 == 0 else 1)
-        return (10 - total % 10) % 10
+        """Контрольная цифра GS1 (mod 10) — делегирует в converter_utils
+        (единая точка правды, дубль убран)."""
+        return gs1_check_digit(body)
 
     @classmethod
     def _et_gtin_parse(cls, raw: str) -> tuple[str, str, str]:
@@ -7919,10 +7918,50 @@ class ConverterGui:
                 elif event_type == "conv_folder_error":
                     self._conv_folder_running = False
                     self._global_log(f"Пакетная конвертация: {payload}", "error")
+                elif event_type == "update_check_result":
+                    manual, result = payload  # type: ignore[misc]
+                    if not isinstance(result, dict):
+                        continue
+                    if result.get("status") == "error":
+                        if manual:
+                            messagebox.showwarning(
+                                "Обновления",
+                                result.get("message", "Не удалось проверить обновления."))
+                        continue
+                    update = result.get("update")
+                    if (update is not None and not manual
+                            and (getattr(self, "_pending_update_path", None)
+                                 or getattr(self, "_update_failed_this_session", False))):
+                        # уже есть скачанное обновление или недавний сбой — не
+                        # спрашиваем второй раз
+                        continue
+                    if update is None:
+                        if manual:
+                            messagebox.showinfo(
+                                "Обновления",
+                                f"У вас установлена последняя версия (v{APP_VERSION}).")
+                        continue
+                    self._ask_update(update)
         except queue.Empty:
             pass
 
-        self.root.after(100, self._drain_events)
+        # не перепланируемся после закрытия (root.destroy() уже идёт)
+        if getattr(self, "_events_closed", False):
+            return
+        try:
+            self._drain_after_id = self.root.after(100, self._drain_events)
+        except Exception:
+            pass
+
+    def _stop_drain_events(self) -> None:
+        """Отменяет дальнейшее перепланирование _drain_events при закрытии."""
+        try:
+            if getattr(self, "_drain_after_id", None):
+                self.root.after_cancel(self._drain_after_id)
+        except Exception:
+            pass
+        self._drain_after_id = None
+        self._events_closed = True
 
     def _handle_dm_generated(self, data: dict) -> None:
         """Обрабатывает результат генерации PDF (запускается в ГЛАВНОМ потоке).
@@ -10066,6 +10105,12 @@ class ConverterGui:
             return
         self._save_config()
         self._stop_com_listener()
+        # не даём фоновому планировщику _drain_events перепланироваться
+        # после закрытия (иначе возможны срабатывания на полу-разрушенном UI)
+        try:
+            self._stop_drain_events()
+        except Exception:
+            pass
         if getattr(self, "_watch_thread", None) and self._watch_thread.is_alive():
             getattr(self, "_watch_stop", threading.Event()).set()
         self.cancel_event.set()

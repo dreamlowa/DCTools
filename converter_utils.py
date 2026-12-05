@@ -140,6 +140,17 @@ def unique_target(src: Path, to: str) -> Path:
     return target
 
 
+def gs1_check_digit(body: str) -> int:
+    """Контрольная цифра GS1 (mod 10) по номеру БЕЗ контрольной цифры.
+
+    Универсальная для GTIN-8/12/13/14: веса чередуются 3/1 справа налево.
+    Единая точка правды для контрольной цифры (в gui.py раньше был дубль)."""
+    total = 0
+    for i, ch in enumerate(reversed(body.strip())):
+        total += int(ch) * (3 if i % 2 == 0 else 1)
+    return (10 - total % 10) % 10
+
+
 def convert(frm: str, to: str, src_path: Path, target: Path,
             table_cell_text=None) -> None:
     """Выполняет конкретную конверсию. Вызывает исключение при ошибке.

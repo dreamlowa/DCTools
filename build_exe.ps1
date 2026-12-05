@@ -70,8 +70,16 @@ function Read-PfxPassword {
     $raw = [IO.File]::ReadAllText($dpapiFile).Trim()
     $blob = [Convert]::FromHexString($raw)
     Add-Type -AssemblyName System.Security
-    $pwd = [Security.Cryptography.ProtectedData]::Unprotect(
-        $blob, $null, [Security.Cryptography.DataProtectionScope]::CurrentUser)
+    try {
+        $pwd = [Security.Cryptography.ProtectedData]::Unprotect(
+            $blob, $null, [Security.Cryptography.DataProtectionScope]::CurrentUser)
+    } catch {
+        # Чаще всего «Недопустимые данные» = блоб создан на другой машине/под
+        # другим пользователем, либо файл повреждён. Пересоздать его просто.
+        throw ("Не удалось расшифровать signing\pfx_password.dpapi: {0}`n" +
+               "Пересоздайте файл: .\tools\make_signing_cert.ps1 (или задайте " +
+               "переменную DC_TOOLS_PFX_PASSWORD).") -f $_.Exception.Message
+    }
     # Пароль в DPAPI-файле пишется как UTF-16LE (Unicode). Простая попытка
     # UTF-8 даёт строку с \x00 между символами — она не подходит к PFX и
     # подпись падает с «Сетевой пароль указан неверно». Детектируем нули и
@@ -210,13 +218,32 @@ if ($actual -ne $expected) {
 }
 Write-Host "Version check OK: $actual"
 
+# Смоук-тест обновления (норма AGENTS.md): helper реально заменяет EXE и
+# запускает его. Без зелёного смоук-теста релиз не публикуется — делаем его
+# частью сборки, чтобы нельзя было «забыть прогнать».
+Write-Host ""
+Write-Host "Прогоняю смоук-тест обновления..."
+& $Python "$ProjectDirectory\tools\update_smoke_test.py"
+if ($LASTEXITCODE -ne 0) {
+    throw "Смоук-тест обновления завершился с кодом $LASTEXITCODE — релиз запрещён."
+}
+Write-Host "Смоук-тест обновления PASS"
+
 $signingCert = $null
 if ($PfxPath) {
     if (-not (Test-Path -LiteralPath $PfxPath)) {
         throw "PFX не найден: $PfxPath"
     }
     $signingCert = Get-SigningCertificate -Path $PfxPath
+    # Подписываем ОСНОВНОЙ EXE и helper самообновления одним сертификатом:
+    # неподписанный updater_helper.exe может блокироваться политиками
+    # приложений (AppLocker/WDAC) и ломать доставку обновлений.
     Invoke-CodeSign -FilePath (Join-Path $ProjectDirectory "dist\DCTools.exe") -Certificate $signingCert
+    $helperPath = Join-Path $ProjectDirectory "dist\updater_helper.exe"
+    if (Test-Path -LiteralPath $helperPath) {
+        Invoke-CodeSign -FilePath $helperPath -Certificate $signingCert
+        Write-Host "Подписано: $helperPath"
+    }
     Write-Host ""
     Write-Host "Самоподписанный сертификат действует только на ПК, где он установлен:"
     Write-Host "  GPO -> Trusted Root Certification Authorities и Trusted Publishers."

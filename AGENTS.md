@@ -9,24 +9,26 @@
 | Файл | Назначение |
 |------|-----------|
 | `main.py` | Точка входа GUI-приложения |
-| `gui.py` | Tkinter-интерфейс: страницы-разделы, меню, обработка событий (~9500 строк, стараться НЕ раздувать) |
+| `gui.py` | Tkinter-интерфейс: страницы-разделы, меню, обработка событий (~10000 строк, стараться НЕ раздувать) |
 | `converter.py` | Чтение PDF→CSV, генерация этикеток, GS1/GTIN-валидация, XLSX |
-| `converter_utils.py` | **Чистая логика конвертации файлов** (30 пар), хелперы кириллицы в PDF, `CONV_SUPPORTED` |
+| `converter_utils.py` | **Чистая логика конвертации файлов** (30 пар), хелперы кириллицы в PDF, `CONV_SUPPORTED`, `gs1_check_digit` (единая контрольная цифра GS1 mod 10) |
 | `label_dates.py` | Чистая логика дат этикеток: валидация и нормализация |
 | `label_specs.py` | Размеры этикеток и масштаб DataMatrix |
-| `installer.iss` | Установщик Inno Setup: версия, иконка, запись в «Удаление программ» |
+| `installer.iss` | Установщик Inno Setup: версия, иконка, запись в «Удаление программ». В `[Code]`: `InitializeSetup` (проверка версии через реестр), `SafeCloseDCTools`/`PrepareToInstall` (мягкое+жёсткое завершение процесса), `RefreshShortcuts` (ярлыки в т.ч. OneDrive), `InitializeUninstall`/`CurUninstallStepChanged` (удаление настроек по выбору) |
 | `DMTools.spec` | PyInstaller-спецификация основного EXE (`DCTools.exe`) |
+| `icons.py` | Реестр иконок навигации и кэш PhotoImage |
+| `icons/` | PNG-ассеты логотипа и превью (`dc-tools-256.png` и др.) |
+| `centrdelfin.ico` | Мультиразмерный ICO (16–256 px) из `DC-Tools-logo-grid.svg`; лежит в корне, копируется установщиком в `{app}`, используется для иконки EXE и ярлыков |
 | `scanner.py` | Приём объединённого сканера (клавиатура / COM) |
 | `scanner_devices.py` | Обнаружение COM-портов и HID-устройств |
 | `scanner_diag.py` | Диагностика сканера |
 | `feedback.py` | Отправка отчётов в MAX / на сервер отчётности (чистая логика, без Tk) |
 | `feedback_server/` | Сервер отчётности: принимает отчёт, пересылает в MAX (токен MAX хранится на сервере). Запуск: `MAX_TOKEN=... MAX_USER_ID=... FEEDBACK_KEY=... python server.py` |
-| `icons.py` | Реестр иконок навигации и кэш PhotoImage |
 | `updater.py` / `updater_helper.py` | Самообновление через `update.json` на GitHub |
 | `version.py` / `version_info.txt` | Единый источник версии `APP_VERSION` |
-| `build_exe.ps1` | Сборка EXE (PyInstaller); поддерживает `-FeedbackTokenFile`/`-FeedbackIdFile` для встраивания токена MAX и ID получателя |
+| `build_exe.ps1` | Сборка EXE (PyInstaller); подписывает `DCTools.exe` и `updater_helper.exe`, встроенный смоук-тест обновления; поддерживает `-FeedbackTokenFile`/`-FeedbackIdFile` для встраивания токена MAX и ID получателя |
 | `.github/workflows/ci.yml` | CI: автотесты на push, автосборка при теге |
-| `tests/` | Юнит-тесты (unittest): `test_gui.py`, `test_converter_utils.py`, `test_converter.py`, `test_label_dates.py`, `test_label_specs.py`, `test_updater.py`, `test_feedback.py`, `test_feedback_advanced.py`, `test_feedback_server.py`, `test_scanner.py`, `test_config_files.py`, `test_max_setup.py` |
+| `tests/` | Юнит-тесты (unittest): `test_gui.py` (в т.ч. `SelectTabTests` — переключение вкладок, стартовая страница), `test_converter_utils.py`, `test_converter.py`, `test_label_dates.py`, `test_label_specs.py`, `test_updater.py`, `test_feedback.py`, `test_feedback_advanced.py`, `test_feedback_server.py`, `test_scanner.py`, `test_config_files.py`, `test_max_setup.py` |
 | `tools/update_smoke_test.py` | Смоук-тест обновления: helper реально заменяет EXE и запускает его |
 
 ## Локальные нормы (что принято в этом репозитории)

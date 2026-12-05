@@ -343,5 +343,97 @@ class PasteIntoWidgetTests(unittest.TestCase):
         combo.destroy()
 
 
+class SelectTabTests(unittest.TestCase):
+    """Регрессии v1.9.70–72: переключение вкладок через _select_tab.
+
+    Покрывает: стартовая вкладка «PDF → CSV», смена страницы (grid_remove
+    старой + grid/tkraise новой), no-op при повторном выборе, неизвестная
+    вкладка, отсутствие pages, запуск живых предпросмотров."""
+
+    def _make_app(self):
+        from unittest.mock import Mock
+
+        app = ConverterGui.__new__(ConverterGui)
+        app._current_page = None
+        app._refresh_nav_active = Mock()
+        app._update_live_mock = Mock()
+        app._schedule_et_preview = Mock()
+        app.root = Mock()
+        app.root.update_idletasks = Mock()
+        return app
+
+    def _make_pages(self):
+        from unittest.mock import Mock
+
+        pages = {}
+        for name in ("PDF → CSV", "Этикетки DataMatrix", "Быстрый DataMatrix",
+                     "Сканер", "Конвертер", "Этикетка", "Журнал"):
+            page = Mock()
+            page.grid = Mock()
+            page.grid_remove = Mock()
+            page.tkraise = Mock()
+            pages[name] = page
+        return pages
+
+    def test_select_first_page_raises_no_old(self) -> None:
+        app = self._make_app()
+        pages = self._make_pages()
+        app.pages = pages
+        app._select_tab("PDF → CSV")
+        # стартовая страница должна подняться и стать текущей
+        pages["PDF → CSV"].grid.assert_called()
+        pages["PDF → CSV"].tkraise.assert_called()
+        self.assertEqual(app._current_page, "PDF → CSV")
+        app._refresh_nav_active.assert_called()
+        # догоняющий предпросмотр для DataMatrix/Этикетки не вызывается здесь
+        app._update_live_mock.assert_not_called()
+        app._schedule_et_preview.assert_not_called()
+
+    def test_switch_removes_old_and_raises_new(self) -> None:
+        app = self._make_app()
+        pages = self._make_pages()
+        app.pages = pages
+        app._select_tab("PDF → CSV")
+        app._select_tab("Сканер")
+        pages["PDF → CSV"].grid_remove.assert_called()
+        pages["Сканер"].grid.assert_called()
+        pages["Сканер"].tkraise.assert_called()
+        self.assertEqual(app._current_page, "Сканер")
+
+    def test_same_tab_is_noop(self) -> None:
+        app = self._make_app()
+        pages = self._make_pages()
+        app.pages = pages
+        app._select_tab("PDF → CSV")
+        pages["PDF → CSV"].grid_remove.reset_mock()
+        pages["PDF → CSV"].tkraise.reset_mock()
+        app._select_tab("PDF → CSV")
+        pages["PDF → CSV"].grid_remove.assert_not_called()
+        self.assertEqual(app._current_page, "PDF → CSV")
+
+    def test_unknown_tab_returns(self) -> None:
+        app = self._make_app()
+        app.pages = {}
+        app._select_tab("Нет такой")
+        self.assertIsNone(app._current_page)
+
+    def test_no_pages_returns(self) -> None:
+        app = self._make_app()
+        app._select_tab("PDF → CSV")
+        self.assertIsNone(app._current_page)
+
+    def test_datamatrix_page_triggers_live_mock(self) -> None:
+        app = self._make_app()
+        app.pages = self._make_pages()
+        app._select_tab("Этикетки DataMatrix")
+        app._update_live_mock.assert_called()
+
+    def test_label_page_schedules_et_preview(self) -> None:
+        app = self._make_app()
+        app.pages = self._make_pages()
+        app._select_tab("Этикетка")
+        app._schedule_et_preview.assert_called()
+
+
 if __name__ == "__main__":
     unittest.main()
