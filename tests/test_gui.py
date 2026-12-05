@@ -434,6 +434,36 @@ class SelectTabTests(unittest.TestCase):
         app._select_tab("Этикетка")
         app._schedule_et_preview.assert_called()
 
+    def test_switching_flag_reset_after_switch(self) -> None:
+        """Регрессия v1.9.74: во время переключения флаг _switching_tab
+        подавляет <Configure>-перерисовки, после переключения сбрасывается."""
+        app = self._make_app()
+        app.pages = self._make_pages()
+        app._select_tab("PDF → CSV")
+        self.assertEqual(getattr(app, "_switching_tab", False), False)
+        app._select_tab("Сканер")
+        self.assertEqual(getattr(app, "_switching_tab", False), False)
+        self.assertEqual(app._current_page, "Сканер")
+
+    def test_switching_flag_set_while_switching(self) -> None:
+        """Флаг _switching_tab активен в момент выполнения grid-перестановки."""
+        app = self._make_app()
+        pages = self._make_pages()
+        app.pages = pages
+        seen_flags: list[bool] = []
+
+        orig_grid = pages["PDF → CSV"].grid
+        def tracking_grid(*a, **k):
+            seen_flags.append(bool(getattr(app, "_switching_tab", False)))
+            return orig_grid(*a, **k)
+        pages["PDF → CSV"].grid = tracking_grid
+
+        app._select_tab("PDF → CSV")
+        # во время grid старой страницы флаг уже установлен
+        self.assertIn(True, seen_flags)
+        # после переключения сброшен
+        self.assertFalse(getattr(app, "_switching_tab", False))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -320,6 +320,17 @@ class RoundedButton(tk.Frame):
         При показе страницы Tk присылает <Configure> каждой кнопке; без этой
         проверки переключение разделов перерисовывало по 40+ кнопок впустую.
         """
+        # во время переключения страниц (grid_remove + grid) Tk шлёт <Configure>
+        # сотням кнопок/канвасов — перерисовывать их в этот момент не нужно,
+        # один кадр в конце отрисует актуальное состояние.
+        master = self.master
+        while master is not None:
+            if getattr(master, "_switching_tab", False):
+                return
+            try:
+                master = master.master
+            except Exception:
+                break
         try:
             width = self.canvas.winfo_width()
         except Exception:
@@ -4888,6 +4899,11 @@ class ConverterGui:
             return
         if getattr(self, "_current_page", None) == tab_text:
             return
+        # Отключаем фоновые <Configure>-перерисовки на время замены страницы:
+        # иначе десятки RoundedButton/_render-колбэков перерисовываются прямо
+        # в момент переключения и окно «моргает». Обойдём один раз в конце.
+        was_switching = getattr(self, "_switching_tab", False)
+        self._switching_tab = True
         try:
             old = self.pages.get(getattr(self, "_current_page", None))
             if old is not None and old is not page:
@@ -4917,6 +4933,10 @@ class ConverterGui:
                     pass
         except Exception:
             pass
+        finally:
+            # сбрасываем флаг только если нами был установлен (вложенный
+            # вызов _select_tab из предпросмотра должен сохранить флаг)
+            self._switching_tab = was_switching
 
     def _setup_hotkeys(self) -> None:
         """Регистрирует горячие клавиши приложения.
