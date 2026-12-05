@@ -927,7 +927,7 @@ class ConverterGui:
         tools_csv.add_command(label="Выгрузить Excel", command=self._export_excel)
         tools_menu.add_cascade(label="PDF → CSV", menu=tools_csv)
         tools_dm = tk.Menu(tools_menu, tearoff=0)
-        tools_dm.add_command(label="Сгенерировать PDF", command=self._generate_dm_pdf)
+        tools_dm.add_command(label="Сгенерировать", command=self._generate_dm_pdf)
         tools_dm.add_command(label="Печать", command=self._print_dm_pdf)
         tools_dm.add_command(label="Экспорт PNG", command=self._export_dm_png)
         tools_dm.add_command(label="Открыть папку", command=self._open_dm_output_folder)
@@ -2724,6 +2724,10 @@ class ConverterGui:
         left = ttk.Frame(tab2_body, padding=(0, 0, 12, 0))
         left.grid(row=0, column=0, sticky="nsew")
         left.columnconfigure(0, weight=1)
+        # правая колонка (превью) получает остаток; левая форма не должна
+        # раздуваться на весь экран — ей хватает ~560px
+        tab2_body.columnconfigure(0, weight=0, minsize=520)
+        tab2_body.columnconfigure(1, weight=1, minsize=280)
 
         # ===== Блок 1: Данные этикетки =====
         # Единая сетка формы внутри рамки: колонка 0 — подписи (прижаты к правому
@@ -2734,15 +2738,18 @@ class ConverterGui:
         data_frame = ttk.LabelFrame(left, text="Данные этикетки", padding=(10, 6))
         data_frame.grid(row=0, column=0, sticky="ew", pady=(0, 10))
         data_frame.columnconfigure(0, weight=0)
-        data_frame.columnconfigure(1, weight=1)
+        data_frame.columnconfigure(1, weight=0)
         for _c in (2, 3, 4):
             data_frame.columnconfigure(_c, weight=0)
+        # поля ввода не должны растягиваться на всё окно: иначе справа от них
+        # большая пустота, а превью ужимается. Дата/срок/партия уже ограничены
+        # шириной 15-24, файловые поля — умеренной шириной ниже.
 
         # --- Строка: файл CSV ---
         ttk.Label(data_frame, text="Файл CSV или PDF\n(по одному коду\nв строке):").grid(
             row=0, column=0, sticky="e", padx=(0, 8), pady=(0, 8)
         )
-        self.dm_csv_entry = ttk.Entry(data_frame, textvariable=self.dm_csv_var)
+        self.dm_csv_entry = ttk.Entry(data_frame, textvariable=self.dm_csv_var, width=38)
         self.dm_csv_entry.grid(row=0, column=1, sticky="ew", pady=(0, 8))
         self.dm_pick_files_btn = RoundedButton(
             data_frame, text="Выбрать файлы", command=self._select_dm_csv,
@@ -2909,7 +2916,7 @@ class ConverterGui:
         manual_row.columnconfigure(0, weight=1)
         self.dm_manual_code_var = tk.StringVar()
         self.dm_manual_code_entry = ttk.Entry(
-            manual_row, textvariable=self.dm_manual_code_var
+            manual_row, textvariable=self.dm_manual_code_var, width=38
         )
         self.dm_manual_code_entry.grid(row=0, column=0, sticky="ew", padx=(0, 8))
         self.dm_manual_code_entry.bind(
@@ -2933,7 +2940,7 @@ class ConverterGui:
         ttk.Label(output_frame, text="Сохранить PDF:").grid(
             row=0, column=0, sticky="e", padx=(0, 8), pady=(0, 8)
         )
-        self.dm_pdf_entry = ttk.Entry(output_frame, textvariable=self.dm_pdf_var)
+        self.dm_pdf_entry = ttk.Entry(output_frame, textvariable=self.dm_pdf_var, width=38)
         self.dm_pdf_entry.grid(row=0, column=1, sticky="ew", pady=(0, 8))
         RoundedButton(output_frame, text="Выбрать PDF", command=self._select_dm_pdf,
                   style="Neutral", padding=(10, 5),
@@ -2984,75 +2991,75 @@ class ConverterGui:
             show_opts, self.dm_size_code_var, self._on_show_change)
         self.dm_size_code_spin.grid(row=1, column=2, sticky="w", pady=(6, 0))
 
-        # --- Строка: кнопки действий (две аккуратные линейки по 4, без «тофу»-эмодзи) ---
+        # --- Строка: кнопки действий (две аккуратные линейки по 5-6, без
+        # пустой колонки с weight=1 — она растягивала форму вправо) ---
         dm_actions = ttk.Frame(output_frame)
         dm_actions.grid(row=2, column=0, columnspan=5, sticky="ew", pady=(4, 8))
-        dm_actions.columnconfigure(1, weight=1)
+        # колонки БЕЗ weight/uniform: иначе все 6 получают ширину самой широкой
+        # кнопки и панель раздувается вправо. Кнопки встают по своему тексту.
         self.dm_generate_button = RoundedButton(
-            dm_actions, text="Сгенерировать PDF", command=self._generate_dm_pdf,
-            style="Accent", padding=(14, 6),
+            dm_actions, text="Сгенерировать", command=self._generate_dm_pdf,
+            style="Accent", padding=(10, 5),
             icon=ACTION_ICONS["dm_generate"])
-        self.dm_generate_button.grid(row=0, column=0, padx=(0, 6), pady=2)
+        self.dm_generate_button.grid(row=0, column=0, padx=(0, 4), pady=2)
         self.dm_generate_tooltip = _make_tooltip(
             self.dm_generate_button, "Создать PDF с этикетками из выбранных CSV или PDF."
         )
         self.dm_preview_button = RoundedButton(
             dm_actions, text="Предпросмотр", command=self._open_full_preview,
-            style="Info", padding=(12, 6),
+            style="Info", padding=(10, 5),
             icon=ACTION_ICONS["dm_preview"])
-        self.dm_preview_button.grid(row=0, column=2, padx=(0, 6), pady=2)
+        self.dm_preview_button.grid(row=0, column=1, padx=(0, 4), pady=2)
         self.dm_print_button = RoundedButton(
             dm_actions, text="Печать", command=self._print_dm_pdf,
-            style="Warn", padding=(12, 6),
+            style="Warn", padding=(10, 5),
             icon=ACTION_ICONS["dm_print"])
-        self.dm_print_button.grid(row=0, column=3, padx=(0, 6), pady=2)
+        self.dm_print_button.grid(row=0, column=2, padx=(0, 4), pady=2)
         self.dm_textlabel_button = RoundedButton(
-            dm_actions, text="Этикетка без DataMatrix", command=self._dm_generate_text_label,
-            style="Neutral", padding=(12, 6),
+            dm_actions, text="Этикетка без ДМ", command=self._dm_generate_text_label,
+            style="Neutral", padding=(10, 5),
             icon=ACTION_ICONS["dm_plain"])
-        self.dm_textlabel_button.grid(row=0, column=4, padx=(0, 6), pady=2)
+        self.dm_textlabel_button.grid(row=0, column=3, padx=(0, 4), pady=2)
+        self.dm_exportpng_button = RoundedButton(
+            dm_actions, text="Экспорт PNG", command=self._export_dm_png,
+            style="Warn", padding=(10, 5),
+            icon=ACTION_ICONS["png"])
+        self.dm_exportpng_button.grid(row=0, column=4, padx=(0, 4), pady=2)
+        self.dm_help_button = RoundedButton(
+            dm_actions, text="Помощь", command=self._show_dm_help,
+            style="Neutral", padding=(10, 5),
+            icon=ACTION_ICONS["help"])
+        self.dm_help_button.grid(row=1, column=0, padx=(0, 4), pady=2)
         self.dm_textlabel_tooltip = _make_tooltip(
             self.dm_textlabel_button,
             "Создать одну этикетку только из текстовых полей (дата производства, "
             "срок годности, партия, наименование) без DataMatrix."
         )
-        self.dm_exportpng_button = RoundedButton(
-            dm_actions, text="Экспорт PNG", command=self._export_dm_png,
-            style="Warn", padding=(12, 6),
-            icon=ACTION_ICONS["png"])
-        self.dm_exportpng_button.grid(row=1, column=0, padx=(0, 6), pady=2)
         self.dm_openpdf_button = RoundedButton(
             dm_actions, text="Открыть PDF", command=self._open_dm_pdf,
-            style="Neutral", padding=(12, 6),
+            style="Neutral", padding=(10, 5),
             icon=ACTION_ICONS["open_pdf"])
-        self.dm_openpdf_button.grid(row=1, column=2, padx=(0, 6), pady=2)
+        self.dm_openpdf_button.grid(row=1, column=1, padx=(0, 4), pady=2)
         self.dm_openfolder_button = RoundedButton(
             dm_actions, text="Открыть папку", command=self._open_dm_output_folder,
-            style="Neutral", padding=(12, 6),
+            style="Neutral", padding=(10, 5),
             icon=ACTION_ICONS["open_folder"])
-        self.dm_openfolder_button.grid(row=1, column=3, padx=(0, 6), pady=2)
+        self.dm_openfolder_button.grid(row=1, column=2, padx=(0, 4), pady=2)
         self.dm_checkcodes_button = RoundedButton(
-            dm_actions, text="Проверить коды", command=self._check_dm_codes,
-            style="Info", padding=(12, 6),
+            dm_actions, text="Проверка", command=self._check_dm_codes,
+            style="Info", padding=(10, 5),
             icon=ACTION_ICONS["dm_check"])
-        self.dm_checkcodes_button.grid(row=1, column=4, padx=(0, 6), pady=2)
+        self.dm_checkcodes_button.grid(row=1, column=3, padx=(0, 4), pady=2)
         self.dm_batchreport_button = RoundedButton(
-            dm_actions, text="Отчёт о партии", command=self._export_batch_report,
-            style="Neutral", padding=(12, 6),
+            dm_actions, text="Отчёт", command=self._export_batch_report,
+            style="Neutral", padding=(10, 5),
             icon=ACTION_ICONS["dm_report"])
-        self.dm_batchreport_button.grid(row=1, column=5, padx=(0, 6), pady=2)
-
-        self.dm_help_button = RoundedButton(
-            dm_actions, text="Что делают кнопки?", command=self._show_dm_help,
-            style="Neutral", padding=(12, 6),
-            icon=ACTION_ICONS["help"])
-        self.dm_help_button.grid(row=0, column=5, padx=(0, 6), pady=2)
-
+        self.dm_batchreport_button.grid(row=1, column=4, padx=(0, 4), pady=2)
         self.dm_clear_button = RoundedButton(
-            dm_actions, text="Очистить поля", command=self._clear_input_fields,
-            style="Neutral", padding=(12, 6),
+            dm_actions, text="Сброс", command=self._clear_input_fields,
+            style="Neutral", padding=(10, 5),
             icon=ACTION_ICONS["dm_clear"])
-        self.dm_clear_button.grid(row=0, column=6, padx=(0, 6), pady=2)
+        self.dm_clear_button.grid(row=1, column=5, padx=(0, 4), pady=2)
 
         # короткие подсказки при наведении на каждую кнопку
         self._dm_action_tooltips = []
@@ -4014,7 +4021,7 @@ class ConverterGui:
             return
         codes = parse_csv_codes(csv_text)
         if not codes:
-            messagebox.showinfo("Проверка кодов", "В выбранных файлах нет кодов.")
+            messagebox.showinfo("Проверка", "В выбранных файлах нет кодов.")
             return
 
         details = validate_codes(codes)
@@ -4039,14 +4046,14 @@ class ConverterGui:
 
         if bad:
             messagebox.showwarning(
-                "Проверка кодов",
+                "Проверка",
                 f"Всего кодов: {total}\nКорректных: {ok}\n"
                 f"С проблемами: {len(bad)}\nДубликатов: {duplicates}\n\n"
                 f"{text.split(chr(10) + chr(10), 1)[1]}\n\nПодробности в журнале.",
             )
         else:
             messagebox.showinfo(
-                "Проверка кодов",
+                "Проверка",
                 f"Всего кодов: {total}\nКорректных: {ok}\nВсе коды валидны.",
             )
         self._log_op(
@@ -4514,7 +4521,7 @@ class ConverterGui:
             return
         self.dm_status_var.set(f"Этикетка создана: {save_path}")
         messagebox.showinfo(
-            "Этикетка без DataMatrix",
+            "Этикетка без ДМ",
             f"Этикетка создана:\n{save_path}\n\n"
             "Открыть сейчас?",
         )
@@ -9510,7 +9517,7 @@ class ConverterGui:
             default_pdf = Path(self.dm_pdf_var.get().strip()) if self.dm_pdf_var.get().strip() else None
         default_dir = self.last_dir or self.last_output_dir or str(Path.home())
         selected = filedialog.asksaveasfilename(
-            title="Сохранить отчёт о партии",
+            title="Сохранить Отчёт",
             initialdir=default_dir if os.path.isdir(default_dir) else str(Path.home()),
             initialfile="Отчёт_о_партии.txt",
             defaultextension=".txt",
@@ -9549,7 +9556,7 @@ class ConverterGui:
         if os.path.isdir(str(Path(selected).parent)):
             self.last_dir = str(Path(selected).parent)
         self._log_op(f"Отчёт о партии сохранён: {selected}")
-        messagebox.showinfo("Отчёт о партии", f"Отчёт сохранён:\n{selected}")
+        messagebox.showinfo("Отчёт", f"Отчёт сохранён:\n{selected}")
 
     # ------------------------------------------------------------------
     # Вкладка «Сканер»: аккумуляция считанных кодов
@@ -10214,4 +10221,7 @@ def run_gui() -> None:
     global _APP_INSTANCE
     _APP_INSTANCE = app
     root.mainloop()
+
+
+
 

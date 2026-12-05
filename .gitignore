@@ -20,3 +20,6 @@ feedback_token.txt
 feedback_user_id.txt
 .multitool/
 design_variants.html
+
+# служебные бэкапы приложения перед самообновлением
+_backup/

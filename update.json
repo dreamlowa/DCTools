@@ -1,5 +1,5 @@
 {
-  "version": "1.9.74",
-  "url": "https://github.com/dreamlowa/DMTools/releases/download/v1.9.74/DCTools.exe",
-  "notes": "Исправлено мерцание при переключении вкладок: фоновые перерисовки подавляются во время смены страницы и выполняются одним кадром."
+  "version": "1.9.75",
+  "url": "https://github.com/dreamlowa/DMTools/releases/download/v1.9.75/DCTools.exe",
+  "notes": "Вкладка «Этикетки DataMatrix» стала компактнее: панель действий собрана в два плотных ряда без пустой колонки, форма больше не растягивается вправо."
 }
