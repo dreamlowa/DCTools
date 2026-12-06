@@ -27,7 +27,7 @@ from converter import (
     gs1data_to_zint_from_short,
     validate_code_structure,
 )
-from ui.icons import icon
+from ui.icons import attach, icon
 from ui.logbus import log_event
 from ui.tasks import FnThread
 
@@ -96,16 +96,16 @@ class QuickDmPage(QWidget):
 
         buttons = QHBoxLayout()
         self.check_button = QPushButton("Проверить", card)
-        self.check_button.setIcon(icon("check"))
+        attach(self.check_button, "check")
         self.check_button.setObjectName("Primary")
         self.check_button.clicked.connect(self._generate)
         buttons.addWidget(self.check_button)
         clear = QPushButton("Очистить", card)
-        clear.setIcon(icon("erase"))
+        attach(clear, "erase")
         clear.clicked.connect(self._clear)
         buttons.addWidget(clear)
         self.save_button = QPushButton("Сохранить PNG", card)
-        self.save_button.setIcon(icon("image"))
+        attach(self.save_button, "image")
         self.save_button.setEnabled(False)
         self.save_button.clicked.connect(self._save_png)
         buttons.addWidget(self.save_button)

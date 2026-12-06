@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (
 )
 
 from app_paths import app_base_dir, config_path
-from ui.icons import icon
+from ui.icons import icon, retint
 from ui.logbus import log_event
 from ui.pages.converter import ConverterPage
 from ui.pages.dm_labels import DmLabelsPage
@@ -38,7 +38,8 @@ from ui.pages.quick_dm import QuickDmPage
 from ui.pages.scanner import ScannerPage
 from ui.registry import refresh_uninstall_entry
 from ui.settings import Settings
-from ui.theme import THEME_LABELS, THEME_ORDER, palette, stylesheet
+from ui.theme import (THEME_ALIASES, THEME_LABELS, THEME_ORDER,
+                      palette, stylesheet)
 from ui.updates import UpdateManager, open_release_page
 from version import APP_VERSION
 
@@ -47,7 +48,8 @@ NAV_SHORT = {
     "Быстрый DataMatrix": "Быстрый ДМ",
 }
 
-THEME_ICONS = {"light": "☀", "dark": "☾", "dracula": "✦"}
+THEME_ICONS = {"sapphire": "☾", "sapphire-light": "☀",
+               "graphite": "◐", "aurora": "✦"}
 
 
 def _logo_path():
@@ -108,8 +110,10 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.settings = Settings()
         stored = self.settings.get("theme")
+        if isinstance(stored, str) and stored in THEME_ALIASES:
+            stored = THEME_ALIASES[stored]
         if not isinstance(stored, str) or stored not in THEME_ORDER:
-            stored = "dark" if self.settings.get("dark_mode", False) else "light"
+            stored = "sapphire" if self.settings.get("dark_mode", False) else "sapphire-light"
         self.theme = stored
         self.dark = self.theme == "dark"
 
@@ -165,6 +169,8 @@ class MainWindow(QMainWindow):
 
         self._nav_buttons["Этикетки DataMatrix"].setChecked(True)
         self.stack.setCurrentWidget(self.dm_page)
+        QTimer.singleShot(
+            0, lambda: self._place_nav_accent("Этикетки DataMatrix"))
 
         self._apply_theme()
         self._build_menu()
@@ -236,7 +242,7 @@ class MainWindow(QMainWindow):
         sidebar.setObjectName("Card")
         sidebar.setFixedWidth(152)
         sidebar.setSizePolicy(QSizePolicy.Policy.Fixed,
-                              QSizePolicy.Policy.Expanding)
+                              QSizePolicy.Policy.Maximum)
         layout = QVBoxLayout(sidebar)
         layout.setContentsMargins(8, 10, 8, 10)
         layout.setSpacing(6)
@@ -244,21 +250,26 @@ class MainWindow(QMainWindow):
         self._nav_group = QButtonGroup(self)
         self._nav_group.setExclusive(True)
         self._nav_buttons: dict[str, QPushButton] = {}
+        self._nav_accents: dict[str, QFrame] = {}
         for index, name in enumerate(NAV_ITEMS):
-            button = QPushButton(NAV_SHORT.get(name, name), sidebar)
+            button = QPushButton(" " + NAV_SHORT.get(name, name), sidebar)
             button.setObjectName("Nav")
             button.setToolTip(name)
             button.setStyleSheet("font-size: 9pt;")
             button.setIcon(icon(NAV_ICONS.get(name, "dot"), palette(self.theme).text))
-            button.setIconSize(QSize(16, 16))
+            button.setIconSize(QSize(17, 17))
             button.setCheckable(True)
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             button.clicked.connect(lambda _c=False, i=index: self._select_page(i))
             self._nav_group.addButton(button, index)
             self._nav_buttons[name] = button
+            accent = QFrame(button)
+            accent.setObjectName("NavAccent")
+            accent.setFixedSize(3, 18)
+            accent.hide()
+            self._nav_accents[name] = accent
             layout.addWidget(button)
 
-        layout.addStretch(1)
         return sidebar
 
     def _select_page(self, index: int) -> None:
@@ -268,9 +279,19 @@ class MainWindow(QMainWindow):
             button = self._nav_buttons.get(name)
             if button is not None:
                 button.setChecked(True)
-            action = getattr(self, "_view_actions", {}).get(name)
-            if action is not None:
-                action.setChecked(True)
+            self._place_nav_accent(name)
+
+    def _place_nav_accent(self, name: str) -> None:
+        for accent in self._nav_accents.values():
+            accent.hide()
+        button = self._nav_buttons.get(name)
+        accent = self._nav_accents.get(name)
+        if button is None or accent is None:
+            return
+        accent.setGeometry(0, (button.height() - accent.height()) // 2,
+                           accent.width(), accent.height())
+        accent.raise_()
+        accent.show()
 
     def _cycle_theme(self) -> None:
         index = THEME_ORDER.index(self.theme) if self.theme in THEME_ORDER else 0
@@ -278,9 +299,9 @@ class MainWindow(QMainWindow):
 
     def _set_theme(self, theme: str) -> None:
         if theme not in THEME_ORDER:
-            theme = "light"
+            theme = "sapphire"
         self.theme = theme
-        self.dark = theme == "dark"
+        self.dark = theme in ("sapphire", "graphite", "aurora")
         if hasattr(self, "theme_button"):
             self.theme_button.setText(THEME_ICONS[theme])
             self.theme_button.setToolTip(f"Тема: {THEME_LABELS[theme]}")
@@ -291,13 +312,21 @@ class MainWindow(QMainWindow):
         self.settings.store({"theme": theme, "dark_mode": self.dark})
 
     def _toggle_theme(self, dark: bool) -> None:
-        self._set_theme("dark" if dark else "light")
+        self._set_theme("sapphire" if dark else "sapphire-light")
 
     def _apply_theme(self) -> None:
         app = QApplication.instance()
         if app is not None:
             app.setStyleSheet(stylesheet(self.theme))
         self._refresh_nav_icons()
+        self._refresh_button_icons()
+
+    def _refresh_button_icons(self) -> None:
+        p = palette(self.theme)
+        for button in self.findChildren(QPushButton):
+            role = button.objectName()
+            color = p.accent_text if role in ("Primary", "Success") else p.text
+            retint(button, color)
 
     def _refresh_nav_icons(self) -> None:
         if not hasattr(self, "_nav_buttons"):
@@ -308,7 +337,6 @@ class MainWindow(QMainWindow):
 
     def _build_menu(self) -> None:
         bar = self.menuBar()
-        self._view_actions: dict[str, QAction] = {}
 
         file_menu = bar.addMenu("Файл")
         act = QAction("Открыть папку результатов", self)
@@ -343,14 +371,6 @@ class MainWindow(QMainWindow):
         tools_menu.addAction(act)
 
         view_menu = bar.addMenu("Вид")
-        for name in NAV_ITEMS:
-            act = QAction(name, self)
-            act.setCheckable(True)
-            act.triggered.connect(
-                lambda _checked=False, n=name: self._select_page(NAV_ITEMS.index(n)))
-            view_menu.addAction(act)
-            self._view_actions[name] = act
-        view_menu.addSeparator()
         self._theme_actions: dict[str, QAction] = {}
         self._theme_group = QActionGroup(self)
         self._theme_group.setExclusive(True)
@@ -363,8 +383,7 @@ class MainWindow(QMainWindow):
             self._theme_group.addAction(act)
             view_menu.addAction(act)
             self._theme_actions[theme] = act
-        self._dark_action = self._theme_actions["dark"]
-        self._view_actions["Этикетки DataMatrix"].setChecked(True)
+        self._dark_action = self._theme_actions["sapphire"]
 
         scanner_menu = bar.addMenu("Сканер")
         act = QAction("Перейти к сканеру", self)

@@ -6,7 +6,7 @@ import threading
 from pathlib import Path
 
 from PIL import Image
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtGui import QAction, QDragEnterEvent, QDropEvent, QImage, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -41,7 +41,8 @@ from converter import (
 )
 from label_dates import DATE_FORMATS, validate_date_text
 from label_specs import dm_scale_for, parse_label_size, sizes_for_group
-from ui.icons import icon
+from ui.icons import attach, icon
+from ui.logbus import log_event
 from ui.settings import Settings
 from ui.tasks import FnThread
 from ui.widgets import PreviewLabel
@@ -80,7 +81,8 @@ def size_stepper(parent: QWidget) -> QSpinBox:
     spin.setRange(0, 10)
     spin.setValue(0)
     spin.setSpecialValueText("авто")
-    spin.setFixedWidth(66)
+    spin.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    spin.setFixedWidth(78)
     return spin
 
 
@@ -120,8 +122,7 @@ class DmLabelsPage(QWidget):
         title.setObjectName("Muted")
         preview_layout.addWidget(title)
         self.preview = PreviewLabel(preview_card)
-        self.preview.setStyleSheet(
-            "background: #ffffff; border-radius: 8px; color: #6b7280;")
+        self.preview.setObjectName("Preview")
         self.preview.setMinimumHeight(200)
         self.preview.setText("Загрузите файл с кодами")
         preview_layout.addWidget(self.preview, 1)
@@ -130,11 +131,11 @@ class DmLabelsPage(QWidget):
         preview_buttons.setSpacing(6)
         btn_save_pdf = QPushButton("Сохранить PDF", preview_card)
         btn_save_pdf.setObjectName("Primary")
-        btn_save_pdf.setIcon(icon("save"))
+        attach(btn_save_pdf, "save")
         btn_save_pdf.clicked.connect(self._generate)
         preview_buttons.addWidget(btn_save_pdf)
         btn_print = QPushButton("Печать", preview_card)
-        btn_print.setIcon(icon("printer"))
+        attach(btn_print, "printer")
         btn_print.clicked.connect(self._print)
         preview_buttons.addWidget(btn_print)
         preview_buttons.addStretch(1)
@@ -154,12 +155,6 @@ class DmLabelsPage(QWidget):
         outer.addWidget(self._build_data_group(holder))
         outer.addWidget(self._build_manual_group(holder))
         outer.addWidget(self._build_output_group(holder))
-
-        self.status_label = QLabel(
-            "Выберите CSV или PDF с кодами маркировки", holder)
-        self.status_label.setObjectName("Muted")
-        self.status_label.setWordWrap(True)
-        outer.addWidget(self.status_label)
 
         outer.addStretch(1)
 
@@ -184,9 +179,14 @@ class DmLabelsPage(QWidget):
         file_row.addWidget(self.file_edit, 1)
         pick_button = QToolButton(box)
         pick_button.setText("Выбрать…")
-        pick_button.setIcon(icon("files"))
+        pick_button.setObjectName("PickButton")
+        attach(pick_button, "files")
+        pick_button.setIconSize(QSize(16, 16))
         pick_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         pick_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        pick_button.setMinimumHeight(34)
+        pick_button.setMinimumWidth(132)
+        pick_button.setCursor(Qt.CursorShape.PointingHandCursor)
         pick_menu = QMenu(pick_button)
         act_files = QAction("Файлы…", pick_menu)
         act_files.triggered.connect(self._pick_files)
@@ -218,6 +218,7 @@ class DmLabelsPage(QWidget):
         grid.addWidget(self.show_code, row, 0)
         grid.addWidget(QLabel("DataMatrix:", box), row, 1)
         dm_row = QHBoxLayout()
+        dm_row.setSpacing(10)
         self.code_pos_combo = QComboBox(box)
         self.code_pos_combo.addItems(["По центру", "Слева", "Справа"])
         self.code_pos_combo.setMaximumWidth(140)
@@ -268,17 +269,18 @@ class DmLabelsPage(QWidget):
 
         row += 1
         buttons_row = QHBoxLayout()
+        buttons_row.setSpacing(10)
         self.btn_generate = QPushButton("Сгенерировать", box)
         self.btn_generate.setObjectName("Primary")
-        self.btn_generate.setIcon(icon("gear"))
+        attach(self.btn_generate, "gear")
         self.btn_generate.clicked.connect(self._generate)
         buttons_row.addWidget(self.btn_generate)
         self.btn_preview = QPushButton("Предпросмотр", box)
-        self.btn_preview.setIcon(icon("search"))
+        attach(self.btn_preview, "search")
         self.btn_preview.clicked.connect(self._open_preview)
         buttons_row.addWidget(self.btn_preview)
         self.btn_reset = QPushButton("Сброс", box)
-        self.btn_reset.setIcon(icon("reset"))
+        attach(self.btn_reset, "reset")
         self.btn_reset.clicked.connect(self._clear_fields)
         buttons_row.addWidget(self.btn_reset)
         buttons_row.addStretch(1)
@@ -310,7 +312,7 @@ class DmLabelsPage(QWidget):
         self.manual_edit.returnPressed.connect(self._manual_generate)
         row.addWidget(self.manual_edit, 1)
         button = QPushButton("Сгенерировать DataMatrix", box)
-        button.setIcon(icon("grid"))
+        attach(button, "grid")
         button.clicked.connect(self._manual_generate)
         row.addWidget(button)
         layout.addLayout(row)
@@ -318,6 +320,7 @@ class DmLabelsPage(QWidget):
 
     def _date_row(self, parent, grid, row, *, allow_future: bool):
         holder = QHBoxLayout()
+        holder.setSpacing(10)
         edit = QLineEdit(parent)
         edit.setMaximumWidth(130)
         edit.setPlaceholderText("ММ.ГГГГ")
@@ -342,6 +345,7 @@ class DmLabelsPage(QWidget):
 
     def _text_row(self, parent, grid, row):
         holder = QHBoxLayout()
+        holder.setSpacing(10)
         edit = QLineEdit(parent)
         edit.textChanged.connect(self._schedule_preview)
         holder.addWidget(edit, 1)
@@ -359,67 +363,58 @@ class DmLabelsPage(QWidget):
         layout = QVBoxLayout(box)
         layout.setSpacing(10)
 
-        out_row = QHBoxLayout()
-        out_row.addWidget(QLabel("Сохранить PDF:", box))
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(10)
+        grid.setVerticalSpacing(10)
+        grid.setColumnStretch(2, 1)
+
+        grid.addWidget(QLabel("Сохранить PDF:", box), 0, 0)
         self.output_edit = QLineEdit(box)
         self.output_edit.setMinimumWidth(160)
         self.output_edit.setMaximumWidth(420)
         self.output_edit.setPlaceholderText("путь подставится автоматически")
-        out_row.addWidget(self.output_edit, 1)
+        grid.addWidget(self.output_edit, 0, 1)
         hint_out = QLabel("по умолчанию", box)
         hint_out.setObjectName("Muted")
-        out_row.addWidget(hint_out)
-        layout.addLayout(out_row)
+        grid.addWidget(hint_out, 0, 2)
 
-        self._build_actions(layout, box)
-
-        tpl_box = QVBoxLayout()
-        tpl_box.setSpacing(6)
+        grid.addWidget(QLabel("Шаблон:", box), 1, 0)
         tpl_row = QHBoxLayout()
-        tpl_row.addWidget(QLabel("Шаблон:", box))
+        tpl_row.setSpacing(6)
         self.profile_combo = QComboBox(box)
         self.profile_combo.addItems(sorted(self._profiles.keys()))
         self.profile_combo.setFixedWidth(200)
         tpl_row.addWidget(self.profile_combo)
-        tpl_row.addStretch(1)
-        tpl_box.addLayout(tpl_row)
-
-        tpl_buttons = QHBoxLayout()
-        tpl_buttons.setSpacing(6)
         btn_apply = QPushButton("Применить", box)
-        btn_apply.setIcon(icon("check"))
-        btn_apply.setToolTip(
-            "Применить шаблон, сохранённый в настройках программы.")
-        btn_apply.setStyleSheet("padding: 4px 8px;")
+        attach(btn_apply, "check")
+        btn_apply.setStyleSheet("padding: 5px 9px;")
         btn_apply.clicked.connect(self._apply_selected_profile)
-        tpl_buttons.addWidget(btn_apply)
+        tpl_row.addWidget(btn_apply)
         btn_save = QPushButton("В настройки", box)
-        btn_save.setIcon(icon("save"))
-        btn_save.setToolTip(
-            "Сохранить текущие поля как шаблон в конфиг программы "
-            "(DCTools_config.json).")
-        btn_save.setStyleSheet("padding: 4px 8px;")
+        attach(btn_save, "save")
+        btn_save.setStyleSheet("padding: 5px 9px;")
         btn_save.clicked.connect(self._save_profile)
-        tpl_buttons.addWidget(btn_save)
+        tpl_row.addWidget(btn_save)
         btn_load = QPushButton("Из файла…", box)
-        btn_load.setIcon(icon("load"))
-        btn_load.setToolTip(
-            "Импортировать шаблон из внешнего JSON-файла и добавить в список.")
-        btn_load.setStyleSheet("padding: 4px 8px;")
+        attach(btn_load, "load")
+        btn_load.setStyleSheet("padding: 5px 9px;")
         btn_load.clicked.connect(self._load_profile_from_file)
-        tpl_buttons.addWidget(btn_load)
+        tpl_row.addWidget(btn_load)
         btn_delete = QPushButton("Удалить", box)
-        btn_delete.setIcon(icon("trash"))
+        attach(btn_delete, "trash")
         btn_delete.setToolTip("Удалить выбранный шаблон из настроек программы.")
-        btn_delete.setStyleSheet("padding: 4px 8px;")
+        btn_delete.setStyleSheet("padding: 5px 9px;")
         btn_delete.clicked.connect(self._delete_profile)
-        tpl_buttons.addWidget(btn_delete)
-        tpl_buttons.addStretch(1)
-        tpl_box.addLayout(tpl_buttons)
-        layout.addLayout(tpl_box)
+        tpl_row.addWidget(btn_delete)
+        tpl_row.addStretch(1)
+        grid.addLayout(tpl_row, 1, 1, 1, 2)
+
+        self._build_actions(grid, 2, box)
+        layout.addLayout(grid)
         return box
 
-    def _build_actions(self, container: QVBoxLayout, parent: QWidget) -> None:
+    def _build_actions(self, grid: QGridLayout, row: int,
+                       parent: QWidget) -> None:
         actions = QHBoxLayout()
         actions.setSpacing(6)
 
@@ -442,7 +437,7 @@ class DmLabelsPage(QWidget):
         add("Отчёт", self._batch_report, "", "bars")
         add("Помощь", self._show_help, "", "help")
         actions.addStretch(1)
-        container.addLayout(actions)
+        grid.addLayout(actions, row, 1, 1, 2)
 
     def _load_settings(self) -> None:
         values = self.settings.dm_defaults()
@@ -517,7 +512,8 @@ class DmLabelsPage(QWidget):
         self.size_combo.blockSignals(False)
 
     def _set_status(self, text: str) -> None:
-        self.status_label.setText(text)
+        if isinstance(text, str) and text:
+            log_event(f"Этикетки: {text}")
 
     def _validate_and_mark(self, edit: QLineEdit, fmt: QComboBox,
                            allow_future: bool) -> bool:
@@ -892,7 +888,7 @@ class DmLabelsPage(QWidget):
         close_row = QHBoxLayout()
         close_row.addStretch(1)
         btn_close = QPushButton("Закрыть", dialog)
-        btn_close.setIcon(icon("cross"))
+        attach(btn_close, "cross")
         btn_close.clicked.connect(dialog.accept)
         close_row.addWidget(btn_close)
         lay.addLayout(close_row)

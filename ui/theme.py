@@ -115,42 +115,66 @@ DARK = Palette(
 )
 
 
-DRACULA = Palette(
-    bg="#282c34",
-    card="#21252b",
-    card_alt="#2c313a",
-    border="#3a4150",
-    text="#dddddd",
-    muted="#8a93a6",
-    accent="#bd93f9",
-    accent_hover="#cba6ff",
-    accent_text="#1e1f29",
-    success="#50fa7b",
-    warn="#ffb86c",
-    danger="#ff5555",
-    field="#1b1d23",
-    selected="#3d4658",
+GRAPHITE = Palette(
+    bg="#101113",
+    card="#181a1d",
+    card_alt="#1d2024",
+    border="#26292e",
+    text="#f1f2f4",
+    muted="#8b9099",
+    accent="#e8ebef",
+    accent_hover="#ffffff",
+    accent_text="#15171a",
+    success="#5fd39b",
+    warn="#d9b45c",
+    danger="#e9797b",
+    field="#141518",
+    selected="#23262b",
 )
 
-THEMES = {"light": LIGHT, "dark": DARK, "dracula": DRACULA}
-THEME_LABELS = {
-    "light": "Светлая тема",
-    "dark": "Тёмная тема",
-    "dracula": "Тема PyDracula",
+AURORA = Palette(
+    bg="#0b0e16",
+    card="#141927",
+    card_alt="#1a2030",
+    border="#2a3247",
+    text="#f0f2f8",
+    muted="#8791a8",
+    accent="#7c83ff",
+    accent_hover="#9aa0ff",
+    accent_text="#ffffff",
+    success="#4fe0a6",
+    warn="#f0c469",
+    danger="#ff7a8a",
+    field="#10141f",
+    selected="#1e2540",
+)
+
+THEMES = {
+    "sapphire": DARK,
+    "sapphire-light": LIGHT,
+    "graphite": GRAPHITE,
+    "aurora": AURORA,
 }
-THEME_ORDER = ("light", "dark", "dracula")
+THEME_LABELS = {
+    "sapphire": "Sapphire",
+    "sapphire-light": "Sapphire Light",
+    "graphite": "Graphite",
+    "aurora": "Aurora",
+}
+THEME_ORDER = ("sapphire", "sapphire-light", "graphite", "aurora")
+THEME_ALIASES = {"dark": "sapphire", "light": "sapphire-light",
+                 "dracula": "sapphire"}
 
 
 def palette(theme: str | bool) -> Palette:
     if isinstance(theme, bool):
         return DARK if theme else LIGHT
-    return THEMES.get(theme, LIGHT)
+    return THEMES.get(THEME_ALIASES.get(theme, theme), DARK)
 
 
 def stylesheet(theme: str | bool) -> str:
-    name = "dark" if theme is True else "light" if theme is False else theme
+    name = "sapphire" if theme is True else "sapphire-light" if theme is False else theme
     p = palette(name)
-    dracula = name == "dracula"
     check_path = _icon_url("check.svg")
     chevron = _icon_url("chevron-down.svg")
     spin_up = _icon_url("spin-up.svg")
@@ -292,6 +316,29 @@ def stylesheet(theme: str | bool) -> str:
     QToolButton:pressed, QToolButton:checked {{
         background: {p.selected};
     }}
+    QToolButton#PickButton {{
+        background: {p.card_alt};
+        border: 1px solid {p.border};
+        border-radius: 8px;
+        padding: 7px 28px 7px 12px;
+        font-weight: 600;
+        color: {p.text};
+    }}
+    QToolButton#PickButton:hover {{
+        background: {p.selected};
+        border-color: {p.accent};
+    }}
+    QToolButton#PickButton:pressed {{
+        background: {p.border};
+    }}
+    QToolButton#PickButton::menu-indicator {{
+        image: url("{chevron}");
+        subcontrol-origin: padding;
+        subcontrol-position: center right;
+        width: 12px;
+        height: 12px;
+        right: 9px;
+    }}
     QLabel#Error {{
         color: {p.danger};
     }}
@@ -360,31 +407,35 @@ def stylesheet(theme: str | bool) -> str:
         height: 12px;
     }}
     QSpinBox {{
-        padding-right: 18px;
+        padding-left: 8px;
+        padding-right: 15px;
     }}
     QSpinBox::up-button, QSpinBox::down-button {{
         subcontrol-origin: border;
-        width: 16px;
+        width: 15px;
+        height: 50%;
         background: transparent;
         border: none;
     }}
     QSpinBox::up-button {{
         subcontrol-position: top right;
-        margin: 3px 2px 0 0;
     }}
     QSpinBox::down-button {{
         subcontrol-position: bottom right;
-        margin: 0 2px 3px 0;
+    }}
+    QSpinBox::up-button:hover, QSpinBox::down-button:hover {{
+        background: {p.selected};
+        border-radius: 3px;
     }}
     QSpinBox::up-arrow {{
         image: url("{spin_up}");
-        width: 8px;
-        height: 5px;
+        width: 7px;
+        height: 4px;
     }}
     QSpinBox::down-arrow {{
         image: url("{spin_down}");
-        width: 8px;
-        height: 5px;
+        width: 7px;
+        height: 4px;
     }}
     QPushButton {{
         background: {p.card_alt};
@@ -423,7 +474,6 @@ def stylesheet(theme: str | bool) -> str:
         text-align: left;
         padding: 9px 12px;
         border: 1px solid transparent;
-        border-left: 3px solid transparent;
         border-radius: 8px;
         background: transparent;
         color: {p.text};
@@ -432,18 +482,27 @@ def stylesheet(theme: str | bool) -> str:
     QPushButton#Nav:hover {{
         background: {p.card_alt};
         border-color: transparent;
-        border-left: 3px solid {p.border};
     }}
     QPushButton#Nav:checked {{
         background: {p.selected};
         border-color: transparent;
-        border-left: 3px solid {p.accent};
         color: {p.text};
         font-weight: 600;
     }}
     QCheckBox {{
         background: transparent;
         spacing: 6px;
+    }}
+    QFrame#NavAccent {{
+        background: {p.accent};
+        border: none;
+        border-radius: 2px;
+    }}
+    QLabel#Preview {{
+        background: {p.field};
+        color: {p.muted};
+        border: 1px solid {p.border};
+        border-radius: 10px;
     }}
     QProgressBar {{
         background: {p.card_alt};
@@ -477,73 +536,6 @@ def stylesheet(theme: str | bool) -> str:
         color: {p.text};
         border: 1px solid {p.border};
         padding: 4px;
-    }}
-    """
-    if dracula:
-        return base + f"""
-    /* Слой в стиле PyDracula: плоские поля, капсульные галочки, цветная полоса
-       выделения, скруглённый ползунок прокрутки. */
-    QLineEdit, QComboBox, QSpinBox, QPlainTextEdit, QTextEdit {{
-        border: 2px solid {p.field};
-        border-radius: 5px;
-        selection-background-color: #ff79c6;
-        selection-color: #ffffff;
-    }}
-    QLineEdit:hover, QComboBox:hover, QSpinBox:hover,
-    QPlainTextEdit:hover, QTextEdit:hover {{
-        border: 2px solid #404758;
-    }}
-    QLineEdit:focus, QComboBox:focus, QSpinBox:focus,
-    QPlainTextEdit:focus, QTextEdit:focus {{
-        border: 2px solid #5b657c;
-    }}
-    QCheckBox::indicator {{
-        border-radius: 10px;
-        border: 2px solid {p.card_alt};
-        background: {p.card_alt};
-    }}
-    QCheckBox::indicator:checked {{
-        background: {p.accent};
-        border-color: {p.accent};
-    }}
-    QPushButton {{
-        border-radius: 5px;
-    }}
-    QPushButton#Nav {{
-        border-left: 3px solid transparent;
-        border-radius: 4px;
-    }}
-    QPushButton#Nav:checked {{
-        border-left: 3px solid {p.accent};
-        background: {p.card_alt};
-        border-color: transparent;
-    }}
-    QPushButton#Nav:hover {{
-        background: {p.card_alt};
-        border-color: transparent;
-        border-left: 3px solid rgba(189, 147, 249, 120);
-    }}
-    QProgressBar {{
-        border-radius: 4px;
-    }}
-    QProgressBar::chunk {{
-        background: {p.accent};
-        border-radius: 3px;
-    }}
-    QScrollBar::handle:vertical {{
-        background: {p.accent};
-        border-radius: 4px;
-        min-height: 25px;
-    }}
-    QScrollBar::handle:horizontal {{
-        background: {p.accent};
-        border-radius: 4px;
-        min-width: 25px;
-    }}
-    QToolTip {{
-        border: none;
-        border-left: 2px solid #ff79c6;
-        padding-left: 8px;
     }}
     """
     return base

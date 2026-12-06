@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
 import scanner
 import scanner_devices
 from converter import validate_code_structure
-from ui.icons import icon
+from ui.icons import attach, icon
 from ui.logbus import log_event
 
 
@@ -77,11 +77,11 @@ class ScannerPage(QWidget):
         self.port_combo.setMinimumWidth(280)
         com_layout.addWidget(self.port_combo, 1)
         refresh = QPushButton("Обновить", com_box)
-        refresh.setIcon(icon("reset"))
+        attach(refresh, "reset")
         refresh.clicked.connect(self._refresh_ports)
         com_layout.addWidget(refresh)
         self.connect_button = QPushButton("Подключиться", com_box)
-        self.connect_button.setIcon(icon("plug"))
+        attach(self.connect_button, "plug")
         self.connect_button.clicked.connect(self._toggle_com)
         com_layout.addWidget(self.connect_button)
         body.addWidget(com_box)
@@ -92,15 +92,15 @@ class ScannerPage(QWidget):
 
         buttons = QHBoxLayout()
         clear = QPushButton("Очистить список", card)
-        clear.setIcon(icon("erase"))
+        attach(clear, "erase")
         clear.clicked.connect(self._clear)
         buttons.addWidget(clear)
         save_csv = QPushButton("Сохранить в CSV", card)
-        save_csv.setIcon(icon("save"))
+        attach(save_csv, "save")
         save_csv.clicked.connect(self._save_csv)
         buttons.addWidget(save_csv)
         save_xlsx = QPushButton("Экспорт в Excel", card)
-        save_xlsx.setIcon(icon("table"))
+        attach(save_xlsx, "table")
         save_xlsx.clicked.connect(self._save_xlsx)
         buttons.addWidget(save_xlsx)
         buttons.addStretch(1)

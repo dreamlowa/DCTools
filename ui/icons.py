@@ -9,7 +9,7 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 
-from PySide6.QtCore import QByteArray, Qt
+from PySide6.QtCore import QByteArray, QSize, Qt
 from PySide6.QtGui import QIcon, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 
@@ -93,3 +93,23 @@ def icon(name: str, color: str = DEFAULT_COLOR) -> QIcon:
 
 def has_icon(name: str) -> bool:
     return (ICONS / f"{ALIASES.get(name, name)}.svg").is_file()
+
+def attach(button, name: str, size: int = 16) -> None:
+    """Поставить иконку кнопке и запомнить её имя для перекраски под тему.
+
+    Qt рисует подпись вплотную к иконке, поэтому добавляем тонкий пробел
+    перед текстом — зазор становится заметным.
+    """
+    button.setProperty("iconName", name)
+    button.setIconSize(QSize(size, size))
+    button.setIcon(icon(name))
+    text = button.text()
+    if text and not text.startswith("\u2009"):
+        button.setText("\u2009" + text)
+
+
+def retint(widget, color: str) -> None:
+    """Перекрасить иконку виджета, если она была поставлена через attach()."""
+    name = widget.property("iconName")
+    if isinstance(name, str) and name:
+        widget.setIcon(icon(name, color))

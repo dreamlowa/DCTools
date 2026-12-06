@@ -34,7 +34,7 @@ from converter_utils import gs1_check_digit
 from label_dates import DATE_FORMATS, normalize_date, validate_date_text
 from label_specs import ALL_LABEL_SIZES, parse_label_size
 from ui.logbus import log_event
-from ui.icons import icon
+from ui.icons import attach, icon
 from ui.settings import Settings
 from ui.tasks import FnThread
 from ui.widgets import PreviewLabel
@@ -187,20 +187,20 @@ class EanLabelPage(QWidget):
 
         buttons = QHBoxLayout()
         self.save_button = QPushButton("Сохранить PDF", holder)
-        self.save_button.setIcon(icon("save"))
+        attach(self.save_button, "save")
         self.save_button.setObjectName("Primary")
         self.save_button.clicked.connect(self._save_pdf)
         buttons.addWidget(self.save_button)
         self.print_button = QPushButton("Печать", holder)
-        self.print_button.setIcon(icon("printer"))
+        attach(self.print_button, "printer")
         self.print_button.clicked.connect(self._print)
         buttons.addWidget(self.print_button)
         open_pdf = QPushButton("Открыть PDF", holder)
-        open_pdf.setIcon(icon("doc"))
+        attach(open_pdf, "doc")
         open_pdf.clicked.connect(self._open_pdf)
         buttons.addWidget(open_pdf)
         reset = QPushButton("Сброс", holder)
-        reset.setIcon(icon("reset"))
+        attach(reset, "reset")
         reset.clicked.connect(self._reset)
         buttons.addWidget(reset)
         buttons.addStretch(1)
@@ -224,7 +224,7 @@ class EanLabelPage(QWidget):
         caption.setObjectName("Muted")
         preview_layout.addWidget(caption)
         self.preview = PreviewLabel(preview_card)
-        self.preview.setStyleSheet("background: #ffffff; border-radius: 8px;")
+        self.preview.setObjectName("Preview")
         self.preview.setText("Заполните поля этикетки")
         preview_layout.addWidget(self.preview, 1)
         layout.addWidget(preview_card, 2)
