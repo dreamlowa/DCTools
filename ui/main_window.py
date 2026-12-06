@@ -411,7 +411,7 @@ class MainWindow(QMainWindow):
         act = QAction("GitHub", self)
         act.triggered.connect(
             lambda: QDesktopServices.openUrl(
-                QUrl("https://github.com/dreamlowa/DMTools")))
+                QUrl("https://github.com/dreamlowa/DCTools")))
         help_menu.addAction(act)
 
     def _open_results_folder(self) -> None:

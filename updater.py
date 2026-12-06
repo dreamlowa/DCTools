@@ -28,10 +28,10 @@ from version import APP_VERSION
 
 # Адрес манифеста обновлений на GitHub. Замените на фактический URL.
 UPDATE_MANIFEST_URL = (
-    "https://raw.githubusercontent.com/dreamlowa/DMTools/main/update.json"
+    "https://raw.githubusercontent.com/dreamlowa/DCTools/main/update.json"
 )
 # Страница загрузки: открывается, если автообновление не удалось
-RELEASE_PAGE_URL = "https://github.com/dreamlowa/DMTools/releases/latest"
+RELEASE_PAGE_URL = "https://github.com/dreamlowa/DCTools/releases/latest"
 # Имя вспомогательного помощника обновления (собирается отдельно в EXE)
 UPDATER_HELPER = "updater_helper.exe"
 

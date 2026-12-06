@@ -1105,7 +1105,7 @@ class ConverterGui:
         всегда отдаёт актуальную версию установщика. После загрузки предлагает
         открыть папку или запустить установщик."""
         from updater import download_file
-        url = ("https://github.com/dreamlowa/DMTools/releases/latest/download/"
+        url = ("https://github.com/dreamlowa/DCTools/releases/latest/download/"
                "dctools_setup.exe")
         # спрашиваем, куда сохранить
         default_dir = self.last_dir or self.last_output_dir or str(Path.home())
@@ -9403,7 +9403,7 @@ class ConverterGui:
                     import urllib.parse
                     import webbrowser as _wb
                     title = f"[{topic_var.get()}] {text_body.splitlines()[0][:80]}"
-                    _wb.open("https://github.com/dreamlowa/DMTools/issues/new?"
+                    _wb.open("https://github.com/dreamlowa/DCTools/issues/new?"
                              + urllib.parse.urlencode({"title": title, "body": body}))
                 return
             send_button.configure(state="disabled")
