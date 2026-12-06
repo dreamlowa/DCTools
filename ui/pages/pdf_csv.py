@@ -125,7 +125,7 @@ class PdfCsvPage(QWidget):
 
         grid = QGridLayout()
         grid.setHorizontalSpacing(10)
-        grid.setVerticalSpacing(8)
+        grid.setVerticalSpacing(12)
         grid.setColumnStretch(1, 1)
 
         grid.addWidget(QLabel("Источник:", card), 0, 0)
@@ -180,7 +180,7 @@ class PdfCsvPage(QWidget):
         body.addWidget(hint)
 
         buttons = QHBoxLayout()
-        buttons.setSpacing(8)
+        buttons.setSpacing(10)
         self.start_button = QPushButton("Начать конвертацию", card)
         self.start_button.setObjectName("Primary")
         self.start_button.clicked.connect(self._start)

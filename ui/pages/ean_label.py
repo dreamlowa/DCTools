@@ -113,7 +113,7 @@ class EanLabelPage(QWidget):
         data = QGroupBox("Данные этикетки", holder)
         grid = QGridLayout(data)
         grid.setHorizontalSpacing(10)
-        grid.setVerticalSpacing(8)
+        grid.setVerticalSpacing(12)
         grid.setColumnStretch(1, 1)
 
         grid.addWidget(QLabel("GTIN:"), 0, 0)
@@ -168,7 +168,7 @@ class EanLabelPage(QWidget):
         style_box = QGroupBox("Оформление", holder)
         style_grid = QGridLayout(style_box)
         style_grid.setHorizontalSpacing(10)
-        style_grid.setVerticalSpacing(8)
+        style_grid.setVerticalSpacing(12)
         self.bold_name = QCheckBox("Наименование жирным", style_box)
         self.bold_name.toggled.connect(self._schedule)
         style_grid.addWidget(self.bold_name, 0, 0, 1, 2)

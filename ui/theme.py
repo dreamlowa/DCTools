@@ -67,6 +67,9 @@ def palette(dark: bool) -> Palette:
 def stylesheet(dark: bool) -> str:
     p = palette(dark)
     check_path = (ASSETS / "check.svg").as_posix()
+    chevron = (ASSETS / "chevron-down.svg").as_posix()
+    spin_up = (ASSETS / "spin-up.svg").as_posix()
+    spin_down = (ASSETS / "spin-down.svg").as_posix()
     return f"""
     QWidget {{
         background: {p.bg};
@@ -114,10 +117,6 @@ def stylesheet(dark: bool) -> str:
     }}
     QLineEdit[error="true"] {{
         border: 1px solid {p.danger};
-    }}
-    QComboBox::drop-down {{
-        border: none;
-        width: 22px;
     }}
     QComboBox QLineEdit {{
         background: transparent;

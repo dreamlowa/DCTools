@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSizePolicy,
     QStackedWidget,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -38,6 +39,24 @@ from ui.settings import Settings
 from ui.theme import stylesheet
 from ui.updates import UpdateManager, open_release_page
 from version import APP_VERSION
+
+NAV_SHORT = {
+    "Этикетки DataMatrix": "Этикетки ДМ",
+    "Быстрый DataMatrix": "Быстрый ДМ",
+}
+
+
+def _logo_path():
+    base = app_base_dir()
+    for candidate in (
+        base / "icons" / "dc-tools-256.png",
+        base / "logo.png",
+        base / "centrdelfin.ico",
+    ):
+        if candidate.is_file():
+            return candidate
+    return None
+
 
 NAV_ITEMS = [
     "PDF → CSV",
@@ -80,8 +99,8 @@ class MainWindow(QMainWindow):
         self.resize(1440, 860)
         self.setMinimumSize(1080, 640)
 
-        icon_path = app_base_dir() / "icons" / "dc-tools-256.png"
-        if icon_path.is_file():
+        icon_path = _logo_path()
+        if icon_path is not None:
             self.setWindowIcon(QIcon(str(icon_path)))
 
         central = QWidget(self)
@@ -154,8 +173,8 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(12, 8, 12, 8)
         layout.setSpacing(10)
 
-        logo_path = app_base_dir() / "icons" / "dc-tools-256.png"
-        if logo_path.is_file():
+        logo_path = _logo_path()
+        if logo_path is not None:
             logo = QLabel(header)
             pixmap = QPixmap(str(logo_path)).scaled(
                 28, 28, Qt.AspectRatioMode.KeepAspectRatio,
@@ -178,6 +197,18 @@ class MainWindow(QMainWindow):
         layout.addLayout(titles)
         layout.addStretch(1)
 
+        self.theme_button = QToolButton(header)
+        self.theme_button.setCheckable(True)
+        self.theme_button.setChecked(self.dark)
+        self.theme_button.setAutoRaise(True)
+        self.theme_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.theme_button.setToolTip("Тёмная тема")
+        self.theme_button.setText("☀" if self.dark else "☾")
+        self.theme_button.setStyleSheet("font-size: 15pt; padding: 0 6px;")
+        self.theme_button.toggled.connect(self._toggle_theme)
+        self.theme_check = self.theme_button
+        layout.addWidget(self.theme_button)
+
         version = QLabel(f"v{APP_VERSION}", header)
         version.setObjectName("Muted")
         layout.addWidget(version)
@@ -186,7 +217,7 @@ class MainWindow(QMainWindow):
     def _build_sidebar(self, parent: QWidget) -> QWidget:
         sidebar = QFrame(parent)
         sidebar.setObjectName("Card")
-        sidebar.setFixedWidth(220)
+        sidebar.setFixedWidth(152)
         sidebar.setSizePolicy(QSizePolicy.Policy.Fixed,
                               QSizePolicy.Policy.Expanding)
         layout = QVBoxLayout(sidebar)
@@ -197,8 +228,10 @@ class MainWindow(QMainWindow):
         self._nav_group.setExclusive(True)
         self._nav_buttons: dict[str, QPushButton] = {}
         for index, name in enumerate(NAV_ITEMS):
-            button = QPushButton(name, sidebar)
+            button = QPushButton(NAV_SHORT.get(name, name), sidebar)
             button.setObjectName("Nav")
+            button.setToolTip(name)
+            button.setStyleSheet("font-size: 9pt;")
             button.setCheckable(True)
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             button.clicked.connect(lambda _c=False, i=index: self._select_page(i))
@@ -207,11 +240,6 @@ class MainWindow(QMainWindow):
             layout.addWidget(button)
 
         layout.addStretch(1)
-
-        self.theme_check = QCheckBox("Тёмная тема", sidebar)
-        self.theme_check.setChecked(self.dark)
-        self.theme_check.toggled.connect(self._toggle_theme)
-        layout.addWidget(self.theme_check)
         return sidebar
 
     def _select_page(self, index: int) -> None:
@@ -227,6 +255,8 @@ class MainWindow(QMainWindow):
 
     def _toggle_theme(self, dark: bool) -> None:
         self.dark = bool(dark)
+        if hasattr(self, "theme_button"):
+            self.theme_button.setText("☀" if self.dark else "☾")
         self._apply_theme()
         self.settings.store({"dark_mode": self.dark})
 

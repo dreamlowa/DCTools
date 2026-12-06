@@ -9,6 +9,7 @@ from PyInstaller.utils.hooks import collect_all
 datas = [
     ('centrdelfin.ico', '.'),
     ('logo.png', '.'),
+    ('icons', 'icons'),
     ('CHANGELOG.md', '.'),
     ('tcltk/tcl_library', '_tcl_data'),
     ('tcltk/tk_library', '_tk_data'),

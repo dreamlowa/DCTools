@@ -72,11 +72,11 @@ class ConverterPage(QWidget):
         card.setObjectName("Card")
         body = QVBoxLayout(card)
         body.setContentsMargins(16, 14, 16, 14)
-        body.setSpacing(8)
+        body.setSpacing(10)
 
         grid = QGridLayout()
         grid.setHorizontalSpacing(10)
-        grid.setVerticalSpacing(8)
+        grid.setVerticalSpacing(12)
         grid.setColumnStretch(1, 1)
 
         grid.addWidget(QLabel("Файл:", card), 0, 0)
@@ -124,7 +124,7 @@ class ConverterPage(QWidget):
         batch = QGroupBox("Пакетная конвертация папки", card)
         batch_layout = QGridLayout(batch)
         batch_layout.setHorizontalSpacing(10)
-        batch_layout.setVerticalSpacing(8)
+        batch_layout.setVerticalSpacing(12)
         batch_layout.setColumnStretch(1, 1)
         batch_layout.addWidget(QLabel("Папка:", batch), 0, 0)
         self.folder_edit = QLineEdit(batch)
