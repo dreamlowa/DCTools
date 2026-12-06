@@ -38,6 +38,7 @@ from converter import (
     write_codes_xlsx,
 )
 from ui.logbus import log_event
+from ui.icons import icon
 from ui.settings import Settings
 from ui.tasks import FnThread
 
@@ -83,7 +84,7 @@ class DropZone(QLabel):
         self.setText("Перетащите PDF-файлы или папку сюда")
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.setMinimumHeight(64)
-        self.setObjectName("Muted")
+        self.setObjectName("DropZone")
 
     def set_dragging(self, active: bool) -> None:
         self.setProperty("dragging", active)
@@ -116,11 +117,6 @@ class PdfCsvPage(QWidget):
         body.setSpacing(10)
 
         self.drop = DropZone(card)
-        self.drop.setStyleSheet(
-            "QLabel { border: 1px dashed #b9c0ca; border-radius: 10px;"
-            " color: #656b76; background: transparent; }"
-            "QLabel[dragging=\"true\"] { border-color: #2d6cdf; color: #2d6cdf; }"
-        )
         body.addWidget(self.drop)
 
         grid = QGridLayout()
@@ -134,9 +130,11 @@ class PdfCsvPage(QWidget):
         self.source_edit.setPlaceholderText("PDF-файл или папка")
         grid.addWidget(self.source_edit, 0, 1)
         pick_file = QPushButton("Выбрать PDF", card)
+        pick_file.setIcon(icon("doc"))
         pick_file.clicked.connect(self._pick_files)
         grid.addWidget(pick_file, 0, 2)
         pick_folder = QPushButton("Выбрать папку", card)
+        pick_folder.setIcon(icon("folder"))
         pick_folder.clicked.connect(self._pick_folder)
         grid.addWidget(pick_folder, 0, 3)
 
@@ -150,6 +148,7 @@ class PdfCsvPage(QWidget):
         self.output_edit.setEnabled(False)
         grid.addWidget(self.output_edit, 2, 1)
         self.output_button = QPushButton("Выбрать файл", card)
+        self.output_button.setIcon(icon("save"))
         self.output_button.setEnabled(False)
         self.output_button.clicked.connect(self._pick_output)
         grid.addWidget(self.output_button, 2, 2)
@@ -182,20 +181,25 @@ class PdfCsvPage(QWidget):
         buttons = QHBoxLayout()
         buttons.setSpacing(10)
         self.start_button = QPushButton("Начать конвертацию", card)
+        self.start_button.setIcon(icon("play"))
         self.start_button.setObjectName("Primary")
         self.start_button.clicked.connect(self._start)
         buttons.addWidget(self.start_button)
         self.stop_button = QPushButton("Остановить", card)
+        self.stop_button.setIcon(icon("stop"))
         self.stop_button.setEnabled(False)
         self.stop_button.clicked.connect(self._stop)
         buttons.addWidget(self.stop_button)
         open_folder = QPushButton("Перейти в папку", card)
+        open_folder.setIcon(icon("folder"))
         open_folder.clicked.connect(self._open_output_folder)
         buttons.addWidget(open_folder)
         open_codes = QPushButton("Открыть код", card)
+        open_codes.setIcon(icon("code"))
         open_codes.clicked.connect(self._show_codes)
         buttons.addWidget(open_codes)
         excel = QPushButton("Выгрузить Excel", card)
+        excel.setIcon(icon("table"))
         excel.clicked.connect(self._export_excel)
         buttons.addWidget(excel)
         buttons.addStretch(1)
@@ -475,6 +479,7 @@ class PdfCsvPage(QWidget):
         view.setPlainText("\n".join(lines))
         layout.addWidget(view)
         close = QPushButton("Закрыть", dialog)
+        close.setIcon(icon("cross"))
         close.clicked.connect(dialog.accept)
         row = QHBoxLayout()
         row.addStretch(1)

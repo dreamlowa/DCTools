@@ -173,8 +173,93 @@ def _moon(p: QPainter, c: str) -> None:
     p.drawPath(path.subtracted(cut))
 
 
+def _play(p: QPainter, c: str) -> None:
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor(c))
+    path = QPainterPath(QPointF(12, 8))
+    path.lineTo(24, 16)
+    path.lineTo(12, 24)
+    path.closeSubpath()
+    p.drawPath(path)
+
+
+def _stop(p: QPainter, c: str) -> None:
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor(c))
+    p.drawRoundedRect(QRectF(10, 10, 12, 12), 2.5, 2.5)
+
+
+def _table(p: QPainter, c: str) -> None:
+    _pen(p, c)
+    p.drawRect(QRectF(7, 9, 18, 14))
+    for y in (13.5, 18.5):
+        p.drawLine(QPointF(7, y), QPointF(25, y))
+    for x in (12.5, 18.5):
+        p.drawLine(QPointF(x, 9), QPointF(x, 23))
+
+
+def _plug(p: QPainter, c: str) -> None:
+    _pen(p, c)
+    p.drawRect(QRectF(11, 14, 10, 8))
+    p.drawLine(QPointF(13.5, 14), QPointF(13.5, 9))
+    p.drawLine(QPointF(18.5, 14), QPointF(18.5, 9))
+    p.drawLine(QPointF(16, 22), QPointF(16, 25))
+
+
+def _cross(p: QPainter, c: str) -> None:
+    _pen(p, c, 2.8)
+    p.drawLine(QPointF(10, 10), QPointF(22, 22))
+    p.drawLine(QPointF(22, 10), QPointF(10, 22))
+
+
+def _upload(p: QPainter, c: str) -> None:
+    _pen(p, c)
+    p.drawLine(QPointF(16, 22), QPointF(16, 9))
+    p.drawLine(QPointF(11, 14), QPointF(16, 9))
+    p.drawLine(QPointF(21, 14), QPointF(16, 9))
+    p.drawLine(QPointF(9, 6), QPointF(23, 6))
+
+
+def _grid(p: QPainter, c: str) -> None:
+    _pen(p, c)
+    for x in (8, 17):
+        for y in (8, 17):
+            p.drawRect(QRectF(x, y, 7, 7))
+
+
+def _erase(p: QPainter, c: str) -> None:
+    _pen(p, c)
+    p.save()
+    p.translate(16, 16)
+    p.rotate(-35)
+    p.drawRect(QRectF(-8, -4.5, 16, 9))
+    p.drawLine(QPointF(-1, -4.5), QPointF(-1, 4.5))
+    p.restore()
+
+
+def _code(p: QPainter, c: str) -> None:
+    _pen(p, c)
+    path = QPainterPath(QPointF(13, 9))
+    path.lineTo(8, 16)
+    path.lineTo(13, 23)
+    p.drawPath(path)
+    path = QPainterPath(QPointF(19, 9))
+    path.lineTo(24, 16)
+    path.lineTo(19, 23)
+    p.drawPath(path)
+
+
 DRAWERS = {
     "gear": _gear,
+    "play": _play,
+    "stop": _stop,
+    "table": _table,
+    "plug": _plug,
+    "cross": _cross,
+    "upload": _upload,
+    "grid": _grid,
+    "erase": _erase,
+    "code": _code,
     "search": _search,
     "printer": _printer,
     "image": _image,

@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 )
 
 from app_paths import log_file_path
+from ui.icons import icon
 from ui.logbus import BUS
 
 LEVEL_COLORS = {
@@ -54,14 +55,17 @@ class JournalPage(QWidget):
         toolbar.addWidget(self.autoscroll_check)
 
         refresh = QPushButton("Обновить из файла", self)
+        refresh.setIcon(icon("reset"))
         refresh.clicked.connect(self._load_from_file)
         toolbar.addWidget(refresh)
 
         clear = QPushButton("Очистить", self)
+        clear.setIcon(icon("erase"))
         clear.clicked.connect(self._clear)
         toolbar.addWidget(clear)
 
         folder = QPushButton("Открыть файл журнала", self)
+        folder.setIcon(icon("doc"))
         folder.clicked.connect(self._open_log_file)
         toolbar.addWidget(folder)
         layout.addLayout(toolbar)

@@ -31,6 +31,7 @@ from converter_utils import (
     unique_target,
 )
 from ui.logbus import log_event
+from ui.icons import icon
 from ui.settings import Settings
 from ui.tasks import FnThread
 
@@ -85,6 +86,7 @@ class ConverterPage(QWidget):
         self.file_edit.setReadOnly(True)
         grid.addWidget(self.file_edit, 0, 1)
         pick = QPushButton("Выбрать файл", card)
+        pick.setIcon(icon("files"))
         pick.clicked.connect(self._pick_file)
         grid.addWidget(pick, 0, 2)
 
@@ -100,6 +102,7 @@ class ConverterPage(QWidget):
         self.to_combo.setMaximumWidth(280)
         grid.addWidget(self.to_combo, 2, 1, Qt.AlignmentFlag.AlignLeft)
         self.convert_button = QPushButton("Конвертировать", card)
+        self.convert_button.setIcon(icon("play"))
         self.convert_button.setObjectName("Primary")
         self.convert_button.clicked.connect(self._convert)
         grid.addWidget(self.convert_button, 2, 2)
@@ -116,6 +119,7 @@ class ConverterPage(QWidget):
 
         buttons = QHBoxLayout()
         open_folder = QPushButton("Открыть папку", card)
+        open_folder.setIcon(icon("folder"))
         open_folder.clicked.connect(self._open_folder)
         buttons.addWidget(open_folder)
         buttons.addStretch(1)
@@ -131,12 +135,14 @@ class ConverterPage(QWidget):
         self.folder_edit.setReadOnly(True)
         batch_layout.addWidget(self.folder_edit, 0, 1)
         pick_folder = QPushButton("Выбрать папку", batch)
+        pick_folder.setIcon(icon("folder"))
         pick_folder.clicked.connect(self._pick_folder)
         batch_layout.addWidget(pick_folder, 0, 2)
         self.folder_status = QLabel("", batch)
         self.folder_status.setObjectName("Muted")
         batch_layout.addWidget(self.folder_status, 1, 0, 1, 3)
         self.folder_button = QPushButton("Конвертировать папку", batch)
+        self.folder_button.setIcon(icon("play"))
         self.folder_button.clicked.connect(self._convert_folder)
         batch_layout.addWidget(self.folder_button, 2, 1, Qt.AlignmentFlag.AlignLeft)
         note = QLabel(

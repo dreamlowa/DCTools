@@ -7,10 +7,59 @@ Wanderson M. Pimenta): графит #282c34/#21252b, акцент #bd93f9, де�
 """
 from __future__ import annotations
 
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
 ASSETS = Path(__file__).resolve().parent / "assets"
+
+# Резервные SVG: если папку assets не упаковали в EXE, значки всё равно
+# нарисуются — файлы будут созданы во временной папке при первом запуске.
+FALLBACK_SVG = {
+    "check.svg": (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" '
+        'viewBox="0 0 14 14"><path d="M3 7.2 L5.8 10 L11 4.2" fill="none" '
+        'stroke="#ffffff" stroke-width="2" stroke-linecap="round" '
+        'stroke-linejoin="round"/></svg>'
+    ),
+    "chevron-down.svg": (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" '
+        'viewBox="0 0 12 12"><path d="M2.5 4.5 L6 8 L9.5 4.5" fill="none" '
+        'stroke="#6b7280" stroke-width="1.6" stroke-linecap="round" '
+        'stroke-linejoin="round"/></svg>'
+    ),
+    "spin-up.svg": (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" '
+        'viewBox="0 0 10 10"><path d="M2 6.5 L5 3.5 L8 6.5" fill="none" '
+        'stroke="#6b7280" stroke-width="1.6" stroke-linecap="round" '
+        'stroke-linejoin="round"/></svg>'
+    ),
+    "spin-down.svg": (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" '
+        'viewBox="0 0 10 10"><path d="M2 3.5 L5 6.5 L8 3.5" fill="none" '
+        'stroke="#6b7280" stroke-width="1.6" stroke-linecap="round" '
+        'stroke-linejoin="round"/></svg>'
+    ),
+}
+
+
+def _icon_url(name: str) -> str:
+    """Путь к SVG: сначала рядом с пакетом, иначе — резервная копия в temp."""
+    path = ASSETS / name
+    if path.is_file():
+        return path.as_posix()
+    svg = FALLBACK_SVG.get(name)
+    if svg is None:
+        return ""
+    try:
+        folder = Path(tempfile.gettempdir()) / "dctools-assets"
+        folder.mkdir(parents=True, exist_ok=True)
+        target = folder / name
+        if not target.is_file():
+            target.write_text(svg, encoding="utf-8")
+        return target.as_posix()
+    except OSError:
+        return ""
 
 
 @dataclass(frozen=True)
@@ -102,10 +151,10 @@ def stylesheet(theme: str | bool) -> str:
     name = "dark" if theme is True else "light" if theme is False else theme
     p = palette(name)
     dracula = name == "dracula"
-    check_path = (ASSETS / "check.svg").as_posix()
-    chevron = (ASSETS / "chevron-down.svg").as_posix()
-    spin_up = (ASSETS / "spin-up.svg").as_posix()
-    spin_down = (ASSETS / "spin-down.svg").as_posix()
+    check_path = _icon_url("check.svg")
+    chevron = _icon_url("chevron-down.svg")
+    spin_up = _icon_url("spin-up.svg")
+    spin_down = _icon_url("spin-down.svg")
     base = f"""
     QWidget {{
         background: {p.bg};
@@ -177,6 +226,116 @@ def stylesheet(theme: str | bool) -> str:
         background: {p.accent};
         border-color: {p.accent};
         image: url("{check_path}");
+    }}
+    QRadioButton {{
+        background: transparent;
+        spacing: 7px;
+    }}
+    QRadioButton::indicator {{
+        width: 16px;
+        height: 16px;
+        border: 1px solid {p.border};
+        border-radius: 8px;
+        background: {p.field};
+    }}
+    QRadioButton::indicator:hover {{
+        border-color: {p.accent};
+    }}
+    QRadioButton::indicator:checked {{
+        border: 1px solid {p.accent};
+        background: qradialgradient(cx:0.5, cy:0.5, radius:0.5,
+            fx:0.5, fy:0.5,
+            stop:0 {p.accent}, stop:0.42 {p.accent},
+            stop:0.5 {p.field}, stop:1 {p.field});
+    }}
+    QMenuBar {{
+        background: transparent;
+        color: {p.text};
+    }}
+    QMenuBar::item {{
+        padding: 5px 9px;
+        background: transparent;
+        border-radius: 6px;
+    }}
+    QMenuBar::item:selected {{
+        background: {p.card_alt};
+    }}
+    QMenu {{
+        background: {p.card};
+        border: 1px solid {p.border};
+        border-radius: 10px;
+        padding: 6px;
+    }}
+    QMenu::item {{
+        padding: 7px 24px 7px 14px;
+        border-radius: 6px;
+    }}
+    QMenu::item:selected {{
+        background: {p.selected};
+        color: {p.text};
+    }}
+    QMenu::separator {{
+        height: 1px;
+        background: {p.border};
+        margin: 5px 8px;
+    }}
+    QToolButton {{
+        border-radius: 8px;
+        padding: 4px;
+    }}
+    QToolButton:hover {{
+        background: {p.card_alt};
+    }}
+    QToolButton:pressed, QToolButton:checked {{
+        background: {p.selected};
+    }}
+    QLabel#Error {{
+        color: {p.danger};
+    }}
+    QLabel#Ok {{
+        color: {p.success};
+    }}
+    QLabel#DropZone {{
+        border: 1px dashed {p.border};
+        border-radius: 10px;
+        color: {p.muted};
+        background: {p.card_alt};
+        padding: 18px;
+    }}
+    QLabel#DropZone[dragging="true"] {{
+        border-color: {p.accent};
+        color: {p.accent};
+        background: {p.selected};
+    }}
+    QTableWidget, QTableView {{
+        background: {p.card};
+        alternate-background-color: {p.card_alt};
+        gridline-color: {p.border};
+        border: 1px solid {p.border};
+        border-radius: 10px;
+        selection-background-color: {p.selected};
+        selection-color: {p.text};
+    }}
+    QHeaderView::section {{
+        background: {p.card_alt};
+        color: {p.muted};
+        border: none;
+        border-bottom: 1px solid {p.border};
+        padding: 7px 8px;
+        font-weight: 600;
+    }}
+    QListWidget {{
+        background: {p.field};
+        border: 1px solid {p.border};
+        border-radius: 8px;
+    }}
+    QListWidget::item {{
+        padding: 6px 8px;
+        border-radius: 6px;
+    }}
+    QListWidget::item:selected {{
+        background: {p.selected};
+        color: {p.text};
     }}
     QComboBox QAbstractItemView {{
         background: {p.card};

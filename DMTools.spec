@@ -10,6 +10,7 @@ datas = [
     ('centrdelfin.ico', '.'),
     ('logo.png', '.'),
     ('icons', 'icons'),
+    ('ui/assets', 'ui/assets'),
     ('CHANGELOG.md', '.'),
     ('tcltk/tcl_library', '_tcl_data'),
     ('tcltk/tk_library', '_tk_data'),

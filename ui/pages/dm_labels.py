@@ -251,7 +251,7 @@ class DmLabelsPage(QWidget):
         self.date_edit, self.date_fmt, self.date_bold, self.date_size = (
             self._date_row(box, grid, row, allow_future=False))
         self.date_error = QLabel("", box)
-        self.date_error.setStyleSheet("color: #c33b3b;")
+        self.date_error.setObjectName("Error")
         grid.addWidget(self.date_error, row, 4)
 
         row += 1
@@ -261,7 +261,7 @@ class DmLabelsPage(QWidget):
         self.expiry_edit, self.expiry_fmt, self.expiry_bold, self.expiry_size = (
             self._date_row(box, grid, row, allow_future=True))
         self.expiry_error = QLabel("", box)
-        self.expiry_error.setStyleSheet("color: #c33b3b;")
+        self.expiry_error.setObjectName("Error")
         grid.addWidget(self.expiry_error, row, 4)
 
         row += 1
@@ -322,6 +322,7 @@ class DmLabelsPage(QWidget):
         self.manual_edit.returnPressed.connect(self._manual_generate)
         row.addWidget(self.manual_edit, 1)
         button = QPushButton("Сгенерировать DataMatrix", box)
+        button.setIcon(icon("grid"))
         button.clicked.connect(self._manual_generate)
         row.addWidget(button)
         layout.addLayout(row)
@@ -398,12 +399,14 @@ class DmLabelsPage(QWidget):
         tpl_buttons = QHBoxLayout()
         tpl_buttons.setSpacing(6)
         btn_apply = QPushButton("Применить", box)
+        btn_apply.setIcon(icon("check"))
         btn_apply.setToolTip(
             "Применить шаблон, сохранённый в настройках программы.")
         btn_apply.setStyleSheet("padding: 4px 8px;")
         btn_apply.clicked.connect(self._apply_selected_profile)
         tpl_buttons.addWidget(btn_apply)
         btn_save = QPushButton("В настройки", box)
+        btn_save.setIcon(icon("save"))
         btn_save.setToolTip(
             "Сохранить текущие поля как шаблон в конфиг программы "
             "(DCTools_config.json).")
@@ -411,12 +414,14 @@ class DmLabelsPage(QWidget):
         btn_save.clicked.connect(self._save_profile)
         tpl_buttons.addWidget(btn_save)
         btn_load = QPushButton("Из файла…", box)
+        btn_load.setIcon(icon("load"))
         btn_load.setToolTip(
             "Импортировать шаблон из внешнего JSON-файла и добавить в список.")
         btn_load.setStyleSheet("padding: 4px 8px;")
         btn_load.clicked.connect(self._load_profile_from_file)
         tpl_buttons.addWidget(btn_load)
         btn_delete = QPushButton("Удалить", box)
+        btn_delete.setIcon(icon("trash"))
         btn_delete.setToolTip("Удалить выбранный шаблон из настроек программы.")
         btn_delete.setStyleSheet("padding: 4px 8px;")
         btn_delete.clicked.connect(self._delete_profile)
@@ -909,6 +914,7 @@ class DmLabelsPage(QWidget):
         close_row = QHBoxLayout()
         close_row.addStretch(1)
         btn_close = QPushButton("Закрыть", dialog)
+        btn_close.setIcon(icon("cross"))
         btn_close.clicked.connect(dialog.accept)
         close_row.addWidget(btn_close)
         lay.addLayout(close_row)

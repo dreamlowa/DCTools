@@ -34,6 +34,7 @@ from converter_utils import gs1_check_digit
 from label_dates import DATE_FORMATS, normalize_date, validate_date_text
 from label_specs import ALL_LABEL_SIZES, parse_label_size
 from ui.logbus import log_event
+from ui.icons import icon
 from ui.settings import Settings
 from ui.tasks import FnThread
 from ui.widgets import PreviewLabel
@@ -186,16 +187,20 @@ class EanLabelPage(QWidget):
 
         buttons = QHBoxLayout()
         self.save_button = QPushButton("Сохранить PDF", holder)
+        self.save_button.setIcon(icon("save"))
         self.save_button.setObjectName("Primary")
         self.save_button.clicked.connect(self._save_pdf)
         buttons.addWidget(self.save_button)
         self.print_button = QPushButton("Печать", holder)
+        self.print_button.setIcon(icon("printer"))
         self.print_button.clicked.connect(self._print)
         buttons.addWidget(self.print_button)
         open_pdf = QPushButton("Открыть PDF", holder)
+        open_pdf.setIcon(icon("doc"))
         open_pdf.clicked.connect(self._open_pdf)
         buttons.addWidget(open_pdf)
         reset = QPushButton("Сброс", holder)
+        reset.setIcon(icon("reset"))
         reset.clicked.connect(self._reset)
         buttons.addWidget(reset)
         buttons.addStretch(1)
@@ -257,10 +262,10 @@ class EanLabelPage(QWidget):
             self.gtin_hint.setText("")
         elif error:
             self.gtin_hint.setText(error[0].upper() + error[1:])
-            self.gtin_hint.setStyleSheet("color: #c33b3b;")
+            self.gtin_hint.setObjectName("Error")
         else:
             self.gtin_hint.setText(message)
-            self.gtin_hint.setStyleSheet("color: #1f9d55;")
+            self.gtin_hint.setObjectName("Ok")
         self._schedule()
 
     def _schedule(self, *_args) -> None:
