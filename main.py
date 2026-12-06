@@ -1,69 +1,42 @@
+"""Точка входа DC Tools (Qt / PySide6).
+
+Прежний Tkinter-интерфейс сохранён в tk_main.py как запасной вариант.
+"""
+from __future__ import annotations
+
 import sys
 
 
-def early_update_check() -> None:
-    """Ранняя проверка обновлений ДО построения основного GUI, в отдельном
-    потоке. Сделано специально, чтобы обновление срабатывало даже если
-    графический интерфейс сломан или падает при запуске: поток переживает
-    краш GUI-потока и может предложить обновление в простом диалоге,
-    не зависящем от основного окна."""
-    try:
-        import threading
-        threading.Thread(target=_early_work, daemon=True).start()
-    except Exception:
-        pass
+def main() -> None:
+    from PySide6.QtGui import QFont
+    from PySide6.QtWidgets import QApplication
 
+    from ui.main_window import MainWindow
 
-def _early_work() -> None:
-    try:
-        from updater import check_for_update, run_self_update
-        import tkinter as tk
-        from tkinter import messagebox
-        import time
-
-        # даём основному GUI время стартовать; если он падает — поток всё
-        # равно продолжает и показывает обновление
-        time.sleep(1.0)
-
-        result = check_for_update()
-        if result.get("status") != "ok":
-            return
-        update = result.get("update")
-        if update is None:
-            return
-
-        # простой tk-диалог, не зависящий от экземпляра GUI
-        root = tk.Tk()
-        root.withdraw()
-        notes = (update.get("notes") or "").strip()
-        msg = (f"Доступна новая версия v{update.get('version')}.\n"
-               f"Хотите скачать и установить её сейчас?")
-        if notes:
-            msg += f"\n\nЧто нового:\n{notes}"
-        if not messagebox.askyesno("Обновление DC Tools", msg):
-            root.destroy()
-            return
-        root.destroy()
-        err = run_self_update(update["url"])
-        if err:
-            root = tk.Tk()
-            root.withdraw()
-            messagebox.showerror("Обновление", err)
-            root.destroy()
-    except Exception:
-        pass
+    app = QApplication(sys.argv)
+    app.setApplicationName("DC Tools")
+    app.setOrganizationName("ООО Дельфин центр")
+    app.setFont(QFont("Segoe UI", 10))
+    window = MainWindow()
+    window.show()
+    sys.exit(app.exec())
 
 
 if __name__ == "__main__":
-    # Автопроверка обновлений выполняется в gui.py (одна, при старте интерфейса),
-    # чтобы не было двух одинаковых окон обновления. Ранняя проверка в
-    # отдельном потоке отключена намеренно.
-    from gui import run_gui
     try:
-        import threading
-        from updater import fix_shortcut_at_startup
-        # правка ярлыков (PowerShell) не должна задерживать показ окна
-        threading.Thread(target=fix_shortcut_at_startup, daemon=True).start()
+        main()
     except Exception:
-        pass
-    run_gui()
+        import traceback
+        traceback.print_exc()
+        try:
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(
+                0,
+                "Не удалось запустить DC Tools.\n\n"
+                "Подробности записаны в журнал DCTools_log.txt.",
+                "DC Tools",
+                0x10,
+            )
+        except Exception:
+            pass
+        raise

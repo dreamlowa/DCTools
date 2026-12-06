@@ -1,0 +1,377 @@
+"""Главное окно Qt-версии DC Tools."""
+from __future__ import annotations
+
+import json
+import threading
+from pathlib import Path
+
+from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtGui import QAction, QDesktopServices, QIcon, QPixmap
+from PySide6.QtWidgets import (
+    QApplication,
+    QButtonGroup,
+    QCheckBox,
+    QFileDialog,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QMainWindow,
+    QMessageBox,
+    QPushButton,
+    QSizePolicy,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from app_paths import app_base_dir, config_path
+from ui.logbus import log_event
+from ui.pages.converter import ConverterPage
+from ui.pages.dm_labels import DmLabelsPage
+from ui.pages.ean_label import EanLabelPage
+from ui.pages.journal import JournalPage
+from ui.pages.pdf_csv import PdfCsvPage
+from ui.pages.quick_dm import QuickDmPage
+from ui.pages.scanner import ScannerPage
+from ui.registry import refresh_uninstall_entry
+from ui.settings import Settings
+from ui.theme import stylesheet
+from ui.updates import UpdateManager, open_release_page
+from version import APP_VERSION
+
+NAV_ITEMS = [
+    "PDF → CSV",
+    "Этикетки DataMatrix",
+    "Быстрый DataMatrix",
+    "Сканер",
+    "Конвертер",
+    "Этикетка",
+    "Журнал",
+]
+
+
+class PlaceholderPage(QWidget):
+    def __init__(self, title: str, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        layout = QVBoxLayout(self)
+        layout.addStretch(1)
+        heading = QLabel(title, self)
+        heading.setStyleSheet("font-size: 18pt; font-weight: 600;")
+        heading.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(heading)
+        note = QLabel(
+            "Этот раздел ещё переносится с Tkinter на Qt.\n"
+            "Функциональность старой версии продолжает работать в DC Tools.",
+            self,
+        )
+        note.setObjectName("Muted")
+        note.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(note)
+        layout.addStretch(1)
+
+
+class MainWindow(QMainWindow):
+    def __init__(self) -> None:
+        super().__init__()
+        self.settings = Settings()
+        self.dark = bool(self.settings.get("dark_mode", False))
+
+        self.setWindowTitle(f"DC Tools v{APP_VERSION}")
+        self.resize(1440, 860)
+        self.setMinimumSize(1080, 640)
+
+        icon_path = app_base_dir() / "icons" / "dc-tools-256.png"
+        if icon_path.is_file():
+            self.setWindowIcon(QIcon(str(icon_path)))
+
+        central = QWidget(self)
+        root = QVBoxLayout(central)
+        root.setContentsMargins(10, 8, 10, 10)
+        root.setSpacing(8)
+        root.addWidget(self._build_header(central))
+
+        body = QHBoxLayout()
+        body.setSpacing(10)
+        body.addWidget(self._build_sidebar(central))
+        self.stack = QStackedWidget(central)
+        body.addWidget(self.stack, 1)
+        root.addLayout(body, 1)
+        self.setCentralWidget(central)
+
+        self.dm_page = DmLabelsPage(self.settings, self)
+        self.journal_page = JournalPage(self)
+        self.pdf_page = PdfCsvPage(self.settings, self)
+        self.conv_page = ConverterPage(self.settings, self)
+        self.quick_page = QuickDmPage(self)
+        self.scanner_page = ScannerPage(self)
+        self.ean_page = EanLabelPage(self.settings, self)
+        self.pages: dict[str, QWidget] = {}
+        for name in NAV_ITEMS:
+            if name == "Этикетки DataMatrix":
+                page: QWidget = self.dm_page
+            elif name == "Журнал":
+                page = self.journal_page
+            elif name == "PDF → CSV":
+                page = self.pdf_page
+            elif name == "Конвертер":
+                page = self.conv_page
+            elif name == "Быстрый DataMatrix":
+                page = self.quick_page
+            elif name == "Сканер":
+                page = self.scanner_page
+            elif name == "Этикетка":
+                page = self.ean_page
+            else:
+                page = PlaceholderPage(name, self)
+            self.pages[name] = page
+            self.stack.addWidget(page)
+
+        self._nav_buttons["Этикетки DataMatrix"].setChecked(True)
+        self.stack.setCurrentWidget(self.dm_page)
+
+        self._apply_theme()
+        self._build_menu()
+        self._updates = UpdateManager(self, self)
+        QTimer.singleShot(1500, lambda: self._updates.check(False))
+        refresh_uninstall_entry()
+        try:
+            import updater
+            threading.Thread(
+                target=updater.fix_shortcut_at_startup, daemon=True).start()
+        except Exception:
+            pass
+        geometry = self.settings.get("qt_window_geometry")
+        if isinstance(geometry, str) and geometry:
+            try:
+                self.restoreGeometry(bytes.fromhex(geometry))
+            except ValueError:
+                pass
+
+    def _build_header(self, parent: QWidget) -> QWidget:
+        header = QFrame(parent)
+        header.setObjectName("Card")
+        layout = QHBoxLayout(header)
+        layout.setContentsMargins(12, 8, 12, 8)
+        layout.setSpacing(10)
+
+        logo_path = app_base_dir() / "icons" / "dc-tools-256.png"
+        if logo_path.is_file():
+            logo = QLabel(header)
+            pixmap = QPixmap(str(logo_path)).scaled(
+                28, 28, Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation)
+            logo.setPixmap(pixmap)
+            layout.addWidget(logo)
+
+        titles = QVBoxLayout()
+        titles.setSpacing(0)
+        title = QLabel("DC Tools", header)
+        title.setStyleSheet("font-size: 13pt; font-weight: 700;")
+        titles.addWidget(title)
+        subtitle = QLabel(
+            "PDF → CSV, этикетки DataMatrix «Честного знака», печать, "
+            "сканер и журнал операций",
+            header,
+        )
+        subtitle.setObjectName("Muted")
+        titles.addWidget(subtitle)
+        layout.addLayout(titles)
+        layout.addStretch(1)
+
+        version = QLabel(f"v{APP_VERSION}", header)
+        version.setObjectName("Muted")
+        layout.addWidget(version)
+        return header
+
+    def _build_sidebar(self, parent: QWidget) -> QWidget:
+        sidebar = QFrame(parent)
+        sidebar.setObjectName("Card")
+        sidebar.setFixedWidth(220)
+        sidebar.setSizePolicy(QSizePolicy.Policy.Fixed,
+                              QSizePolicy.Policy.Expanding)
+        layout = QVBoxLayout(sidebar)
+        layout.setContentsMargins(8, 10, 8, 10)
+        layout.setSpacing(6)
+
+        self._nav_group = QButtonGroup(self)
+        self._nav_group.setExclusive(True)
+        self._nav_buttons: dict[str, QPushButton] = {}
+        for index, name in enumerate(NAV_ITEMS):
+            button = QPushButton(name, sidebar)
+            button.setObjectName("Nav")
+            button.setCheckable(True)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.clicked.connect(lambda _c=False, i=index: self._select_page(i))
+            self._nav_group.addButton(button, index)
+            self._nav_buttons[name] = button
+            layout.addWidget(button)
+
+        layout.addStretch(1)
+
+        self.theme_check = QCheckBox("Тёмная тема", sidebar)
+        self.theme_check.setChecked(self.dark)
+        self.theme_check.toggled.connect(self._toggle_theme)
+        layout.addWidget(self.theme_check)
+        return sidebar
+
+    def _select_page(self, index: int) -> None:
+        self.stack.setCurrentIndex(index)
+        if 0 <= index < len(NAV_ITEMS):
+            name = NAV_ITEMS[index]
+            button = self._nav_buttons.get(name)
+            if button is not None:
+                button.setChecked(True)
+            action = getattr(self, "_view_actions", {}).get(name)
+            if action is not None:
+                action.setChecked(True)
+
+    def _toggle_theme(self, dark: bool) -> None:
+        self.dark = bool(dark)
+        self._apply_theme()
+        self.settings.store({"dark_mode": self.dark})
+
+    def _apply_theme(self) -> None:
+        app = QApplication.instance()
+        if app is not None:
+            app.setStyleSheet(stylesheet(self.dark))
+
+    def _build_menu(self) -> None:
+        bar = self.menuBar()
+        self._view_actions: dict[str, QAction] = {}
+
+        file_menu = bar.addMenu("Файл")
+        act = QAction("Открыть папку результатов", self)
+        act.triggered.connect(self._open_results_folder)
+        file_menu.addAction(act)
+        file_menu.addSeparator()
+        act = QAction("Экспорт настроек…", self)
+        act.triggered.connect(self._export_settings)
+        file_menu.addAction(act)
+        act = QAction("Импорт настроек…", self)
+        act.triggered.connect(self._import_settings)
+        file_menu.addAction(act)
+        file_menu.addSeparator()
+        act = QAction("Выход", self)
+        act.setShortcut("Ctrl+Q")
+        act.triggered.connect(self.close)
+        file_menu.addAction(act)
+
+        tools_menu = bar.addMenu("Инструменты")
+        act = QAction("Открыть журнал", self)
+        act.triggered.connect(lambda: self._select_page(NAV_ITEMS.index("Журнал")))
+        tools_menu.addAction(act)
+        act = QAction("Очистить журнал", self)
+        act.triggered.connect(self.journal_page._clear)
+        tools_menu.addAction(act)
+        act = QAction("Открыть папку программы", self)
+        act.triggered.connect(self._open_program_folder)
+        tools_menu.addAction(act)
+        tools_menu.addSeparator()
+        act = QAction("Сообщить об ошибке (MAX)", self)
+        act.triggered.connect(self._open_max)
+        tools_menu.addAction(act)
+
+        view_menu = bar.addMenu("Вид")
+        for name in NAV_ITEMS:
+            act = QAction(name, self)
+            act.setCheckable(True)
+            act.triggered.connect(
+                lambda _checked=False, n=name: self._select_page(NAV_ITEMS.index(n)))
+            view_menu.addAction(act)
+            self._view_actions[name] = act
+        view_menu.addSeparator()
+        self._dark_action = QAction("Тёмная тема", self)
+        self._dark_action.setCheckable(True)
+        self._dark_action.setChecked(self.dark)
+        self._dark_action.toggled.connect(self.theme_check.setChecked)
+        self.theme_check.toggled.connect(self._dark_action.setChecked)
+        view_menu.addAction(self._dark_action)
+        self._view_actions["Этикетки DataMatrix"].setChecked(True)
+
+        scanner_menu = bar.addMenu("Сканер")
+        act = QAction("Перейти к сканеру", self)
+        act.triggered.connect(lambda: self._select_page(NAV_ITEMS.index("Сканер")))
+        scanner_menu.addAction(act)
+        act = QAction("Обновить список портов", self)
+        act.triggered.connect(self.scanner_page._refresh_ports)
+        scanner_menu.addAction(act)
+
+        help_menu = bar.addMenu("Справка")
+        act = QAction("О программе", self)
+        act.triggered.connect(self._show_about)
+        help_menu.addAction(act)
+        act = QAction("Проверить обновления", self)
+        act.triggered.connect(lambda: self._updates.check(True))
+        help_menu.addAction(act)
+        act = QAction("Страница загрузки", self)
+        act.triggered.connect(open_release_page)
+        help_menu.addAction(act)
+        act = QAction("GitHub", self)
+        act.triggered.connect(
+            lambda: QDesktopServices.openUrl(
+                QUrl("https://github.com/dreamlowa/DMTools")))
+        help_menu.addAction(act)
+
+    def _open_results_folder(self) -> None:
+        last = self.settings.get("last_dir") or self.settings.get("last_output_dir")
+        folder = Path(last) if isinstance(last, str) and last else Path.home()
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
+
+    def _open_program_folder(self) -> None:
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(app_base_dir())))
+
+    def _open_max(self) -> None:
+        QDesktopServices.openUrl(QUrl("https://max.ru"))
+        log_event("Открыт мессенджер MAX.")
+
+    def _export_settings(self) -> None:
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Экспорт настроек", str(Path.home() / "DCTools_settings.json"),
+            "JSON (*.json)")
+        if not path:
+            return
+        try:
+            text = config_path().read_text(encoding="utf-8")
+            Path(path).write_text(text, encoding="utf-8")
+        except OSError as exc:
+            QMessageBox.warning(self, "Экспорт", f"Не удалось сохранить: {exc}")
+            return
+        QMessageBox.information(self, "Экспорт", f"Настройки сохранены:\n{path}")
+
+    def _import_settings(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Импорт настроек", str(Path.home()), "JSON (*.json)")
+        if not path:
+            return
+        try:
+            data = json.loads(Path(path).read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "Импорт", f"Не удалось прочитать файл: {exc}")
+            return
+        if not isinstance(data, dict):
+            QMessageBox.warning(self, "Импорт", "Файл настроек повреждён.")
+            return
+        self.settings.store(data)
+        QMessageBox.information(
+            self, "Импорт",
+            "Настройки импортированы. Перезапустите программу, чтобы "
+            "применить их полностью.")
+
+    def _show_about(self) -> None:
+        QMessageBox.about(
+            self, "О программе",
+            f"<b>DC Tools {APP_VERSION}</b><br>"
+            "PDF → CSV, этикетки DataMatrix «Честного знака», печать, "
+            "сканер и журнал операций.<br><br>"
+            "ООО «Дельфин центр»<br>"
+            "Интерфейс: PySide6 (Qt 6)")
+
+    def closeEvent(self, event) -> None:  # noqa: N802
+        try:
+            self.dm_page.save_settings()
+            self.settings.store({
+                "qt_window_geometry": bytes(self.saveGeometry()).hex(),
+            })
+        except Exception:
+            pass
+        super().closeEvent(event)
