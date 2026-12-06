@@ -9,7 +9,7 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 
-from PySide6.QtCore import QByteArray, QSize, Qt
+from PySide6.QtCore import QByteArray, QRectF, QSize, Qt
 from PySide6.QtGui import QIcon, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 
@@ -81,7 +81,9 @@ def _render(name: str, color: str) -> QPixmap:
         return pixmap
     painter = QPainter(pixmap)
     try:
-        renderer.render(painter)
+        # Qt ставит иконку чуть выше центра текста — компенсируем сдвигом.
+        inset = SIZE * 0.24
+        renderer.render(painter, QRectF(0, inset, SIZE, SIZE - inset))
     finally:
         painter.end()
     return pixmap

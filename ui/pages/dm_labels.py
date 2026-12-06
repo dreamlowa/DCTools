@@ -45,7 +45,7 @@ from ui.icons import attach, icon
 from ui.logbus import log_event
 from ui.settings import Settings
 from ui.tasks import FnThread
-from ui.widgets import PreviewLabel
+from ui.widgets import DateInput, PreviewLabel
 
 GROUPS = [
     "— без группы —",
@@ -153,8 +153,8 @@ class DmLabelsPage(QWidget):
         outer.setSpacing(10)
 
         outer.addWidget(self._build_data_group(holder))
-        outer.addWidget(self._build_manual_group(holder))
         outer.addWidget(self._build_output_group(holder))
+        outer.addWidget(self._build_manual_group(holder))
 
         outer.addStretch(1)
 
@@ -173,7 +173,6 @@ class DmLabelsPage(QWidget):
         file_row = QHBoxLayout()
         self.file_edit = QLineEdit(box)
         self.file_edit.setMinimumWidth(120)
-        self.file_edit.setMaximumWidth(280)
         self.file_edit.setPlaceholderText("по одному коду в строке")
         self.file_edit.setReadOnly(True)
         file_row.addWidget(self.file_edit, 1)
@@ -272,7 +271,7 @@ class DmLabelsPage(QWidget):
         buttons_row.setSpacing(10)
         self.btn_generate = QPushButton("Сгенерировать", box)
         self.btn_generate.setObjectName("Primary")
-        attach(self.btn_generate, "gear")
+        attach(self.btn_generate, "play")
         self.btn_generate.clicked.connect(self._generate)
         buttons_row.addWidget(self.btn_generate)
         self.btn_preview = QPushButton("Предпросмотр", box)
@@ -298,30 +297,24 @@ class DmLabelsPage(QWidget):
 
     def _build_manual_group(self, parent: QWidget) -> QWidget:
         box = QGroupBox("Один код вручную", parent)
-        layout = QVBoxLayout(box)
-        layout.setSpacing(6)
-        note = QLabel(
-            "Отдельная функция для генерации DataMatrix без файла: вставьте "
-            "код маркировки и нажмите Enter или кнопку.", box)
-        note.setObjectName("Muted")
-        note.setWordWrap(True)
-        layout.addWidget(note)
-        row = QHBoxLayout()
+        layout = QHBoxLayout(box)
+        layout.setSpacing(8)
         self.manual_edit = QLineEdit(box)
-        self.manual_edit.setPlaceholderText("вставьте код и нажмите Enter")
+        self.manual_edit.setPlaceholderText(
+            "вставьте код маркировки и нажмите Enter")
         self.manual_edit.returnPressed.connect(self._manual_generate)
-        row.addWidget(self.manual_edit, 1)
-        button = QPushButton("Сгенерировать DataMatrix", box)
+        layout.addWidget(self.manual_edit, 1)
+        button = QPushButton("DataMatrix", box)
         attach(button, "grid")
+        button.setToolTip("Сгенерировать DataMatrix из одного кода")
         button.clicked.connect(self._manual_generate)
-        row.addWidget(button)
-        layout.addLayout(row)
+        layout.addWidget(button)
         return box
 
     def _date_row(self, parent, grid, row, *, allow_future: bool):
         holder = QHBoxLayout()
         holder.setSpacing(10)
-        edit = QLineEdit(parent)
+        edit = DateInput(parent)
         edit.setMaximumWidth(130)
         edit.setPlaceholderText("ММ.ГГГГ")
         edit.textChanged.connect(self._schedule_preview)
@@ -332,6 +325,10 @@ class DmLabelsPage(QWidget):
         edit_fmt.addItems(DATE_FORMATS)
         edit_fmt.setMaximumWidth(120)
         edit_fmt.currentTextChanged.connect(self._schedule_preview)
+        edit_fmt.currentTextChanged.connect(edit.set_date_format)
+        edit_fmt.currentTextChanged.connect(edit.setPlaceholderText)
+        edit.set_date_format(edit_fmt.currentText())
+        edit.setPlaceholderText(edit_fmt.currentText())
         holder.addWidget(edit_fmt)
         bold = QCheckBox("Жирн.", parent)
         bold.toggled.connect(self._schedule_preview)

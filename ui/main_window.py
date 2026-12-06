@@ -48,8 +48,8 @@ NAV_SHORT = {
     "Быстрый DataMatrix": "Быстрый ДМ",
 }
 
-THEME_ICONS = {"sapphire": "☾", "sapphire-light": "☀",
-               "graphite": "◐", "aurora": "✦"}
+THEME_ICONS = {"sapphire": "moon", "sapphire-light": "sun",
+               "graphite": "contrast", "aurora": "sparkles"}
 
 
 def _logo_path():
@@ -133,7 +133,8 @@ class MainWindow(QMainWindow):
 
         body = QHBoxLayout()
         body.setSpacing(10)
-        body.addWidget(self._build_sidebar(central))
+        body.addWidget(self._build_sidebar(central), 0,
+                        Qt.AlignmentFlag.AlignTop)
         self.stack = QStackedWidget(central)
         body.addWidget(self.stack, 1)
         root.addLayout(body, 1)
@@ -225,9 +226,12 @@ class MainWindow(QMainWindow):
         self.theme_button.setCheckable(False)
         self.theme_button.setAutoRaise(True)
         self.theme_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.theme_button.setObjectName("ThemeButton")
         self.theme_button.setToolTip(f"Тема: {THEME_LABELS[self.theme]}")
-        self.theme_button.setText(THEME_ICONS[self.theme])
-        self.theme_button.setStyleSheet("font-size: 15pt; padding: 0 6px;")
+        self.theme_button.setIconSize(QSize(18, 18))
+        self.theme_button.setIcon(
+            icon(THEME_ICONS[self.theme], palette(self.theme).text))
+        self.theme_button.setFixedSize(34, 34)
         self.theme_button.clicked.connect(self._cycle_theme)
         self.theme_check = self.theme_button
         layout.addWidget(self.theme_button)
@@ -303,7 +307,8 @@ class MainWindow(QMainWindow):
         self.theme = theme
         self.dark = theme in ("sapphire", "graphite", "aurora")
         if hasattr(self, "theme_button"):
-            self.theme_button.setText(THEME_ICONS[theme])
+            self.theme_button.setIcon(
+                icon(THEME_ICONS[theme], palette(theme).text))
             self.theme_button.setToolTip(f"Тема: {THEME_LABELS[theme]}")
         action = getattr(self, "_theme_actions", {}).get(theme)
         if action is not None:

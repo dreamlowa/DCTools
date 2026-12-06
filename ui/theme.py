@@ -166,6 +166,31 @@ THEME_ALIASES = {"dark": "sapphire", "light": "sapphire-light",
                  "dracula": "sapphire"}
 
 
+def _tinted_svg(name: str, color: str) -> str:
+    """SVG-копия нужного цвета: Qt не умеет красить картинки из QSS."""
+    svg = FALLBACK_SVG.get(name, "")
+    source = ASSETS / name
+    if source.is_file():
+        try:
+            svg = source.read_text(encoding="utf-8")
+        except OSError:
+            pass
+    if not svg:
+        return ""
+    colored = svg.replace('stroke="#6b7280"', f'stroke="{color}"')
+    colored = colored.replace('stroke="#8a94a6"', f'stroke="{color}"')
+    try:
+        folder = Path(tempfile.gettempdir()) / "dctools-assets"
+        folder.mkdir(parents=True, exist_ok=True)
+        tag = color.lstrip("#")
+        target = folder / f"{name[:-4]}-{tag}.svg"
+        if not target.is_file() or target.read_text(encoding="utf-8") != colored:
+            target.write_text(colored, encoding="utf-8")
+        return target.as_posix()
+    except OSError:
+        return _icon_url(name)
+
+
 def palette(theme: str | bool) -> Palette:
     if isinstance(theme, bool):
         return DARK if theme else LIGHT
@@ -176,9 +201,9 @@ def stylesheet(theme: str | bool) -> str:
     name = "sapphire" if theme is True else "sapphire-light" if theme is False else theme
     p = palette(name)
     check_path = _icon_url("check.svg")
-    chevron = _icon_url("chevron-down.svg")
-    spin_up = _icon_url("spin-up.svg")
-    spin_down = _icon_url("spin-down.svg")
+    chevron = _tinted_svg("chevron-down.svg", p.muted)
+    spin_up = _tinted_svg("spin-up.svg", p.muted)
+    spin_down = _tinted_svg("spin-down.svg", p.muted)
     base = f"""
     QWidget {{
         background: {p.bg};
@@ -195,14 +220,14 @@ def stylesheet(theme: str | bool) -> str:
         border-radius: 14px;
     }}
     QGroupBox {{
-        margin-top: 16px;
-        padding: 18px 14px 14px 14px;
+        margin-top: 0px;
+        padding: 34px 14px 14px 14px;
         font-weight: 600;
     }}
     QGroupBox::title {{
-        subcontrol-origin: margin;
-        left: 14px;
-        top: 2px;
+        subcontrol-origin: padding;
+        left: 12px;
+        top: 9px;
         padding: 3px 12px;
         color: {p.text};
         font-weight: 600;
