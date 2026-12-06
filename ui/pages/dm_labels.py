@@ -92,6 +92,7 @@ class DmLabelsPage(QWidget):
         self.settings = settings
         self._files: list[Path] = []
         self._pdf_cache: dict[tuple, str] = {}
+        self._auto_output = ""
         self._threads: list[FnThread] = []
         self._busy = False
         self._manual_code = ""
@@ -176,10 +177,10 @@ class DmLabelsPage(QWidget):
         grid = QGridLayout(box)
         grid.setHorizontalSpacing(10)
         grid.setVerticalSpacing(12)
-        grid.setColumnStretch(1, 1)
+        grid.setColumnStretch(3, 1)
 
         row = 0
-        grid.addWidget(QLabel("Файл CSV или PDF:", box), row, 0)
+        grid.addWidget(QLabel("Файл CSV или PDF:", box), row, 1)
         file_row = QHBoxLayout()
         self.file_edit = QLineEdit(box)
         self.file_edit.setMinimumWidth(120)
@@ -202,10 +203,10 @@ class DmLabelsPage(QWidget):
         pick_button.setMenu(pick_menu)
         self.pick_button = pick_button
         file_row.addWidget(pick_button)
-        grid.addLayout(file_row, row, 1, 1, 2)
+        grid.addLayout(file_row, row, 2, 1, 2)
 
         row += 1
-        grid.addWidget(QLabel("Размер (мм):", box), row, 0)
+        grid.addWidget(QLabel("Размер (мм):", box), row, 1)
         size_row = QHBoxLayout()
         self.size_combo = QComboBox(box)
         self.size_combo.setEditable(True)
@@ -214,18 +215,38 @@ class DmLabelsPage(QWidget):
         self.size_combo.setMaximumWidth(150)
         self.size_combo.currentTextChanged.connect(self._schedule_preview)
         size_row.addWidget(self.size_combo)
-        size_row.addSpacing(12)
-        size_row.addWidget(QLabel("Код:", box))
+        size_row.addStretch(1)
+        grid.addLayout(size_row, row, 2, 1, 2)
+
+        row += 1
+        self.show_code = self._show_check(
+            box, "Показывать на этикетке текст кода маркировки под DataMatrix.")
+        grid.addWidget(self.show_code, row, 0)
+        grid.addWidget(QLabel("DataMatrix:", box), row, 1)
+        dm_row = QHBoxLayout()
         self.code_pos_combo = QComboBox(box)
         self.code_pos_combo.addItems(["По центру", "Слева", "Справа"])
         self.code_pos_combo.setMaximumWidth(140)
         self.code_pos_combo.currentTextChanged.connect(self._schedule_preview)
-        size_row.addWidget(self.code_pos_combo)
-        size_row.addStretch(1)
-        grid.addLayout(size_row, row, 1, 1, 2)
+        dm_row.addWidget(self.code_pos_combo)
+        self.code_bold = QCheckBox("Жирн.", box)
+        self.code_bold.toggled.connect(self._schedule_preview)
+        dm_row.addWidget(self.code_bold)
+        self.code_size = size_stepper(box)
+        self.code_size.valueChanged.connect(self._schedule_preview)
+        dm_row.addWidget(self.code_size)
+        self.no_dm = QCheckBox("Без ДМ", box)
+        self.no_dm.setToolTip(
+            "Собрать этикетку только из текстовых полей — без кода маркировки "
+            "и без DataMatrix.")
+        dm_row.addWidget(self.no_dm)
+        dm_row.addStretch(1)
+        grid.addLayout(dm_row, row, 2, 1, 2)
 
         row += 1
-        grid.addWidget(QLabel("Дата произв.:", box), row, 0)
+        self.show_date = self._show_check(box, "Показывать дату производства.")
+        grid.addWidget(self.show_date, row, 0)
+        grid.addWidget(QLabel("Дата произв.:", box), row, 1)
         self.date_edit, self.date_fmt, self.date_bold, self.date_size = (
             self._date_row(box, grid, row, allow_future=False))
         self.date_error = QLabel("", box)
@@ -233,7 +254,9 @@ class DmLabelsPage(QWidget):
         grid.addWidget(self.date_error, row, 4)
 
         row += 1
-        grid.addWidget(QLabel("Годен до:", box), row, 0)
+        self.show_expiry = self._show_check(box, "Показывать срок годности.")
+        grid.addWidget(self.show_expiry, row, 0)
+        grid.addWidget(QLabel("Годен до:", box), row, 1)
         self.expiry_edit, self.expiry_fmt, self.expiry_bold, self.expiry_size = (
             self._date_row(box, grid, row, allow_future=True))
         self.expiry_error = QLabel("", box)
@@ -241,12 +264,16 @@ class DmLabelsPage(QWidget):
         grid.addWidget(self.expiry_error, row, 4)
 
         row += 1
-        grid.addWidget(QLabel("Партия:", box), row, 0)
+        self.show_batch = self._show_check(box, "Показывать номер партии.")
+        grid.addWidget(self.show_batch, row, 0)
+        grid.addWidget(QLabel("Партия:", box), row, 1)
         self.batch_edit, self.batch_bold, self.batch_size = (
             self._text_row(box, grid, row))
 
         row += 1
-        grid.addWidget(QLabel("Наименование:", box), row, 0)
+        self.show_name = self._show_check(box, "Показывать наименование.")
+        grid.addWidget(self.show_name, row, 0)
+        grid.addWidget(QLabel("Наименование:", box), row, 1)
         self.name_edit, self.name_bold, self.name_size = (
             self._text_row(box, grid, row))
 
@@ -266,9 +293,17 @@ class DmLabelsPage(QWidget):
         self.btn_reset.clicked.connect(self._clear_fields)
         buttons_row.addWidget(self.btn_reset)
         buttons_row.addStretch(1)
-        grid.addLayout(buttons_row, row, 1, 1, 3)
+        grid.addLayout(buttons_row, row, 2, 1, 2)
 
         return box
+
+    def _show_check(self, parent: QWidget, tip: str) -> QCheckBox:
+        check = QCheckBox(parent)
+        check.setToolTip(tip)
+        check.setFixedWidth(20)
+        check.toggled.connect(self._schedule_preview)
+        return check
+
 
     def _build_manual_group(self, parent: QWidget) -> QWidget:
         box = QGroupBox("Один код вручную", parent)
@@ -312,7 +347,7 @@ class DmLabelsPage(QWidget):
         spin.valueChanged.connect(self._schedule_preview)
         holder.addWidget(spin)
         holder.addStretch(1)
-        grid.addLayout(holder, row, 1, 1, 3)
+        grid.addLayout(holder, row, 2, 1, 2)
         return edit, edit_fmt, bold, spin
 
     def _text_row(self, parent, grid, row):
@@ -326,7 +361,7 @@ class DmLabelsPage(QWidget):
         spin = size_stepper(parent)
         spin.valueChanged.connect(self._schedule_preview)
         holder.addWidget(spin)
-        grid.addLayout(holder, row, 1, 1, 3)
+        grid.addLayout(holder, row, 2, 1, 2)
         return edit, bold, spin
 
     def _build_output_group(self, parent: QWidget) -> QWidget:
@@ -337,47 +372,14 @@ class DmLabelsPage(QWidget):
         out_row = QHBoxLayout()
         out_row.addWidget(QLabel("Сохранить PDF:", box))
         self.output_edit = QLineEdit(box)
-        self.output_edit.setMinimumWidth(120)
-        self.output_edit.setMaximumWidth(300)
-        self.output_edit.setPlaceholderText("путь к итоговому PDF")
+        self.output_edit.setMinimumWidth(160)
+        self.output_edit.setMaximumWidth(420)
+        self.output_edit.setPlaceholderText("путь подставится автоматически")
         out_row.addWidget(self.output_edit, 1)
-        btn_out = QPushButton("Выбрать PDF", box)
-        btn_out.setIcon(icon("doc"))
-        btn_out.clicked.connect(self._pick_output)
-        out_row.addWidget(btn_out)
+        hint_out = QLabel("по умолчанию", box)
+        hint_out.setObjectName("Muted")
+        out_row.addWidget(hint_out)
         layout.addLayout(out_row)
-
-        show_row = QHBoxLayout()
-        show_row.addWidget(QLabel("Показывать:", box),
-                          Qt.AlignmentFlag.AlignTop)
-        show_grid = QGridLayout()
-        show_grid.setHorizontalSpacing(10)
-        show_grid.setVerticalSpacing(6)
-        self.show_date = QCheckBox("Дата", box)
-        self.show_expiry = QCheckBox("Срок", box)
-        self.show_batch = QCheckBox("Партия", box)
-        self.show_code = QCheckBox("Код", box)
-        for cb in (self.show_date, self.show_expiry, self.show_batch,
-                   self.show_code):
-            cb.toggled.connect(self._schedule_preview)
-        show_grid.addWidget(self.show_date, 0, 0)
-        show_grid.addWidget(self.show_expiry, 0, 1)
-        show_grid.addWidget(self.show_batch, 0, 2)
-        show_grid.addWidget(self.show_code, 0, 3)
-        self.code_bold = QCheckBox("жирн.", box)
-        self.code_bold.toggled.connect(self._schedule_preview)
-        show_grid.addWidget(self.code_bold, 1, 0)
-        self.code_size = size_stepper(box)
-        self.code_size.valueChanged.connect(self._schedule_preview)
-        show_grid.addWidget(self.code_size, 1, 1)
-        self.no_dm = QCheckBox("Без ДМ", box)
-        self.no_dm.setToolTip(
-            "Собрать этикетку только из текстовых полей — без кода маркировки "
-            "и без DataMatrix.")
-        show_grid.addWidget(self.no_dm, 1, 2)
-        show_grid.setColumnStretch(4, 1)
-        show_row.addLayout(show_grid, 1)
-        layout.addLayout(show_row)
 
         self._build_actions(layout, box)
 
@@ -458,6 +460,7 @@ class DmLabelsPage(QWidget):
         self.show_expiry.setChecked(bool(values.get("dm_show_expiry", True)))
         self.show_batch.setChecked(bool(values.get("dm_show_batch", True)))
         self.show_code.setChecked(bool(values.get("dm_show_code", True)))
+        self.show_name.setChecked(bool(values.get("dm_show_name", True)))
         self.code_bold.setChecked(bool(values.get("dm_bold_code", False)))
         self.date_fmt.setCurrentText(values.get("dm_date_format") or DATE_FORMATS[0])
         self.expiry_fmt.setCurrentText(values.get("dm_expiry_format") or DATE_FORMATS[0])
@@ -492,6 +495,7 @@ class DmLabelsPage(QWidget):
             "dm_show_expiry": self.show_expiry.isChecked(),
             "dm_show_batch": self.show_batch.isChecked(),
             "dm_show_code": self.show_code.isChecked(),
+            "dm_show_name": self.show_name.isChecked(),
             "dm_show_short": False,
             "dm_bold_name": self.name_bold.isChecked(),
             "dm_bold_date": self.date_bold.isChecked(),
@@ -598,37 +602,54 @@ class DmLabelsPage(QWidget):
         self.file_edit.setText(
             str(files[0]) if len(files) == 1 else f"{files[0]} (+{len(files) - 1})")
         self.file_edit.setCursorPosition(0)
-        if not self.output_edit.text().strip():
-            self.output_edit.setText(str(self._default_output(files[0])))
-            self.output_edit.setCursorPosition(0)
+        self._sync_default_output(files[0])
         self._schedule_preview(0)
 
-    def _default_output(self, source: Path) -> Path:
+    def _sync_default_output(self, source: Path | None) -> None:
+        current = self.output_edit.text().strip()
+        if not current or current == self._auto_output:
+            self._auto_output = str(self._default_output(source))
+            self.output_edit.setText(self._auto_output)
+            self.output_edit.setCursorPosition(0)
+
+    def _default_output(self, source: Path | None) -> Path:
         try:
             size_w, size_h = parse_label_size(self.size_combo.currentText())
             size_part = f"{size_w:g}x{size_h:g}"
         except ValueError:
             size_part = ""
-        base = self._sanitize(self.name_edit.text().strip()) or source.stem
-        parts = [base] + ([size_part] if size_part else [])
-        return source.with_name(" ".join(parts) + "_этикетки.pdf")
+        base = self._sanitize(self.name_edit.text().strip()) or (
+            source.stem if source is not None else "")
+        if base:
+            parts = [base] + ([size_part] if size_part else [])
+            name = " ".join(parts) + "_этикетки.pdf"
+        elif size_part:
+            name = f"этикетки {size_part}.pdf"
+        else:
+            name = "этикетки.pdf"
+        folder = source.parent if source is not None else self._default_folder()
+        return folder / name
+
+    def _output_path(self) -> Path:
+        text = self.output_edit.text().strip()
+        if text:
+            return Path(text)
+        target = self._default_output(self._files[0] if self._files else None)
+        self._auto_output = str(target)
+        self.output_edit.setText(self._auto_output)
+        self.output_edit.setCursorPosition(0)
+        return target
+
+    @staticmethod
+    def _default_folder() -> Path:
+        docs = Path.home() / "Documents"
+        return docs if docs.is_dir() else Path.home()
 
     @staticmethod
     def _sanitize(value: str, limit: int = 60) -> str:
         cleaned = "".join(
             ch if ch not in '\\/:*?"<>|' else " " for ch in value)
         return " ".join(cleaned.split())[:limit].strip()
-
-    def _pick_output(self) -> None:
-        initial = self.output_edit.text().strip()
-        if not initial and self._files:
-            initial = str(self._default_output(self._files[0]))
-        path, _ = QFileDialog.getSaveFileName(
-            self, "Сохранить PDF", initial or str(Path.home() / "этикетки.pdf"),
-            "PDF (*.pdf)")
-        if path:
-            self.output_edit.setText(path)
-            self.output_edit.setCursorPosition(0)
 
     def _codes_text(self) -> str:
         parts: list[str] = []
@@ -671,6 +692,7 @@ class DmLabelsPage(QWidget):
             "show_expiry": self.show_expiry.isChecked(),
             "show_batch": self.show_batch.isChecked(),
             "show_code": self.show_code.isChecked(),
+            "show_name": self.show_name.isChecked(),
             "use_short": False,
             "code_pos": {"По центру": "center", "Слева": "left",
                          "Справа": "right"}.get(
@@ -690,7 +712,7 @@ class DmLabelsPage(QWidget):
     @staticmethod
     def _pdf_kwargs(params: dict) -> dict:
         return dict(
-            heading=params.get("name", ""),
+            heading=params.get("name", "") if params.get("show_name", True) else "",
             production_date=params["production_date"],
             expiry=params["expiry"],
             batch=params["batch"],
@@ -782,12 +804,9 @@ class DmLabelsPage(QWidget):
         if getattr(self, "no_dm", None) is not None and self.no_dm.isChecked():
             self._text_label()
             return
-        out_path = self.output_edit.text().strip()
+        out_path = self._output_path()
         if not self._files and not self._manual_code:
             self._warn("Не выбран ни один файл с кодами")
-            return
-        if not out_path:
-            self._warn("Не указан путь для PDF")
             return
         bad = self._validate_dates()
         if bad:
@@ -972,9 +991,7 @@ class DmLabelsPage(QWidget):
 
     def _text_label(self) -> None:
         params = self._params()
-        output = self.output_edit.text().strip()
-        target = Path(output) if output else (
-            Path(tempfile.gettempdir()) / "dctools_label_without_dm.pdf")
+        target = self._output_path()
         self._set_busy(True, "Генерация этикетки без DataMatrix...")
 
         def work(_thread: FnThread):
@@ -983,7 +1000,7 @@ class DmLabelsPage(QWidget):
                 label_w_mm=params["size_w"],
                 label_h_mm=params["size_h"],
                 gtin="",
-                name=params["name"],
+                name=params["name"] if params["show_name"] else "",
                 production_date=params["production_date"] if params["show_date"] else "",
                 expiry=params["expiry"] if params["show_expiry"] else "",
                 batch=params["batch"] if params["show_batch"] else "",
@@ -1041,10 +1058,11 @@ class DmLabelsPage(QWidget):
         self._run_task(work, on_done, self._on_generate_error)
 
     def _resolve_pdf(self) -> Path | None:
-        output = self.output_edit.text().strip()
-        if output and Path(output).is_file():
-            return Path(output)
-        return None
+        text = self.output_edit.text().strip()
+        if not text:
+            return None
+        path = Path(text)
+        return path if path.is_file() else None
 
     def _open_pdf(self) -> None:
         path = self._resolve_pdf()
@@ -1056,9 +1074,11 @@ class DmLabelsPage(QWidget):
 
     def _open_folder(self) -> None:
         path = self._resolve_pdf()
-        folder = path.parent if path else (
-            Path(self.output_edit.text()).parent
-            if self.output_edit.text().strip() else None)
+        folder = None
+        if path is not None:
+            folder = path.parent
+        elif self._files:
+            folder = self._files[0].parent
         if folder is None or not folder.is_dir():
             self._warn("Папка с результатом не найдена")
             return
@@ -1150,11 +1170,10 @@ class DmLabelsPage(QWidget):
             self.size_combo.setCurrentText(str(profile["label_size"]))
         if profile.get("code_pos"):
             self.code_pos_combo.setCurrentText(str(profile["code_pos"]))
-        if profile.get("group"):
-            self.group_combo.setCurrentText(str(profile["group"]))
         for key, cb in (
             ("show_date", self.show_date), ("show_expiry", self.show_expiry),
             ("show_batch", self.show_batch), ("show_code", self.show_code),
+            ("show_name", self.show_name),
             ("bold_name", self.name_bold), ("bold_date", self.date_bold),
             ("bold_expiry", self.expiry_bold), ("bold_batch", self.batch_bold),
             ("bold_code", self.code_bold),
@@ -1185,11 +1204,11 @@ class DmLabelsPage(QWidget):
         profile = {
             "label_size": values["dm_label_size"],
             "code_pos": values["dm_code_pos"],
-            "group": values["dm_group"],
             "show_date": values["dm_show_date"],
             "show_expiry": values["dm_show_expiry"],
             "show_batch": values["dm_show_batch"],
             "show_code": values["dm_show_code"],
+            "show_name": values["dm_show_name"],
             "show_short": False,
             "name": self.name_edit.text(),
             "date": self.date_edit.text(),

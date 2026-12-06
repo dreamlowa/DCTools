@@ -51,6 +51,7 @@ DM_DEFAULTS: dict[str, Any] = {
     "dm_show_expiry": True,
     "dm_show_batch": True,
     "dm_show_code": True,
+    "dm_show_name": True,
     "dm_show_short": False,
     "dm_bold_name": False,
     "dm_bold_date": False,
