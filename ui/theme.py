@@ -32,37 +32,37 @@ class Palette:
 
 
 LIGHT = Palette(
-    bg="#f4f5f7",
+    bg="#eceff6",
     card="#ffffff",
-    card_alt="#fafbfc",
-    border="#dfe3e8",
-    text="#1b1d21",
-    muted="#6b7280",
-    accent="#2d6cdf",
-    accent_hover="#215dc4",
+    card_alt="#f6f8fc",
+    border="#dfe4ee",
+    text="#11151d",
+    muted="#6f7889",
+    accent="#2563eb",
+    accent_hover="#1d4fd8",
     accent_text="#ffffff",
-    success="#1f9d55",
-    warn="#c77700",
-    danger="#c33b3b",
+    success="#12805a",
+    warn="#a8730a",
+    danger="#c93a3a",
     field="#ffffff",
-    selected="#e6eefc",
+    selected="#eef3ff",
 )
 
 DARK = Palette(
-    bg="#1d1f23",
-    card="#26292e",
-    card_alt="#2c3036",
-    border="#3a3f46",
-    text="#e7e9ec",
-    muted="#9aa1ac",
-    accent="#4c8dff",
-    accent_hover="#6aa0ff",
-    accent_text="#0e1116",
-    success="#3ecf7e",
-    warn="#f0b04a",
-    danger="#f07373",
-    field="#2f343a",
-    selected="#31405a",
+    bg="#0f1115",
+    card="#171a20",
+    card_alt="#1c2027",
+    border="#262b33",
+    text="#eef1f6",
+    muted="#8790a1",
+    accent="#3b82f6",
+    accent_hover="#5b9bff",
+    accent_text="#ffffff",
+    success="#3ecf8e",
+    warn="#e0b341",
+    danger="#f0736f",
+    field="#12151a",
+    selected="#1a2434",
 )
 
 
@@ -110,7 +110,7 @@ def stylesheet(theme: str | bool) -> str:
     QWidget {{
         background: {p.bg};
         color: {p.text};
-        font-family: "Segoe UI";
+        font-family: "Segoe UI Variable Text", "Segoe UI", sans-serif;
         font-size: 10pt;
     }}
     QMainWindow, QScrollArea, QScrollArea > QWidget > QWidget {{
@@ -119,11 +119,11 @@ def stylesheet(theme: str | bool) -> str:
     QFrame#Card, QGroupBox {{
         background: {p.card};
         border: 1px solid {p.border};
-        border-radius: 10px;
+        border-radius: 14px;
     }}
     QGroupBox {{
         margin-top: 10px;
-        padding: 14px 12px 10px 12px;
+        padding: 14px 14px 12px 14px;
         font-weight: 600;
     }}
     QGroupBox::title {{
@@ -143,8 +143,8 @@ def stylesheet(theme: str | bool) -> str:
     QLineEdit, QComboBox, QSpinBox, QPlainTextEdit, QTextEdit {{
         background: {p.field};
         border: 1px solid {p.border};
-        border-radius: 7px;
-        padding: 5px 8px;
+        border-radius: 8px;
+        padding: 6px 9px;
         selection-background-color: {p.accent};
         selection-color: {p.accent_text};
     }}
@@ -185,14 +185,54 @@ def stylesheet(theme: str | bool) -> str:
         selection-color: {p.text};
         outline: none;
     }}
+    QComboBox::drop-down {{
+        subcontrol-origin: padding;
+        subcontrol-position: center right;
+        width: 24px;
+        border: none;
+        background: transparent;
+    }}
+    QComboBox::down-arrow {{
+        image: url("{chevron}");
+        width: 12px;
+        height: 12px;
+    }}
+    QSpinBox {{
+        padding-right: 18px;
+    }}
+    QSpinBox::up-button, QSpinBox::down-button {{
+        subcontrol-origin: border;
+        width: 16px;
+        background: transparent;
+        border: none;
+    }}
+    QSpinBox::up-button {{
+        subcontrol-position: top right;
+        margin: 3px 2px 0 0;
+    }}
+    QSpinBox::down-button {{
+        subcontrol-position: bottom right;
+        margin: 0 2px 3px 0;
+    }}
+    QSpinBox::up-arrow {{
+        image: url("{spin_up}");
+        width: 8px;
+        height: 5px;
+    }}
+    QSpinBox::down-arrow {{
+        image: url("{spin_down}");
+        width: 8px;
+        height: 5px;
+    }}
     QPushButton {{
         background: {p.card_alt};
         border: 1px solid {p.border};
-        border-radius: 7px;
-        padding: 6px 12px;
+        border-radius: 8px;
+        padding: 7px 13px;
     }}
     QPushButton:hover {{
         background: {p.selected};
+        border-color: {p.accent};
     }}
     QPushButton:pressed {{
         background: {p.border};
@@ -221,6 +261,7 @@ def stylesheet(theme: str | bool) -> str:
         text-align: left;
         padding: 9px 12px;
         border: 1px solid transparent;
+        border-left: 3px solid transparent;
         border-radius: 8px;
         background: transparent;
         color: {p.text};
@@ -228,11 +269,13 @@ def stylesheet(theme: str | bool) -> str:
     }}
     QPushButton#Nav:hover {{
         background: {p.card_alt};
-        border-color: {p.border};
+        border-color: transparent;
+        border-left: 3px solid {p.border};
     }}
     QPushButton#Nav:checked {{
         background: {p.selected};
-        border-color: {p.accent};
+        border-color: transparent;
+        border-left: 3px solid {p.accent};
         color: {p.text};
         font-weight: 600;
     }}

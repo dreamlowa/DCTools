@@ -82,7 +82,7 @@ def size_stepper(parent: QWidget) -> QSpinBox:
     spin.setRange(0, 10)
     spin.setValue(0)
     spin.setSpecialValueText("авто")
-    spin.setFixedWidth(72)
+    spin.setFixedWidth(66)
     return spin
 
 
@@ -427,11 +427,10 @@ class DmLabelsPage(QWidget):
         return box
 
     def _build_actions(self, container: QVBoxLayout, parent: QWidget) -> None:
-        actions = QGridLayout()
-        actions.setHorizontalSpacing(6)
-        actions.setVerticalSpacing(6)
+        actions = QHBoxLayout()
+        actions.setSpacing(6)
 
-        def add(text: str, slot, r: int, c: int, object_name: str = "",
+        def add(text: str, slot, object_name: str = "",
                 icon_name: str = "") -> QPushButton:
             btn = QPushButton(text, parent)
             btn.setStyleSheet("padding: 5px 9px;")
@@ -440,16 +439,16 @@ class DmLabelsPage(QWidget):
             if icon_name:
                 btn.setIcon(icon(icon_name))
             btn.clicked.connect(slot)
-            actions.addWidget(btn, r, c)
+            actions.addWidget(btn)
             return btn
 
-        add("Экспорт PNG", self._export_png, 1, 0, "", "image")
-        add("Открыть PDF", self._open_pdf, 1, 1, "", "doc")
-        add("Открыть папку", self._open_folder, 1, 2, "", "folder")
-        add("Проверка", self._check_codes, 2, 0, "", "check")
-        add("Отчёт", self._batch_report, 2, 1, "", "bars")
-        add("Помощь", self._show_help, 3, 0, "", "help")
-        actions.setColumnStretch(3, 1)
+        add("Экспорт PNG", self._export_png, "", "image")
+        add("Открыть PDF", self._open_pdf, "", "doc")
+        add("Открыть папку", self._open_folder, "", "folder")
+        add("Проверка", self._check_codes, "", "check")
+        add("Отчёт", self._batch_report, "", "bars")
+        add("Помощь", self._show_help, "", "help")
+        actions.addStretch(1)
         container.addLayout(actions)
 
     def _load_settings(self) -> None:
