@@ -171,17 +171,20 @@ def stylesheet(theme: str | bool) -> str:
         border-radius: 14px;
     }}
     QGroupBox {{
-        margin-top: 10px;
-        padding: 14px 14px 12px 14px;
+        margin-top: 16px;
+        padding: 18px 14px 14px 14px;
         font-weight: 600;
     }}
     QGroupBox::title {{
         subcontrol-origin: margin;
-        left: 12px;
+        left: 14px;
         top: 2px;
-        padding: 0 6px;
-        color: {p.muted};
-        background: {p.card};
+        padding: 3px 12px;
+        color: {p.text};
+        font-weight: 600;
+        background: {p.card_alt};
+        border: 1px solid {p.border};
+        border-radius: 9px;
     }}
     QLabel {{
         background: transparent;

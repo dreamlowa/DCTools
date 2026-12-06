@@ -17,7 +17,6 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QPlainTextEdit,
-    QProgressBar,
     QPushButton,
     QVBoxLayout,
     QWidget,
@@ -152,11 +151,6 @@ class ConverterPage(QWidget):
         note.setWordWrap(True)
         batch_layout.addWidget(note, 3, 0, 1, 3)
         body.addWidget(batch)
-
-        self.progress = QProgressBar(card)
-        self.progress.setRange(0, 1)
-        self.progress.setValue(0)
-        body.addWidget(self.progress)
 
         self.log = QPlainTextEdit(card)
         self.log.setReadOnly(True)
@@ -315,16 +309,12 @@ class ConverterPage(QWidget):
         thread.start()
 
     def _on_progress(self, done: int, total: int) -> None:
-        self.progress.setMaximum(total)
-        self.progress.setValue(done)
         self.status_label.setText(f"Обработано {done} из {total}")
 
     def _start_busy(self, total: int) -> None:
         self._busy = True
         self.convert_button.setEnabled(False)
         self.folder_button.setEnabled(False)
-        self.progress.setMaximum(total)
-        self.progress.setValue(0)
         self.status_label.setText("Конвертация...")
 
     def _finish(self) -> None:

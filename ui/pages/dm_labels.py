@@ -23,7 +23,6 @@ from PySide6.QtWidgets import (
     QMenu,
     QMessageBox,
     QPushButton,
-    QProgressBar,
     QScrollArea,
     QSpinBox,
     QToolButton,
@@ -35,7 +34,6 @@ from converter import (
     choose_printer_windows,
     decode_pdf_codes,
     export_labels_png,
-    generate_ean_label_pdf,
     generate_label_pdf,
     parse_csv_codes,
     print_pdf_windows,
@@ -150,7 +148,7 @@ class DmLabelsPage(QWidget):
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         holder = QWidget()
         outer = QVBoxLayout(holder)
-        outer.setContentsMargins(0, 0, 6, 0)
+        outer.setContentsMargins(0, 10, 6, 0)
         outer.setSpacing(10)
 
         outer.addWidget(self._build_data_group(holder))
@@ -163,11 +161,6 @@ class DmLabelsPage(QWidget):
         self.status_label.setWordWrap(True)
         outer.addWidget(self.status_label)
 
-        self.progress = QProgressBar(holder)
-        self.progress.setRange(0, 100)
-        self.progress.setValue(0)
-        self.progress.setTextVisible(True)
-        self.progress.setVisible(False)
         outer.addStretch(1)
 
         scroll.setWidget(holder)
@@ -236,11 +229,6 @@ class DmLabelsPage(QWidget):
         self.code_size = size_stepper(box)
         self.code_size.valueChanged.connect(self._schedule_preview)
         dm_row.addWidget(self.code_size)
-        self.no_dm = QCheckBox("Без ДМ", box)
-        self.no_dm.setToolTip(
-            "Собрать этикетку только из текстовых полей — без кода маркировки "
-            "и без DataMatrix.")
-        dm_row.addWidget(self.no_dm)
         dm_row.addStretch(1)
         grid.addLayout(dm_row, row, 2, 1, 2)
 
@@ -806,9 +794,6 @@ class DmLabelsPage(QWidget):
         if self._busy:
             self._set_status("Дождитесь завершения текущей операции")
             return
-        if getattr(self, "no_dm", None) is not None and self.no_dm.isChecked():
-            self._text_label()
-            return
         out_path = self._output_path()
         if not self._files and not self._manual_code:
             self._warn("Не выбран ни один файл с кодами")
@@ -838,8 +823,6 @@ class DmLabelsPage(QWidget):
 
         self.save_settings()
         self._set_busy(True, f"Генерация ({total} кодов)...")
-        self.progress.setRange(0, 100)
-        self.progress.setValue(0)
         target = Path(out_path)
         cancel = threading.Event()
 
@@ -858,22 +841,17 @@ class DmLabelsPage(QWidget):
         thread.progress.connect(self._on_progress)
 
     def _on_progress(self, done: int, total: int) -> None:
-        percent = int(done * 100 / total) if total else 0
-        self.progress.setValue(percent)
-        self.progress.setFormat(f"{done} из {total}")
+        self._set_status(f"Обработано {done} из {total}")
 
     def _on_generated(self, result: dict) -> None:
         self._set_busy(False)
         if result.get("pages"):
-            self.progress.setValue(100)
             self._set_status(f"Готово: {result['pages']} этикеток → {result['path']}")
         else:
             self._set_status(f"Ошибка: {result.get('err') or 'не удалось создать PDF'}")
-            self.progress.setValue(0)
 
     def _on_generate_error(self, message: str) -> None:
         self._set_busy(False)
-        self.progress.setValue(0)
         self._set_status(f"Ошибка: {message}")
 
     def _set_busy(self, busy: bool, status: str | None = None) -> None:
@@ -992,41 +970,6 @@ class DmLabelsPage(QWidget):
             self._set_busy(False)
             error_text = print_pdf_windows(Path(path), printer)
             self._set_status(error_text or "Отправлено на печать")
-
-        self._run_task(work, on_done, self._on_generate_error)
-
-    def _text_label(self) -> None:
-        params = self._params()
-        target = self._output_path()
-        self._set_busy(True, "Генерация этикетки без DataMatrix...")
-
-        def work(_thread: FnThread):
-            pages, err, saved = generate_ean_label_pdf(
-                target,
-                label_w_mm=params["size_w"],
-                label_h_mm=params["size_h"],
-                gtin="",
-                name=params["name"] if params["show_name"] else "",
-                production_date=params["production_date"] if params["show_date"] else "",
-                expiry=params["expiry"] if params["show_expiry"] else "",
-                batch=params["batch"] if params["show_batch"] else "",
-                heading="",
-                bold_name=params["bold_name"],
-                bold_date=params["bold_date"],
-                bold_expiry=params["bold_expiry"],
-                bold_batch=params["bold_batch"],
-                size_name=params["size_name"],
-                size_date=params["size_date"],
-                size_expiry=params["size_expiry"],
-                size_batch=params["size_batch"],
-            )
-            if pages == 0 or saved is None:
-                raise RuntimeError(err or "Не удалось создать этикетку")
-            return str(saved)
-
-        def on_done(path: str) -> None:
-            self._set_busy(False)
-            self._set_status(f"Этикетка без DataMatrix: {path}")
 
         self._run_task(work, on_done, self._on_generate_error)
 
@@ -1159,7 +1102,6 @@ class DmLabelsPage(QWidget):
             "Сгенерировать — собрать PDF с этикетками из выбранных CSV/PDF.\n"
             "Предпросмотр — показать до 30 этикеток по текущим настройкам.\n"
             "Печать — построить PDF и открыть диалог принтера.\n"
-            "Этикетка без ДМ — текстовый макет без DataMatrix.\n"
             "Экспорт PNG — сохранить каждую этикетку отдельным PNG.\n"
             "Открыть PDF / папку — открыть результат.\n"
             "Проверка — проверить структуру кодов и дубликаты.\n"

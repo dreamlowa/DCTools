@@ -20,7 +20,6 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QPlainTextEdit,
-    QProgressBar,
     QPushButton,
     QRadioButton,
     QVBoxLayout,
@@ -208,11 +207,6 @@ class PdfCsvPage(QWidget):
         buttons.addWidget(self.status_label)
         body.addLayout(buttons)
 
-        self.progress = QProgressBar(card)
-        self.progress.setRange(0, 1)
-        self.progress.setValue(0)
-        body.addWidget(self.progress)
-
         self.log = QPlainTextEdit(card)
         self.log.setReadOnly(True)
         self.log.setMaximumHeight(170)
@@ -340,8 +334,6 @@ class PdfCsvPage(QWidget):
         self._busy = True
         self.start_button.setEnabled(False)
         self.stop_button.setEnabled(True)
-        self.progress.setRange(0, len(pdf_files))
-        self.progress.setValue(0)
         self.status_label.setText("Конвертация...")
         self._last_dir = pdf_files[0].parent if pdf_files else None
         mode = self._escape_mode()
@@ -411,7 +403,6 @@ class PdfCsvPage(QWidget):
         thread.start()
 
     def _on_progress(self, done: int, total: int) -> None:
-        self.progress.setValue(done)
         self.status_label.setText(f"Файл {done} из {total}")
 
     def _on_done(self, result: dict) -> None:

@@ -5,7 +5,7 @@ import json
 import threading
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtCore import QSize, Qt, QTimer, QUrl
 from PySide6.QtGui import (QAction, QActionGroup, QDesktopServices, QIcon,
                           QPixmap)
 from PySide6.QtWidgets import (
@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
 )
 
 from app_paths import app_base_dir, config_path
+from ui.icons import icon
 from ui.logbus import log_event
 from ui.pages.converter import ConverterPage
 from ui.pages.dm_labels import DmLabelsPage
@@ -37,7 +38,7 @@ from ui.pages.quick_dm import QuickDmPage
 from ui.pages.scanner import ScannerPage
 from ui.registry import refresh_uninstall_entry
 from ui.settings import Settings
-from ui.theme import THEME_LABELS, THEME_ORDER, stylesheet
+from ui.theme import THEME_LABELS, THEME_ORDER, palette, stylesheet
 from ui.updates import UpdateManager, open_release_page
 from version import APP_VERSION
 
@@ -70,6 +71,16 @@ NAV_ITEMS = [
     "Этикетка",
     "Журнал",
 ]
+
+NAV_ICONS = {
+    "PDF → CSV": "doc",
+    "Этикетки DataMatrix": "grid",
+    "Быстрый DataMatrix": "zap",
+    "Сканер": "scan",
+    "Конвертер": "convert",
+    "Этикетка": "barcode",
+    "Журнал": "journal",
+}
 
 
 class PlaceholderPage(QWidget):
@@ -238,6 +249,8 @@ class MainWindow(QMainWindow):
             button.setObjectName("Nav")
             button.setToolTip(name)
             button.setStyleSheet("font-size: 9pt;")
+            button.setIcon(icon(NAV_ICONS.get(name, "dot"), palette(self.theme).text))
+            button.setIconSize(QSize(16, 16))
             button.setCheckable(True)
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             button.clicked.connect(lambda _c=False, i=index: self._select_page(i))
@@ -284,6 +297,14 @@ class MainWindow(QMainWindow):
         app = QApplication.instance()
         if app is not None:
             app.setStyleSheet(stylesheet(self.theme))
+        self._refresh_nav_icons()
+
+    def _refresh_nav_icons(self) -> None:
+        if not hasattr(self, "_nav_buttons"):
+            return
+        color = palette(self.theme).text
+        for name, button in self._nav_buttons.items():
+            button.setIcon(icon(NAV_ICONS.get(name, "dot"), color))
 
     def _build_menu(self) -> None:
         bar = self.menuBar()
