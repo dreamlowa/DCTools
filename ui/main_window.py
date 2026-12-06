@@ -6,7 +6,8 @@ import threading
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer, QUrl
-from PySide6.QtGui import QAction, QDesktopServices, QIcon, QPixmap
+from PySide6.QtGui import (QAction, QActionGroup, QDesktopServices, QIcon,
+                          QPixmap)
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -36,7 +37,7 @@ from ui.pages.quick_dm import QuickDmPage
 from ui.pages.scanner import ScannerPage
 from ui.registry import refresh_uninstall_entry
 from ui.settings import Settings
-from ui.theme import stylesheet
+from ui.theme import THEME_LABELS, THEME_ORDER, stylesheet
 from ui.updates import UpdateManager, open_release_page
 from version import APP_VERSION
 
@@ -44,6 +45,8 @@ NAV_SHORT = {
     "Этикетки DataMatrix": "Этикетки ДМ",
     "Быстрый DataMatrix": "Быстрый ДМ",
 }
+
+THEME_ICONS = {"light": "☀", "dark": "☾", "dracula": "✦"}
 
 
 def _logo_path():
@@ -93,7 +96,11 @@ class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.settings = Settings()
-        self.dark = bool(self.settings.get("dark_mode", False))
+        stored = self.settings.get("theme")
+        if not isinstance(stored, str) or stored not in THEME_ORDER:
+            stored = "dark" if self.settings.get("dark_mode", False) else "light"
+        self.theme = stored
+        self.dark = self.theme == "dark"
 
         self.setWindowTitle(f"DC Tools v{APP_VERSION}")
         self.resize(1440, 860)
@@ -198,14 +205,13 @@ class MainWindow(QMainWindow):
         layout.addStretch(1)
 
         self.theme_button = QToolButton(header)
-        self.theme_button.setCheckable(True)
-        self.theme_button.setChecked(self.dark)
+        self.theme_button.setCheckable(False)
         self.theme_button.setAutoRaise(True)
         self.theme_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.theme_button.setToolTip("Тёмная тема")
-        self.theme_button.setText("☀" if self.dark else "☾")
+        self.theme_button.setToolTip(f"Тема: {THEME_LABELS[self.theme]}")
+        self.theme_button.setText(THEME_ICONS[self.theme])
         self.theme_button.setStyleSheet("font-size: 15pt; padding: 0 6px;")
-        self.theme_button.toggled.connect(self._toggle_theme)
+        self.theme_button.clicked.connect(self._cycle_theme)
         self.theme_check = self.theme_button
         layout.addWidget(self.theme_button)
 
@@ -253,17 +259,31 @@ class MainWindow(QMainWindow):
             if action is not None:
                 action.setChecked(True)
 
-    def _toggle_theme(self, dark: bool) -> None:
-        self.dark = bool(dark)
+    def _cycle_theme(self) -> None:
+        index = THEME_ORDER.index(self.theme) if self.theme in THEME_ORDER else 0
+        self._set_theme(THEME_ORDER[(index + 1) % len(THEME_ORDER)])
+
+    def _set_theme(self, theme: str) -> None:
+        if theme not in THEME_ORDER:
+            theme = "light"
+        self.theme = theme
+        self.dark = theme == "dark"
         if hasattr(self, "theme_button"):
-            self.theme_button.setText("☀" if self.dark else "☾")
+            self.theme_button.setText(THEME_ICONS[theme])
+            self.theme_button.setToolTip(f"Тема: {THEME_LABELS[theme]}")
+        action = getattr(self, "_theme_actions", {}).get(theme)
+        if action is not None:
+            action.setChecked(True)
         self._apply_theme()
-        self.settings.store({"dark_mode": self.dark})
+        self.settings.store({"theme": theme, "dark_mode": self.dark})
+
+    def _toggle_theme(self, dark: bool) -> None:
+        self._set_theme("dark" if dark else "light")
 
     def _apply_theme(self) -> None:
         app = QApplication.instance()
         if app is not None:
-            app.setStyleSheet(stylesheet(self.dark))
+            app.setStyleSheet(stylesheet(self.theme))
 
     def _build_menu(self) -> None:
         bar = self.menuBar()
@@ -310,12 +330,19 @@ class MainWindow(QMainWindow):
             view_menu.addAction(act)
             self._view_actions[name] = act
         view_menu.addSeparator()
-        self._dark_action = QAction("Тёмная тема", self)
-        self._dark_action.setCheckable(True)
-        self._dark_action.setChecked(self.dark)
-        self._dark_action.toggled.connect(self.theme_check.setChecked)
-        self.theme_check.toggled.connect(self._dark_action.setChecked)
-        view_menu.addAction(self._dark_action)
+        self._theme_actions: dict[str, QAction] = {}
+        self._theme_group = QActionGroup(self)
+        self._theme_group.setExclusive(True)
+        for theme in THEME_ORDER:
+            act = QAction(THEME_LABELS[theme], self)
+            act.setCheckable(True)
+            act.setChecked(theme == self.theme)
+            act.triggered.connect(
+                lambda _checked=False, name=theme: self._set_theme(name))
+            self._theme_group.addAction(act)
+            view_menu.addAction(act)
+            self._theme_actions[theme] = act
+        self._dark_action = self._theme_actions["dark"]
         self._view_actions["Этикетки DataMatrix"].setChecked(True)
 
         scanner_menu = bar.addMenu("Сканер")

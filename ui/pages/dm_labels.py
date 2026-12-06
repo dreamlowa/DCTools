@@ -122,7 +122,8 @@ class DmLabelsPage(QWidget):
         title.setObjectName("Muted")
         preview_layout.addWidget(title)
         self.preview = PreviewLabel(preview_card)
-        self.preview.setStyleSheet("background: #ffffff; border-radius: 8px;")
+        self.preview.setStyleSheet(
+            "background: #ffffff; border-radius: 8px; color: #6b7280;")
         self.preview.setMinimumHeight(200)
         self.preview.setText("Загрузите файл с кодами")
         preview_layout.addWidget(self.preview, 1)

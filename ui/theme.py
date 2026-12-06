@@ -1,4 +1,10 @@
-"""Тема оформления для Qt-интерфейса: палитра и таблица стилей."""
+"""Тема оформления для Qt-интерфейса: палитра и таблица стилей.
+
+Палитра темы «PyDracula» повторяет цвета проекта PyDracula (MIT, автор
+Wanderson M. Pimenta): графит #282c34/#21252b, акцент #bd93f9, действие
+#ff79c6. Взяты только значения цветов и приёмы оформления — код QSS написан
+заново под наши имена объектов.
+"""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -60,17 +66,47 @@ DARK = Palette(
 )
 
 
-def palette(dark: bool) -> Palette:
-    return DARK if dark else LIGHT
+DRACULA = Palette(
+    bg="#282c34",
+    card="#21252b",
+    card_alt="#2c313a",
+    border="#3a4150",
+    text="#dddddd",
+    muted="#8a93a6",
+    accent="#bd93f9",
+    accent_hover="#cba6ff",
+    accent_text="#1e1f29",
+    success="#50fa7b",
+    warn="#ffb86c",
+    danger="#ff5555",
+    field="#1b1d23",
+    selected="#3d4658",
+)
+
+THEMES = {"light": LIGHT, "dark": DARK, "dracula": DRACULA}
+THEME_LABELS = {
+    "light": "Светлая тема",
+    "dark": "Тёмная тема",
+    "dracula": "Тема PyDracula",
+}
+THEME_ORDER = ("light", "dark", "dracula")
 
 
-def stylesheet(dark: bool) -> str:
-    p = palette(dark)
+def palette(theme: str | bool) -> Palette:
+    if isinstance(theme, bool):
+        return DARK if theme else LIGHT
+    return THEMES.get(theme, LIGHT)
+
+
+def stylesheet(theme: str | bool) -> str:
+    name = "dark" if theme is True else "light" if theme is False else theme
+    p = palette(name)
+    dracula = name == "dracula"
     check_path = (ASSETS / "check.svg").as_posix()
     chevron = (ASSETS / "chevron-down.svg").as_posix()
     spin_up = (ASSETS / "spin-up.svg").as_posix()
     spin_down = (ASSETS / "spin-down.svg").as_posix()
-    return f"""
+    base = f"""
     QWidget {{
         background: {p.bg};
         color: {p.text};
@@ -238,3 +274,71 @@ def stylesheet(dark: bool) -> str:
         padding: 4px;
     }}
     """
+    if dracula:
+        return base + f"""
+    /* Слой в стиле PyDracula: плоские поля, капсульные галочки, цветная полоса
+       выделения, скруглённый ползунок прокрутки. */
+    QLineEdit, QComboBox, QSpinBox, QPlainTextEdit, QTextEdit {{
+        border: 2px solid {p.field};
+        border-radius: 5px;
+        selection-background-color: #ff79c6;
+        selection-color: #ffffff;
+    }}
+    QLineEdit:hover, QComboBox:hover, QSpinBox:hover,
+    QPlainTextEdit:hover, QTextEdit:hover {{
+        border: 2px solid #404758;
+    }}
+    QLineEdit:focus, QComboBox:focus, QSpinBox:focus,
+    QPlainTextEdit:focus, QTextEdit:focus {{
+        border: 2px solid #5b657c;
+    }}
+    QCheckBox::indicator {{
+        border-radius: 10px;
+        border: 2px solid {p.card_alt};
+        background: {p.card_alt};
+    }}
+    QCheckBox::indicator:checked {{
+        background: {p.accent};
+        border-color: {p.accent};
+    }}
+    QPushButton {{
+        border-radius: 5px;
+    }}
+    QPushButton#Nav {{
+        border-left: 3px solid transparent;
+        border-radius: 4px;
+    }}
+    QPushButton#Nav:checked {{
+        border-left: 3px solid {p.accent};
+        background: {p.card_alt};
+        border-color: transparent;
+    }}
+    QPushButton#Nav:hover {{
+        background: {p.card_alt};
+        border-color: transparent;
+        border-left: 3px solid rgba(189, 147, 249, 120);
+    }}
+    QProgressBar {{
+        border-radius: 4px;
+    }}
+    QProgressBar::chunk {{
+        background: {p.accent};
+        border-radius: 3px;
+    }}
+    QScrollBar::handle:vertical {{
+        background: {p.accent};
+        border-radius: 4px;
+        min-height: 25px;
+    }}
+    QScrollBar::handle:horizontal {{
+        background: {p.accent};
+        border-radius: 4px;
+        min-width: 25px;
+    }}
+    QToolTip {{
+        border: none;
+        border-left: 2px solid #ff79c6;
+        padding-left: 8px;
+    }}
+    """
+    return base
