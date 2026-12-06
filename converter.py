@@ -907,6 +907,7 @@ def build_label_page(
     show_expiry: bool = True,
     show_batch: bool = True,
     show_code: bool = True,
+    show_dm: bool = True,
     use_short: bool = False,
     scale: int = 4,
     bold_name: bool = False,
@@ -1204,7 +1205,7 @@ def build_label_page(
                     fontsize=fsize, fontname=fname,
                 )
 
-            if dm_w >= 6 and dm_h >= 6:
+            if show_dm and dm_w >= 6 and dm_h >= 6:
                 code_top = (h_pt - dm_h) / 2
                 page.insert_image(
                     pymupdf.Rect(code_x, code_top, code_x + dm_w, code_top + dm_h),
@@ -1377,7 +1378,7 @@ def build_label_page(
         code_h = min(code_h, max_code_h)
         code_h = max(code_h, 0)
         code_w = max(int(code_h * aspect), 1)
-        if code_h >= 6 and code_w >= 6:
+        if show_dm and code_h >= 6 and code_w >= 6:
             code_left = (w_pt - code_w) / 2
             page.insert_image(
                 pymupdf.Rect(code_left, code_top, code_left + code_w, code_top + code_h),
@@ -1400,6 +1401,7 @@ def generate_label_pdf(
     show_expiry: bool = True,
     show_batch: bool = True,
     show_code: bool = True,
+    show_dm: bool = True,
     use_short: bool = False,
     scale: int = 4,
     bold_name: bool = False,
@@ -1461,6 +1463,7 @@ def generate_label_pdf(
                     show_expiry=show_expiry,
                     show_batch=show_batch,
                     show_code=show_code,
+                    show_dm=show_dm,
                     use_short=use_short,
                     scale=scale,
                     bold_name=bold_name,

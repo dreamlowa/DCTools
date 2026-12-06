@@ -6,8 +6,8 @@ import threading
 from pathlib import Path
 
 from PySide6.QtCore import QSize, Qt, QTimer, QUrl
-from PySide6.QtGui import (QAction, QActionGroup, QDesktopServices, QIcon,
-                          QPixmap)
+from PySide6.QtGui import (QAction, QActionGroup, QDesktopServices,
+                           QGuiApplication, QIcon, QPixmap)
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
 )
 
 from app_paths import app_base_dir, config_path
+from ui.geometry import fit_on_screen
 from ui.icons import icon, retint
 from ui.logbus import log_event
 from ui.pages.converter import ConverterPage
@@ -129,12 +130,14 @@ class MainWindow(QMainWindow):
         root = QVBoxLayout(central)
         root.setContentsMargins(10, 8, 10, 10)
         root.setSpacing(8)
-        root.addWidget(self._build_header(central))
 
         body = QHBoxLayout()
         body.setSpacing(10)
-        body.addWidget(self._build_sidebar(central), 0,
-                        Qt.AlignmentFlag.AlignTop)
+        self._left_col = QVBoxLayout()
+        self._left_col.setSpacing(10)
+        self._left_col.addWidget(self._build_sidebar(central), 0,
+                                 Qt.AlignmentFlag.AlignTop)
+        body.addLayout(self._left_col, 0)
         self.stack = QStackedWidget(central)
         body.addWidget(self.stack, 1)
         root.addLayout(body, 1)
@@ -190,56 +193,25 @@ class MainWindow(QMainWindow):
                 self.restoreGeometry(bytes.fromhex(geometry))
             except ValueError:
                 pass
+        self._ensure_on_screen()
 
-    def _build_header(self, parent: QWidget) -> QWidget:
-        header = QFrame(parent)
-        header.setObjectName("Card")
-        layout = QHBoxLayout(header)
-        layout.setContentsMargins(12, 8, 12, 8)
-        layout.setSpacing(10)
-
-        logo_path = _logo_path()
-        if logo_path is not None:
-            logo = QLabel(header)
-            pixmap = QPixmap(str(logo_path)).scaled(
-                28, 28, Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation)
-            logo.setPixmap(pixmap)
-            layout.addWidget(logo)
-
-        titles = QVBoxLayout()
-        titles.setSpacing(0)
-        title = QLabel("DC Tools", header)
-        title.setStyleSheet("font-size: 13pt; font-weight: 700;")
-        titles.addWidget(title)
-        subtitle = QLabel(
-            "PDF → CSV, этикетки DataMatrix «Честного знака», печать, "
-            "сканер и журнал операций",
-            header,
-        )
-        subtitle.setObjectName("Muted")
-        titles.addWidget(subtitle)
-        layout.addLayout(titles)
-        layout.addStretch(1)
-
-        self.theme_button = QToolButton(header)
-        self.theme_button.setCheckable(False)
-        self.theme_button.setAutoRaise(True)
-        self.theme_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.theme_button.setObjectName("ThemeButton")
-        self.theme_button.setToolTip(f"Тема: {THEME_LABELS[self.theme]}")
-        self.theme_button.setIconSize(QSize(18, 18))
-        self.theme_button.setIcon(
-            icon(THEME_ICONS[self.theme], palette(self.theme).text))
-        self.theme_button.setFixedSize(34, 34)
-        self.theme_button.clicked.connect(self._cycle_theme)
-        self.theme_check = self.theme_button
-        layout.addWidget(self.theme_button)
-
-        version = QLabel(f"v{APP_VERSION}", header)
-        version.setObjectName("Muted")
-        layout.addWidget(version)
-        return header
+    def _ensure_on_screen(self) -> None:
+        """Окно должно открываться целиком, а не обрезанным краем экрана."""
+        screens = QGuiApplication.screens()
+        if not screens:
+            return
+        frame = self.frameGeometry()
+        for screen in screens:
+            if screen.availableGeometry().contains(frame):
+                return
+        screen = self.screen() or QGuiApplication.primaryScreen() or screens[0]
+        area = screen.availableGeometry()
+        x, y, width, height = fit_on_screen(
+            frame.x(), frame.y(), self.width(), self.height(),
+            area.x(), area.y(), area.width(), area.height(),
+            self.minimumWidth(), self.minimumHeight())
+        self.resize(width, height)
+        self.move(x, y)
 
     def _build_sidebar(self, parent: QWidget) -> QWidget:
         sidebar = QFrame(parent)
@@ -248,8 +220,36 @@ class MainWindow(QMainWindow):
         sidebar.setSizePolicy(QSizePolicy.Policy.Fixed,
                               QSizePolicy.Policy.Maximum)
         layout = QVBoxLayout(sidebar)
-        layout.setContentsMargins(8, 10, 8, 10)
+        layout.setContentsMargins(8, 8, 8, 10)
         layout.setSpacing(6)
+
+        brand = QHBoxLayout()
+        brand.setSpacing(6)
+        logo = QLabel(sidebar)
+        logo_path = _logo_path()
+        if logo_path is not None:
+            logo.setPixmap(QPixmap(str(logo_path)).scaled(
+                24, 24, Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation))
+        brand.addWidget(logo)
+        title = QLabel("DC Tools", sidebar)
+        title.setStyleSheet("font-size: 11pt; font-weight: 700;")
+        brand.addWidget(title, 1)
+
+        self.theme_button = QToolButton(sidebar)
+        self.theme_button.setObjectName("ThemeButton")
+        self.theme_button.setToolTip(f"Тема: {THEME_LABELS[self.theme]}")
+        self.theme_button.setIconSize(QSize(18, 18))
+        self.theme_button.setIcon(
+            icon(THEME_ICONS[self.theme], palette(self.theme).text))
+        self.theme_button.setFixedSize(30, 30)
+        self.theme_button.setAutoRaise(True)
+        self.theme_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.theme_button.clicked.connect(self._cycle_theme)
+        self.theme_check = self.theme_button
+        brand.addWidget(self.theme_button)
+        layout.addLayout(brand)
+        layout.addSpacing(2)
 
         self._nav_group = QButtonGroup(self)
         self._nav_group.setExclusive(True)

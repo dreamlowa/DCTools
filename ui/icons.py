@@ -81,9 +81,12 @@ def _render(name: str, color: str) -> QPixmap:
         return pixmap
     painter = QPainter(pixmap)
     try:
-        # Qt ставит иконку чуть выше центра текста — компенсируем сдвигом.
-        inset = SIZE * 0.24
-        renderer.render(painter, QRectF(0, inset, SIZE, SIZE - inset))
+        # Qt ставит иконку чуть выше центра текста — компенсируем сдвигом,
+        # но глиф рисуем в КВАДРАТ, чтобы не растягивать по ширине.
+        side = int(SIZE * 0.76)
+        top = SIZE - side
+        left = (SIZE - side) // 2
+        renderer.render(painter, QRectF(left, top, side, side))
     finally:
         painter.end()
     return pixmap

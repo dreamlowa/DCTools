@@ -221,13 +221,13 @@ def stylesheet(theme: str | bool) -> str:
     }}
     QGroupBox {{
         margin-top: 0px;
-        padding: 34px 14px 14px 14px;
+        padding: 26px 14px 12px 14px;
         font-weight: 600;
     }}
     QGroupBox::title {{
         subcontrol-origin: padding;
         left: 12px;
-        top: 9px;
+        top: 5px;
         padding: 3px 12px;
         color: {p.text};
         font-weight: 600;

@@ -19,6 +19,12 @@ def main() -> None:
     app.setFont(QFont("Segoe UI", 10))
     window = MainWindow()
     window.show()
+    # Окно не должно открываться свёрнутым (бывает после прошлого сеанса).
+    from PySide6.QtCore import Qt as _Qt
+
+    window.setWindowState(window.windowState() & ~_Qt.WindowState.WindowMinimized)
+    window.raise_()
+    window.activateWindow()
     sys.exit(app.exec())
 
 
