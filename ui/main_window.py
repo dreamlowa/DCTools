@@ -66,10 +66,10 @@ def _logo_path():
 
 
 NAV_ITEMS = [
-    "PDF → CSV",
     "Этикетки DataMatrix",
     "Быстрый DataMatrix",
     "Сканер",
+    "PDF → CSV",
     "Конвертер",
     "Этикетка",
     "Журнал",

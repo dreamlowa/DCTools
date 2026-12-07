@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMenu,
     QMessageBox,
+    QProgressDialog,
     QPushButton,
     QScrollArea,
     QSpinBox,
@@ -647,7 +648,7 @@ class DmLabelsPage(QWidget):
             name = f"этикетки {size_part}.pdf"
         else:
             name = "этикетки.pdf"
-        folder = source.parent if source is not None else self._default_folder()
+        folder = self._default_folder()
         return folder / name
 
     def _output_path(self) -> Path:
@@ -662,6 +663,10 @@ class DmLabelsPage(QWidget):
 
     @staticmethod
     def _default_folder() -> Path:
+        """Папка по умолчанию для готового PDF — «Загрузки»."""
+        downloads = Path.home() / "Downloads"
+        if downloads.is_dir():
+            return downloads
         docs = Path.home() / "Documents"
         return docs if docs.is_dir() else Path.home()
 
@@ -860,6 +865,8 @@ class DmLabelsPage(QWidget):
         self._set_busy(True, f"Генерация ({total} кодов)...")
         target = Path(out_path)
         cancel = threading.Event()
+        self._cancel_event = cancel
+        self._open_progress(total)
 
         def work(thread: FnThread):
             pages, err, saved = generate_label_pdf(
@@ -877,17 +884,63 @@ class DmLabelsPage(QWidget):
 
     def _on_progress(self, done: int, total: int) -> None:
         self._set_status(f"Обработано {done} из {total}")
+        dialog = getattr(self, "_progress_dialog", None)
+        if dialog is not None:
+            dialog.setMaximum(max(1, total))
+            dialog.setValue(min(done, total))
+            dialog.setLabelText(f"Обработано {done} из {total}")
 
     def _on_generated(self, result: dict) -> None:
+        self._close_progress()
         self._set_busy(False)
-        if result.get("pages"):
-            self._set_status(f"Готово: {result['pages']} этикеток → {result['path']}")
+        pages = int(result.get("pages") or 0)
+        if pages:
+            path = result.get("path") or ""
+            self._set_status(f"Готово: {pages} этикеток → {path}")
+            QMessageBox.information(
+                self, "Готово",
+                f"PDF с этикетками создан.\nСтраниц: {pages}\n\nФайл:\n{path}")
         else:
-            self._set_status(f"Ошибка: {result.get('err') or 'не удалось создать PDF'}")
+            message = result.get("err") or "не удалось создать PDF"
+            self._set_status(f"Ошибка: {message}")
+            QMessageBox.critical(self, "Ошибка генерации", message)
 
     def _on_generate_error(self, message: str) -> None:
+        self._close_progress()
         self._set_busy(False)
         self._set_status(f"Ошибка: {message}")
+        QMessageBox.critical(self, "Ошибка генерации", message)
+
+    def _open_progress(self, total: int) -> None:
+        """Модальное окно прогресса генерации с кнопкой «Отмена»."""
+        self._close_progress()
+        dialog = QProgressDialog(
+            "Генерация этикеток…", "Отмена", 0, max(1, total), self)
+        dialog.setWindowTitle("Генерация PDF")
+        dialog.setWindowModality(Qt.WindowModality.WindowModal)
+        dialog.setMinimumDuration(0)
+        dialog.setAutoClose(False)
+        dialog.setAutoReset(False)
+        dialog.setValue(0)
+        dialog.canceled.connect(self._cancel_generation)
+        dialog.show()
+        self._progress_dialog = dialog
+
+    def _cancel_generation(self) -> None:
+        cancel = getattr(self, "_cancel_event", None)
+        if cancel is not None:
+            cancel.set()
+        self._set_status("Отмена генерации…")
+
+    def _close_progress(self) -> None:
+        dialog = getattr(self, "_progress_dialog", None)
+        if dialog is not None:
+            try:
+                dialog.close()
+                dialog.deleteLater()
+            except Exception:
+                pass
+            self._progress_dialog = None
 
     def _set_busy(self, busy: bool, status: str | None = None) -> None:
         self._busy = busy

@@ -1,5 +1,5 @@
 {
-  "version": "1.9.87",
-  "url": "https://github.com/dreamlowa/DMTools/releases/download/v1.9.87/DCTools.exe",
-  "notes": "Починено окно прогресса при генерации PDF (видно даже при быстрой генерации), путь по умолчанию — «Загрузки», «PDF → CSV» перенесён перед «Конвертер»."
+  "version": "1.9.88",
+  "url": "https://github.com/dreamlowa/DCTools/releases/download/v1.9.88/DCTools.exe",
+  "notes": "Генерация этикеток: появилось модальное окно прогресса с отменой, ошибки и успех показываются окном, PDF по умолчанию сохраняется в «Загрузки». «PDF → CSV» стоит между «Сканер» и «Конвертер»."
 }
