@@ -361,7 +361,7 @@ class DmLabelsPage(QWidget):
         grid = QGridLayout()
         grid.setHorizontalSpacing(10)
         grid.setVerticalSpacing(10)
-        grid.setColumnStretch(2, 1)
+        grid.setColumnStretch(3, 1)
 
         grid.addWidget(QLabel("Сохранить PDF:", box), 0, 0)
         self.output_edit = QLineEdit(box)
@@ -369,9 +369,16 @@ class DmLabelsPage(QWidget):
         self.output_edit.setMaximumWidth(420)
         self.output_edit.setPlaceholderText("путь подставится автоматически")
         grid.addWidget(self.output_edit, 0, 1)
+        self.btn_output_dir = QPushButton("Папка…", box)
+        attach(self.btn_output_dir, "folder")
+        self.btn_output_dir.setToolTip(
+            "Выбрать папку, в которую сохранять готовый PDF.")
+        self.btn_output_dir.setStyleSheet("padding: 5px 9px;")
+        self.btn_output_dir.clicked.connect(self._pick_output_folder)
+        grid.addWidget(self.btn_output_dir, 0, 2)
         hint_out = QLabel("по умолчанию", box)
         hint_out.setObjectName("Muted")
-        grid.addWidget(hint_out, 0, 2)
+        grid.addWidget(hint_out, 0, 3)
 
         grid.addWidget(QLabel("Шаблон:", box), 1, 0)
         tpl_row = QHBoxLayout()
@@ -651,6 +658,26 @@ class DmLabelsPage(QWidget):
         folder = self._default_folder()
         return folder / name
 
+    def _pick_output_folder(self) -> None:
+        """Выбор папки, в которую сохранять готовый PDF."""
+        current_text = self.output_edit.text().strip()
+        if current_text:
+            current = Path(current_text)
+        else:
+            current = self._default_output(
+                self._files[0] if self._files else None)
+        start = current.parent if current.parent.is_dir() else self._default_folder()
+        folder = QFileDialog.getExistingDirectory(
+            self, "Папка для сохранения PDF", str(start))
+        if not folder:
+            return
+        target = Path(folder) / (current.name or "этикетки.pdf")
+        self._auto_output = ""
+        self.output_edit.setText(str(target))
+        self.output_edit.setCursorPosition(0)
+        self.settings.store({"output_dir": folder})
+        self.settings.remember_dir(folder)
+
     def _output_path(self) -> Path:
         text = self.output_edit.text().strip()
         if text:
@@ -661,9 +688,15 @@ class DmLabelsPage(QWidget):
         self.output_edit.setCursorPosition(0)
         return target
 
-    @staticmethod
-    def _default_folder() -> Path:
-        """Папка по умолчанию для готового PDF — «Загрузки»."""
+    def _default_folder(self) -> Path:
+        """Папка по умолчанию для готового PDF.
+
+        Если пользователь выбирал папку кнопкой «Папка…», берём её,
+        иначе — «Загрузки» (или «Документы», если их нет).
+        """
+        saved = self.settings.get("output_dir")
+        if isinstance(saved, str) and saved.strip() and Path(saved).is_dir():
+            return Path(saved)
         downloads = Path.home() / "Downloads"
         if downloads.is_dir():
             return downloads
