@@ -31,6 +31,7 @@ from ui.geometry import fit_on_screen
 from ui.icons import icon, retint
 from ui.logbus import log_event
 from ui.pages.converter import ConverterPage
+from ui.pages.pdf_merge import PdfMergePage
 from ui.pages.dm_labels import DmLabelsPage
 from ui.pages.ean_label import EanLabelPage
 from ui.pages.journal import JournalPage
@@ -71,6 +72,7 @@ NAV_ITEMS = [
     "Сканер",
     "PDF → CSV",
     "Конвертер",
+    "Объединение PDF",
     "Этикетка",
     "Журнал",
 ]
@@ -81,6 +83,7 @@ NAV_ICONS = {
     "Быстрый DataMatrix": "zap",
     "Сканер": "scan",
     "Конвертер": "convert",
+    "Объединение PDF": "merge",
     "Этикетка": "barcode",
     "Журнал": "journal",
 }
@@ -147,6 +150,7 @@ class MainWindow(QMainWindow):
         self.journal_page = JournalPage(self)
         self.pdf_page = PdfCsvPage(self.settings, self)
         self.conv_page = ConverterPage(self.settings, self)
+        self.merge_page = PdfMergePage(self.settings, self)
         self.quick_page = QuickDmPage(self)
         self.scanner_page = ScannerPage(self)
         self.ean_page = EanLabelPage(self.settings, self)
@@ -160,6 +164,8 @@ class MainWindow(QMainWindow):
                 page = self.pdf_page
             elif name == "Конвертер":
                 page = self.conv_page
+            elif name == "Объединение PDF":
+                page = self.merge_page
             elif name == "Быстрый DataMatrix":
                 page = self.quick_page
             elif name == "Сканер":

@@ -35,6 +35,7 @@ ALIASES = {
     "load": "download",
     "trash": "trash",
     "files": "files",
+    "merge": "files",
     "download": "download",
     "upload": "upload",
     "sun": "sun",

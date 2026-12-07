@@ -2174,3 +2174,50 @@ def print_pdf_windows(pdf_path: Path, printer: str | None = None) -> str:
         return ""
     except Exception as exc:
         return f"Не удалось запустить печать: {exc}"
+
+def merge_pdfs(paths, target, progress_cb=None, cancel_event=None):
+    """Объединяет несколько PDF в один файл, сохраняя порядок файлов.
+
+    Возвращает (страниц, текст ошибок, путь к результату). Битые файлы
+    пропускаются, их названия попадают в текст ошибок. При существующем
+    файле результат сохраняется под следующим свободным именем.
+    """
+    import pymupdf
+
+    target = Path(target)
+    out = pymupdf.open()
+    pages = 0
+    problems: list[str] = []
+    total = len(paths)
+    cancelled = False
+    try:
+        for index, path in enumerate(paths, start=1):
+            if cancel_event is not None and cancel_event.is_set():
+                cancelled = True
+                break
+            path = Path(path)
+            try:
+                with pymupdf.open(str(path)) as doc:
+                    out.insert_pdf(doc)
+                    pages += doc.page_count
+            except Exception as exc:
+                problems.append(f"{path.name}: {exc}")
+            if progress_cb is not None:
+                progress_cb(index, total)
+        if cancelled:
+            return 0, "Объединение отменено", None
+        if pages == 0:
+            return 0, "Не удалось прочитать ни один PDF", None
+        target.parent.mkdir(parents=True, exist_ok=True)
+        saved = target
+        counter = 2
+        while saved.exists():
+            saved = target.with_name(f"{target.stem} ({counter}){target.suffix}")
+            counter += 1
+        out.save(str(saved))
+        return pages, "; ".join(problems), saved
+    finally:
+        try:
+            out.close()
+        except Exception:
+            pass
