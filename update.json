@@ -1,5 +1,5 @@
 {
-  "version": "1.9.92",
-  "url": "https://github.com/dreamlowa/DCTools/releases/download/v1.9.92/DCTools.exe",
-  "notes": "Объединение PDF: страницы показываются превью, у каждой — поворот, порядок, увеличение и удаление; закладки по файлам и проверка DataMatrix. Панель разделов больше не обрезает подписи."
+  "version": "1.9.93",
+  "url": "https://github.com/dreamlowa/DCTools/releases/download/v1.9.93/DCTools.exe",
+  "notes": "Пункт меню теперь полностью: «Объединение PDF». Левая панель расширена по самой длинной подписи, названия категорий не обрезаются."
 }

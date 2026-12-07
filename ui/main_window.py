@@ -47,9 +47,9 @@ from ui.updates import UpdateManager, open_release_page
 from version import APP_VERSION
 
 NAV_SHORT = {
+    # сокращаем только очень длинные названия; «Объединение PDF» — полностью
     "Этикетки DataMatrix": "Этикетки ДМ",
     "Быстрый DataMatrix": "Быстрый ДМ",
-    "Объединение PDF": "Объединение",
 }
 
 THEME_ICONS = {"sapphire": "moon", "sapphire-light": "sun",
@@ -233,7 +233,7 @@ class MainWindow(QMainWindow):
             metrics.horizontalAdvance(" " + NAV_SHORT.get(name, name))
             for name in NAV_ITEMS
         )
-        sidebar.setFixedWidth(longest + 66)
+        sidebar.setFixedWidth(longest + 58)
         sidebar.setSizePolicy(QSizePolicy.Policy.Fixed,
                               QSizePolicy.Policy.Maximum)
         layout = QVBoxLayout(sidebar)
