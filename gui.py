@@ -5,6 +5,7 @@ import os
 import queue
 import sys
 import threading
+import time
 import calendar
 from pathlib import Path
 import tkinter as tk
@@ -2505,8 +2506,8 @@ class ConverterGui:
         self._nav_frame = ttk.Frame(parent, padding=(0, 6))
         self._nav_frame.grid(row=1, column=0, sticky="ns", padx=(0, 10))
         self._nav_buttons: dict[str, RoundedButton] = {}
-        for name in ("PDF → CSV", "Этикетки DataMatrix", "Быстрый DataMatrix",
-                     "Сканер", "Конвертер", "Этикетка", "Журнал"):
+        for name in ("Этикетки DataMatrix", "Быстрый DataMatrix",
+                     "Сканер", "PDF → CSV", "Конвертер", "Этикетка", "Журнал"):
             btn = RoundedButton(
                 self._nav_frame, text=name,
                 command=lambda n=name: self._select_tab(n),
@@ -3781,6 +3782,16 @@ class ConverterGui:
                 return d
         return str(Path.home())
 
+    def _default_dm_pdf_path(self) -> Path:
+        """Путь по умолчанию для PDF этикеток: папка «Загрузки» + имя с датой."""
+        import datetime
+        home = Path.home()
+        folder = home / "Downloads"
+        if not folder.is_dir():
+            folder = home
+        stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+        return folder / f"DCTools_этикетки_{stamp}.pdf"
+
     def _remember_dir(self, path: str) -> None:
         """Запоминает последнюю открытую папку, если она существует."""
         try:
@@ -4246,8 +4257,8 @@ class ConverterGui:
             messagebox.showerror("Ошибка", "Не выбран ни один файл с кодами")
             return
         if not out_path:
-            messagebox.showerror("Ошибка", "Не указан путь для PDF")
-            return
+            out_path = str(self._default_dm_pdf_path())
+            self.dm_pdf_var.set(out_path)
         out_path = Path(out_path)
         missing = [str(f) for f in files if not f.is_file()]
         if missing:
@@ -4570,6 +4581,7 @@ class ConverterGui:
         self._progress_info = info
         self._progress_total = total or 1
         self._progress_done = 0
+        self._progress_opened_at = time.monotonic()
         self._poll_progress_dialog()
 
     def _poll_progress_dialog(self) -> None:
@@ -4598,6 +4610,15 @@ class ConverterGui:
 
     def _close_progress_dialog(self) -> None:
         """Закрывает окно прогресса и снимает блокировку главного окна."""
+        # Быстрая генерация не должна «мигнуть» окном незаметно: держим его
+        # на экране минимум ~0.45 с, чтобы пользователь успел его увидеть.
+        opened_at = getattr(self, "_progress_opened_at", None)
+        if opened_at is not None:
+            remain = 0.45 - (time.monotonic() - opened_at)
+            if remain > 0:
+                self.root.after(int(remain * 1000), self._close_progress_dialog)
+                return
+        self._progress_opened_at = None
         win = getattr(self, "_progress_win", None)
         if win is None:
             return

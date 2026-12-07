@@ -163,7 +163,10 @@ class EmbeddedEnvTest(unittest.TestCase):
             self.assertEqual(feedback.embedded_user_id(), "user-42")
 
     def test_empty_env_and_no_file_returns_empty(self) -> None:
-        with self._patch_env({}):
+        # В рабочей папке может лежать feedback_token.txt для сборки EXE —
+        # изолируем тест от реальных файлов на диске.
+        with self._patch_env({}), \
+             patch.object(feedback.Path, "is_file", return_value=False):
             self.assertEqual(feedback.embedded_token(), "")
             self.assertEqual(feedback.embedded_user_id(), "")
 
