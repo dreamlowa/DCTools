@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
 )
 
 from app_paths import app_base_dir, config_path
+from ui import paths
 from ui.geometry import fit_on_screen
 from ui.icons import icon, retint
 from ui.logbus import log_event
@@ -254,6 +255,18 @@ class MainWindow(QMainWindow):
         self.theme_button.clicked.connect(self._cycle_theme)
         self.theme_check = self.theme_button
         brand.addWidget(self.theme_button)
+
+        # Папка сохранения: одна настройка на всё приложение.
+        self.folder_button = QToolButton(sidebar)
+        self.folder_button.setObjectName("ThemeButton")
+        self.folder_button.setIconSize(QSize(18, 18))
+        self.folder_button.setFixedSize(30, 30)
+        self.folder_button.setAutoRaise(True)
+        self.folder_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.folder_button.setIcon(icon("folder", palette(self.theme).text))
+        self.folder_button.clicked.connect(self._choose_output_dir)
+        brand.addWidget(self.folder_button)
+        self._refresh_output_dir_hint()
         layout.addLayout(brand)
         layout.addSpacing(2)
 
@@ -302,6 +315,22 @@ class MainWindow(QMainWindow):
                            accent.width(), accent.height())
         accent.raise_()
         accent.show()
+
+    def _choose_output_dir(self) -> None:
+        """Выбор папки сохранения для всех файлов приложения."""
+        folder = QFileDialog.getExistingDirectory(
+            self, "Папка для сохранения файлов",
+            str(paths.output_dir(self.settings)))
+        if not folder:
+            return
+        paths.set_output_dir(self.settings, folder)
+        self._refresh_output_dir_hint()
+        log_event(f"Папка сохранения: {folder}")
+
+    def _refresh_output_dir_hint(self) -> None:
+        folder = paths.output_dir(self.settings)
+        self.folder_button.setToolTip(
+            f"Папка сохранения: {folder}\nНажмите, чтобы выбрать другую")
 
     def _cycle_theme(self) -> None:
         index = THEME_ORDER.index(self.theme) if self.theme in THEME_ORDER else 0

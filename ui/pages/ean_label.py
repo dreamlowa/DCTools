@@ -34,6 +34,7 @@ from converter_utils import gs1_check_digit
 from label_dates import DATE_FORMATS, normalize_date, validate_date_text
 from label_specs import ALL_LABEL_SIZES, parse_label_size
 from ui.logbus import log_event
+from ui import paths
 from ui.icons import attach, icon
 from ui.settings import Settings
 from ui.tasks import FnThread
@@ -391,10 +392,12 @@ class EanLabelPage(QWidget):
             QMessageBox.warning(self, "Этикетка", str(exc))
             return
         target, _ = QFileDialog.getSaveFileName(
-            self, "Сохранить этикетку", str(Path.home() / "label.pdf"),
+            self, "Сохранить этикетку",
+            str(paths.output_dir(self.settings) / "label.pdf"),
             "PDF (*.pdf)")
         if not target:
             return
+        paths.set_output_dir(self.settings, Path(target).parent)
         self._busy = True
         self.save_button.setEnabled(False)
 

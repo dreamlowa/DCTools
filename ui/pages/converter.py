@@ -30,6 +30,7 @@ from converter_utils import (
     unique_target,
 )
 from ui.logbus import log_event
+from ui import paths
 from ui.icons import attach, icon
 from ui.settings import Settings
 from ui.tasks import FnThread
@@ -229,7 +230,9 @@ class ConverterPage(QWidget):
             QMessageBox.warning(self, "Ошибка", "Выберите формат результата")
             return
         try:
-            target = unique_target(self._file, target_label)
+            target = unique_target(
+                self._file, target_label,
+                folder=paths.output_dir(self.settings))
         except Exception as exc:
             QMessageBox.warning(self, "Ошибка", str(exc))
             return
@@ -277,7 +280,9 @@ class ConverterPage(QWidget):
             errors = 0
             for index, path in enumerate(files, start=1):
                 try:
-                    target = unique_target(path, target_label)
+                    target = unique_target(
+                        path, target_label,
+                        folder=paths.output_dir(self.settings))
                     convert_file(source_label, target_label, path, target)
                     done_count += 1
                     thread.emit_note(f"[{index}/{len(files)}] {path.name} → {target.name}")

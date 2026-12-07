@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 from converter import merge_pdfs
+from ui import paths
 from ui.icons import attach
 from ui.logbus import log_event
 from ui.settings import Settings
@@ -274,14 +275,8 @@ class PdfMergePage(QWidget):
         return self._default_folder()
 
     def _default_folder(self) -> Path:
-        saved = self.settings.get("output_dir")
-        if isinstance(saved, str) and saved.strip() and Path(saved).is_dir():
-            return Path(saved)
-        downloads = Path.home() / "Downloads"
-        if downloads.is_dir():
-            return downloads
-        docs = Path.home() / "Documents"
-        return docs if docs.is_dir() else Path.home()
+        """Папка сохранения: выбранная в шапке окна, иначе «Загрузки»."""
+        return paths.output_dir(self.settings)
 
     def _default_output(self) -> Path:
         return self._default_folder() / "объединённый.pdf"

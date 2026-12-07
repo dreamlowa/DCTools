@@ -42,6 +42,7 @@ from converter import (
 )
 from label_dates import DATE_FORMATS, validate_date_text
 from label_specs import dm_scale_for, parse_label_size, sizes_for_group
+from ui import paths
 from ui.icons import attach, icon
 from ui.logbus import log_event
 from ui.settings import Settings
@@ -689,19 +690,8 @@ class DmLabelsPage(QWidget):
         return target
 
     def _default_folder(self) -> Path:
-        """Папка по умолчанию для готового PDF.
-
-        Если пользователь выбирал папку кнопкой «Папка…», берём её,
-        иначе — «Загрузки» (или «Документы», если их нет).
-        """
-        saved = self.settings.get("output_dir")
-        if isinstance(saved, str) and saved.strip() and Path(saved).is_dir():
-            return Path(saved)
-        downloads = Path.home() / "Downloads"
-        if downloads.is_dir():
-            return downloads
-        docs = Path.home() / "Documents"
-        return docs if docs.is_dir() else Path.home()
+        """Папка сохранения: выбранная в шапке окна, иначе «Загрузки»."""
+        return paths.output_dir(self.settings)
 
     @staticmethod
     def _sanitize(value: str, limit: int = 60) -> str:
@@ -1104,9 +1094,10 @@ class DmLabelsPage(QWidget):
             self._warn("В выбранных файлах нет кодов")
             return
         folder = QFileDialog.getExistingDirectory(
-            self, "Папка для PNG", str(self._initial_dir()))
+            self, "Папка для PNG", str(paths.output_dir(self.settings)))
         if not folder:
             return
+        paths.set_output_dir(self.settings, folder)
         params = self._params()
         self._set_busy(True, "Экспорт PNG...")
 

@@ -37,6 +37,7 @@ from converter import (
     write_codes_xlsx,
 )
 from ui.logbus import log_event
+from ui import paths
 from ui.icons import attach, icon
 from ui.settings import Settings
 from ui.tasks import FnThread
@@ -229,12 +230,14 @@ class PdfCsvPage(QWidget):
             self._set_files([Path(folder)])
 
     def _pick_output(self) -> None:
+        default = self.output_edit.text().strip() or str(
+            paths.output_dir(self.settings) / "result.csv")
         path, _ = QFileDialog.getSaveFileName(
-            self, "Общий CSV", self.output_edit.text() or str(Path.home() / "result.csv"),
-            "CSV (*.csv)")
+            self, "Общий CSV", default, "CSV (*.csv)")
         if path:
             self.output_edit.setText(path)
             self.output_edit.setCursorPosition(0)
+            paths.set_output_dir(self.settings, Path(path).parent)
 
     def _initial_dir(self) -> Path:
         last = self.settings.get("last_dir")
@@ -249,7 +252,9 @@ class PdfCsvPage(QWidget):
             str(source) if len(files) == 1 else f"{source} (+{len(files) - 1})")
         self.source_edit.setCursorPosition(0)
         if self.merge_check.isChecked() and not self.output_edit.text().strip():
-            self.output_edit.setText(str(default_combined_output_path(source)))
+            default = default_combined_output_path(source)
+            self.output_edit.setText(
+                str(paths.output_dir(self.settings) / default.name))
             self.output_edit.setCursorPosition(0)
         count = len(find_pdf_files(source)) if len(files) == 1 else len(files)
         self.status_label.setText(f"Найдено PDF: {count}")
@@ -260,8 +265,9 @@ class PdfCsvPage(QWidget):
         self.output_button.setEnabled(checked)
         if checked:
             if self._files and not self.output_edit.text().strip():
+                default = default_combined_output_path(self._files[0])
                 self.output_edit.setText(
-                    str(default_combined_output_path(self._files[0])))
+                    str(paths.output_dir(self.settings) / default.name))
                 self.output_edit.setCursorPosition(0)
         else:
             self.output_edit.clear()

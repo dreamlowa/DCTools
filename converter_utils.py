@@ -128,10 +128,15 @@ def ext_from_dst_label(label: str) -> str:
     return _DST_EXT.get(label, ".out")
 
 
-def unique_target(src: Path, to: str) -> Path:
-    """Возвращает уникальное имя файла результата (с номером, если уже есть)."""
+def unique_target(src: Path, to: str, folder: Path | None = None) -> Path:
+    """Возвращает уникальное имя файла результата (с номером, если уже есть).
+
+    Если передан ``folder``, результат кладётся туда с сохранением имени,
+    иначе — рядом с исходным файлом.
+    """
     ext = ext_from_dst_label(to)
-    target = src.with_suffix(ext)
+    base_path = (folder / src.name) if folder is not None else src
+    target = base_path.with_suffix(ext)
     n = 1
     base = target
     while target.exists():
