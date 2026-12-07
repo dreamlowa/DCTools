@@ -2221,3 +2221,69 @@ def merge_pdfs(paths, target, progress_cb=None, cancel_event=None):
             out.close()
         except Exception:
             pass
+
+def merge_pdf_pages(items, target, add_bookmarks=True,
+                    progress_cb=None, cancel_event=None):
+    """Собирает PDF из отдельных страниц с учётом поворота.
+
+    items — список (путь, индекс страницы с нуля, добавочный поворот 0/90/180/270).
+    Так можно удалять лишние страницы, менять порядок и поворачивать листы.
+    Возвращает (страниц, текст ошибок, путь к результату).
+    """
+    import pymupdf
+
+    target = Path(target)
+    out = pymupdf.open()
+    docs: dict[str, object] = {}
+    pages = 0
+    problems: list[str] = []
+    toc: list[list] = []
+    last_path: str | None = None
+    total = len(items)
+    try:
+        for number, item in enumerate(items, start=1):
+            if cancel_event is not None and cancel_event.is_set():
+                return 0, "Объединение отменено", None
+            path, index, rotation = item
+            path = Path(path)
+            key = str(path)
+            try:
+                doc = docs.get(key)
+                if doc is None:
+                    doc = pymupdf.open(key)
+                    docs[key] = doc
+                if index < 0 or index >= doc.page_count:
+                    raise ValueError(f"нет страницы {index + 1}")
+                out.insert_pdf(doc, from_page=index, to_page=index)
+                page = out[-1]
+                page.set_rotation((page.rotation + int(rotation)) % 360)
+                if add_bookmarks and key != last_path:
+                    toc.append([1, path.name, pages + 1])
+                    last_path = key
+                pages += 1
+            except Exception as exc:
+                problems.append(f"{path.name}: {exc}")
+            if progress_cb is not None:
+                progress_cb(number, total)
+        if pages == 0:
+            return 0, "Не удалось прочитать ни одной страницы", None
+        if add_bookmarks and toc:
+            out.set_toc(toc)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        saved = target
+        counter = 2
+        while saved.exists():
+            saved = target.with_name(f"{target.stem} ({counter}){target.suffix}")
+            counter += 1
+        out.save(str(saved))
+        return pages, "; ".join(problems), saved
+    finally:
+        try:
+            out.close()
+        except Exception:
+            pass
+        for doc in docs.values():
+            try:
+                doc.close()
+            except Exception:
+                pass

@@ -49,6 +49,7 @@ from version import APP_VERSION
 NAV_SHORT = {
     "Этикетки DataMatrix": "Этикетки ДМ",
     "Быстрый DataMatrix": "Быстрый ДМ",
+    "Объединение PDF": "Объединение",
 }
 
 THEME_ICONS = {"sapphire": "moon", "sapphire-light": "sun",
@@ -223,7 +224,16 @@ class MainWindow(QMainWindow):
     def _build_sidebar(self, parent: QWidget) -> QWidget:
         sidebar = QFrame(parent)
         sidebar.setObjectName("Card")
-        sidebar.setFixedWidth(152)
+        # Ширина панели — по самой длинной подписи пункта: иначе текст
+        # обрезается при добавлении новых разделов.
+        from PySide6.QtGui import QFont, QFontMetrics
+
+        metrics = QFontMetrics(QFont("Segoe UI", 9))
+        longest = max(
+            metrics.horizontalAdvance(" " + NAV_SHORT.get(name, name))
+            for name in NAV_ITEMS
+        )
+        sidebar.setFixedWidth(longest + 66)
         sidebar.setSizePolicy(QSizePolicy.Policy.Fixed,
                               QSizePolicy.Policy.Maximum)
         layout = QVBoxLayout(sidebar)
