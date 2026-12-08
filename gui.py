@@ -1006,14 +1006,14 @@ class ConverterGui:
         self.root.config(menu=menubar)
 
     def _open_github_issue(self, kind: str) -> None:
-        """Открывает в браузере страницу GitHub Issues репозитория DMTools
+        """Открывает в браузере страницу GitHub Issues репозитория DCTools
         с предзаполненным типом (bug или feature) в теле.”
 
         kind: "bug" — «Сообщить об ошибке», "feature" — «Предложить улучшение».
         """
         import webbrowser
         repo_owner = "dreamlowa"
-        repo_name = "DMTools"
+        repo_name = "DCTools"
         issue_url = f"https://github.com/{repo_owner}/{repo_name}/issues"
         try:
             webbrowser.open(issue_url)

@@ -12,7 +12,7 @@ Set-Location -LiteralPath $ProjectDirectory
 
 # --- Встроенный токен бота MAX --------------------------------------------
 # Файл копируется в корень проекта как feedback_token.txt (он в .gitignore),
-# DMTools.spec забирает его в сборку — пользователю ничего настраивать не нужно.
+# DCTools.spec забирает его в сборку — пользователю ничего настраивать не нужно.
 if ($FeedbackTokenFile) {
     if (-not (Test-Path -LiteralPath $FeedbackTokenFile)) {
         throw "Файл с токеном не найден: $FeedbackTokenFile"
@@ -193,14 +193,14 @@ print('tcltk распакован из:', paths)
     --name "updater_helper" `
     "updater_helper.py"
 
-# Затем основной EXE — собираем ЧЕРЕЗ SPEC (DMTools.spec), где корректно
+# Затем основной EXE — собираем ЧЕРЕЗ SPEC (DCTools.spec), где корректно
 # включены данные tcl/tk (Python 3.14 хранит их как zip; их нужно распаковать
 # в папку tcltk/ и добавить как данные). CLI-сборка --add-data tkinter не
 # находит физическую папку tcl, что даёт ошибку "_tcl_data not found".
 & $Python -m PyInstaller `
     --noconfirm `
     --clean `
-    "DMTools.spec"
+    "DCTools.spec"
 
 Write-Host ""
 Write-Host "EXE created: $ProjectDirectory\dist\DCTools.exe"

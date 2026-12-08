@@ -235,7 +235,8 @@ def _fix_shortcuts(exe: Path) -> None:
                 continue
             for lnk in lnks:
                 lname = lnk.stem.lower()
-                if "dmtools" in lname or "delfin" in lname:
+                # Историческое имя DMTools/Delfin: ловим старые ярлыки при обновлении.
+            if "dmtools" in lname or "delfin" in lname:
                     found_old = True
                     try:
                         lnk.unlink()

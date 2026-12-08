@@ -1,5 +1,5 @@
 {
-  "version": "1.9.93",
-  "url": "https://github.com/dreamlowa/DCTools/releases/download/v1.9.93/DCTools.exe",
-  "notes": "Пункт меню теперь полностью: «Объединение PDF». Левая панель расширена по самой длинной подписи, названия категорий не обрезаются."
+  "version": "1.9.94",
+  "url": "https://github.com/dreamlowa/DCTools/releases/download/v1.9.94/DCTools.exe",
+  "notes": "Техническое обновление: спецификация сборки и документация переименованы в DCTools, старые имена остались только в истории."
 }
