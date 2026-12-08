@@ -30,9 +30,15 @@
 | `.github/workflows/ci.yml` | CI: автотесты на push, автосборка при теге |
 | `tests/` | Юнит-тесты (unittest): `test_gui.py` (в т.ч. `SelectTabTests` — переключение вкладок, стартовая страница), `test_converter_utils.py`, `test_converter.py`, `test_label_dates.py`, `test_label_specs.py`, `test_updater.py`, `test_feedback.py`, `test_feedback_advanced.py`, `test_feedback_server.py`, `test_scanner.py`, `test_config_files.py`, `test_max_setup.py` |
 | `tools/update_smoke_test.py` | Смоук-тест обновления: helper реально заменяет EXE и запускает его |
+| `rust/` | Rust-workspace: `crates/dctools-core` (GS1, даты, коды ЧЗ), CI `.github/workflows/rust.yml` |
+| `docs/chat-history.md` | Журнал запросов и результатов: дополнять каждое сообщение |
+| `.prettierrc.json`, `rustfmt.toml`, `.editorconfig` | Единый стиль: Prettier + rustfmt |
 
 ## Локальные нормы (что принято в этом репозитории)
 
+- Rust-часть: `cargo test --manifest-path rust\Cargo.toml`, стиль —
+  `cargo fmt --manifest-path rust\Cargo.toml --all`; CI гоняет fmt/clippy/test.
+- Каждое сообщение пользователя фиксируется в `docs/chat-history.md`.
 - Запуск: `python main.py`. Тесты: `python -m unittest discover -s tests -v`.
 - На приветствие пользователя («привет») — обязательный чек-ин: просмотреть
   память/AGENTS.md на незавершённые задачи, сделать `git fetch` + `git status`,

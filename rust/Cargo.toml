@@ -1,0 +1,13 @@
+[workspace]
+resolver = "3"
+members = ["crates/dctools-core"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT"
+
+[workspace.dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+thiserror = "2"

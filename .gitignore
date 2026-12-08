@@ -23,3 +23,7 @@ design_variants.html
 
 # служебные бэкапы приложения перед самообновлением
 _backup/
+
+# Rust
+rust/target/
+target/

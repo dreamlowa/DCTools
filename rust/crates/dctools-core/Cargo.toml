@@ -1,0 +1,11 @@
+[package]
+name = "dctools-core"
+description = "Чистая логика DCTools: ГС1, даты этикеток, CSV"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+chrono.workspace = true
+thiserror.workspace = true

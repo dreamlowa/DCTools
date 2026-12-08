@@ -1,0 +1,16 @@
+dist/
+build/
+output/
+target/
+node_modules/
+.venv-build/
+__pycache__/
+*.exe
+*.msi
+*.pdf
+*.png
+*.jpg
+*.ico
+*.zip
+*.log
+CHANGELOG.md
