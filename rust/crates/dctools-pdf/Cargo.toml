@@ -1,0 +1,17 @@
+[package]
+name = "dctools-pdf"
+description = "Разбор PDF и распознавание кодов DataMatrix"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+pdfium-render = "0.9"
+rxing = "0.9"
+image = { version = "0.25", default-features = false, features = ["png"] }
+thiserror.workspace = true
+
+[[bin]]
+name = "dctools-pdf"
+path = "src/main.rs"

@@ -23,3 +23,6 @@
   fmt чистый. Коммит 478eb4e отправлен в origin.
 - **Ограничение push.** CI-файл .github/workflows/rust.yml не уходит: у токена
   gh нет scope workflow — нужен gh auth refresh -s workflow.
+- **Pause по просьбе пользователя** (рабочий ПК, конец дня): зафиксирован
+  этап 1 — crate dctools-pdf (pdfium + rxing, CLI), pdfium.dll скачивается
+  локально; передача и следующие шаги — в docs/HANDOFF-RUST.md.

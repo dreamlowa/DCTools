@@ -27,3 +27,6 @@ _backup/
 # Rust
 rust/target/
 target/
+
+# pdfium (скачивается локально)
+rust/vendor/pdfium/
