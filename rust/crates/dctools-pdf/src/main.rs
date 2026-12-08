@@ -5,14 +5,26 @@ use std::process::ExitCode;
 
 use dctools_pdf::codes::{bind_pdfium, decode_pdf_codes};
 
+const HELP: &str = "\
+dctools-pdf <файл.pdf> [--dpi 300] [--pdfium путь] [--csv]
+
+Распознаёт DataMatrix-коды на страницах PDF через pdfium + rxing.
+--csv      вывод в формате CSV (колонка `Код`)
+--dpi N    плотность рендера страниц (по умолчанию 300)
+--pdfium   путь к pdfium.dll (или переменная DCTOOLS_PDFIUM)
+
+Код возврата: 0 — коды найдены, 1 — кодов нет, 2 — ошибка аргументов,
+3 — ошибка чтения PDF/библиотеки.";
+
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
     let Some(file) = args.next() else {
-        eprintln!("использование: dctools-pdf <файл.pdf> [--dpi 300] [--pdfium путь]");
+        eprintln!("{HELP}");
         return ExitCode::from(2);
     };
 
     let mut dpi = 300u32;
+    let mut csv = false;
     let mut library = std::env::var_os("DCTOOLS_PDFIUM")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("pdfium.dll"));
@@ -29,8 +41,9 @@ fn main() -> ExitCode {
                     library = PathBuf::from(value);
                 }
             }
+            "--csv" => csv = true,
             other => {
-                eprintln!("неизвестный аргумент: {other}");
+                eprintln!("неизвестный аргумент: {other}\n\n{HELP}");
                 return ExitCode::from(2);
             }
         }
@@ -40,25 +53,32 @@ fn main() -> ExitCode {
         Ok(bound) => bound,
         Err(err) => {
             eprintln!("{err}");
-            return ExitCode::FAILURE;
+            return ExitCode::from(3);
         }
     };
 
-    match decode_pdf_codes(&pdfium, PathBuf::from(&file).as_path(), dpi) {
-        Ok(pages) => {
-            let mut total = 0usize;
-            for page in pages {
-                for code in page.codes {
-                    println!("{code}");
-                    total += 1;
-                }
-            }
-            eprintln!("кодов найдено: {total}");
-            ExitCode::SUCCESS
-        }
+    let pages = match decode_pdf_codes(&pdfium, PathBuf::from(&file).as_path(), dpi) {
+        Ok(pages) => pages,
         Err(err) => {
             eprintln!("{err}");
-            ExitCode::FAILURE
+            return ExitCode::from(3);
         }
+    };
+
+    let mut total = 0usize;
+    if csv {
+        println!("Код");
+    }
+    for page in pages {
+        for code in page.codes {
+            println!("{code}");
+            total += 1;
+        }
+    }
+    eprintln!("кодов найдено: {total}");
+    if total == 0 {
+        ExitCode::from(1)
+    } else {
+        ExitCode::SUCCESS
     }
 }
