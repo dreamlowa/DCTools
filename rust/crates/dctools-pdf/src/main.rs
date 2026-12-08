@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use dctools_pdf::codes::{bind_pdfium, decode_pdf_codes};
+use dctools_pdf::recognize::{bind_pdfium, decode_pdf_codes};
 
 const HELP: &str = "\
 dctools-pdf <файл.pdf> [--dpi 300] [--pdfium путь] [--csv]

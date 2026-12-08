@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use dctools_pdf::codes::{bind_pdfium, decode_pdf_codes};
+use dctools_pdf::recognize::{bind_pdfium, decode_pdf_codes};
 
 fn fixture_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")

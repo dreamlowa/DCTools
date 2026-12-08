@@ -1,3 +1,4 @@
-//! Разбор PDF: рендер страниц через pdfium и распознавание DataMatrix.
+//! Распознавание кодов DataMatrix и сборка PDF из страниц.
 
-pub mod codes;
+pub mod merge;
+pub mod recognize;
