@@ -1,47 +1,182 @@
 # Передача: продолжение работы дома
 
-Состояние на 2026-12-08 (рабочий ПК). Python-версия стабильна (1.9.94),
-Rust-миграция идёт параллельно и не меняет поставку.
+Обновлено 2026-12-08 (рабочий ПК). Этот файл — единственная точка входа:
+прочитай его целиком перед первой командой.
 
-## Что уже сделано
-
-- Переименование DMTools → DCTools во всех живых файлах, релиз **1.9.94**.
-- Инструменты: Rust 1.100.1 (MSVC), VS Build Tools 2022 + Windows SDK
-  10.0.26100, rustfmt/clippy/rust-analyzer, Prettier 3.
-- `rust/` этап 0: `dctools-core` — GS1, даты этикеток, коды ЧЗ, CSV.
-  25 тестов, clippy и fmt чистые.
-- `rust/` этап 1 (начат): `dctools-pdf` — pdfium + rxing, CLI
-  `dctools-pdf <файл.pdf>`. Собирается, clippy чистый; на реальных PDF ещё
-  не проверялся.
-
-## Как продолжить дома
+## 0. Чек-ин в начале сессии
 
 ```powershell
-# 1. Подтянуть репозиторий
 git pull --ff-only
-
-# 2. Проверить Rust-часть
 cargo test --manifest-path rust\Cargo.toml
-
-# 3. pdfium не хранится в git — скачать заново
-#    https://github.com/bblanchon/pdfium-binaries/releases/latest
-#    pdfium-win-x64.tgz → распаковать в rust\vendor\pdfium
-#    (нужен rust/vendor/pdfium/bin/pdfium.dll)
-
-# 4. Проверить распознавание на тестовом PDF
-cargo run --manifest-path rust\Cargo.toml -p dctools-pdf -- .\тест.pdf --dpi 300
 ```
 
-## Следующие шаги
+Ожидается: ветка `main`, последний коммит — про `dctools-pdf`, 25 тестов
+`dctools-core` зелёные. Если тесты не собираются — смотри раздел 2
+(окружение) и раздел 8 (грабли).
 
-1. Прогнать `dctools-pdf` на реальном PDF «Честного знака», сверить коды с
-   Python-версией (`decode_pdf_codes`), добавить фикстуру и тест.
-2. Перенести объединение PDF: `merge_pdf_pages` (страницы, поворот, закладки).
-3. `dctools-labels`: zint как внешний процесс, XLSX.
-4. `dctools-feedback` и `dctools-update`, затем UI (Tauri 2 или iced).
+## 1. Состояние проекта
 
-## Что мешает
+- **Python-версия DCTools 1.9.94** — рабочая поставка, релиз на GitHub
+  (`dreamlowa/DCTools`), EXE + установщик. Её не ломаем.
+- **Rust-миграция** идёт параллельно в `rust/`, на поставку пока не влияет.
+- **Этап 0 — готов**: `dctools-core` (GS1, даты, коды ЧЗ, CSV), 25 тестов,
+  clippy `-D warnings` и `rustfmt` чистые.
+- **Этап 1 — каркас**: `dctools-pdf` (pdfium + rxing) собирается, CLI готов,
+  на реальных PDF ещё не проверялся.
+- Последние коммиты: `6995fb9` (dctools-pdf + этот файл), `7f3820e` (журнал),
+  `478eb4e` (этап 0), `0507158` (переименование в DCTools, 1.9.94).
 
-- `.github/workflows/rust.yml` создан локально, но не пушится: у gh-токена нет
-  scope `workflow`. Дома выполнить `gh auth refresh -s workflow` и закоммитить
-  файл — CI начнёт проверять Rust.
+## 2. Окружение с нуля (новый ПК)
+
+```powershell
+winget install --id Rustlang.Rustup -e
+winget install --id Microsoft.VisualStudio.2022.BuildTools -e `
+  --override "--quiet --wait --norestart --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+winget install --id Microsoft.WindowsSDK.10.0.26100 -e
+winget install --id OpenJS.NodeJS.LTS -e
+
+# компоненты Rust и расширения VS Code
+rustup default stable
+rustup component add rustfmt clippy rust-analyzer
+code --install-extension rust-lang.rust-analyzer
+code --install-extension esbenp.prettier-vscode
+npm.cmd install -g prettier
+```
+
+Проверка:
+
+```powershell
+rustc --version        # 1.100+
+cargo --version
+cargo test --manifest-path rust\Cargo.toml
+```
+
+Python-версия (нужна только для сверки и релизов):
+`.\.venv-build\Scripts\python.exe -m unittest discover -s tests`.
+
+## 3. pdfium (не хранится в git)
+
+```powershell
+New-Item -ItemType Directory -Force rust\vendor\pdfium | Out-Null
+Invoke-WebRequest "https://github.com/bblanchon/pdfium-binaries/releases/latest/download/pdfium-win-x64.tgz" -OutFile "$env:TEMP\pdfium.tgz"
+tar -xzf "$env:TEMP\pdfium.tgz" -C rust\vendor\pdfium
+```
+
+Нужен файл `rust/vendor/pdfium/bin/pdfium.dll`. CLI ищет его по
+`--pdfium <путь>` или переменной `DCTOOLS_PDFIUM`.
+
+## 4. Структура Rust-части
+
+```
+rust/
+  Cargo.toml                 # workspace, члены: crates/*
+  crates/dctools-core/       # чистая логика, без UI
+    src/gs1.rs               # контрольная цифра GS1 (mod 10)
+    src/gs1_ai.rs            # разбор AI, [01]…[21]…[91]…[92], усечённые коды
+    src/dates.rs             # 4 формата дат, проверка и нормализация
+    src/codes.rs             # CSV → коды, проверка структуры, дубликаты
+  crates/dctools-pdf/        # PDF
+    src/codes.rs             # рендер pdfium + распознавание rxing
+    src/main.rs              # CLI: dctools-pdf <файл.pdf> [--dpi 300]
+  README.md                  # кратко о workspace и этапах
+```
+
+## 5. Правила и ограничения (не нарушать)
+
+- **Без AGPL**: PyMuPDF/mupdf не переносим. PDF — только pdfium (BSD-3) и/или
+  `lopdf`/`printpdf`.
+- **zint остаётся внешним exe** (GPL): вызываем процессом, не линкуем.
+- **Совместимость конфига**: `DCTools_config.json` читается и пишется так же,
+  как Python-версией; ключи не переименовывать.
+- **Поведение файлов**: по умолчанию «Загрузки», выбор папки запоминается,
+  существующие файлы не перезаписываются (суффикс `_1` или ` (2)`).
+- **Стиль**: `cargo fmt` + `cargo clippy -D warnings`; Prettier для HTML/JS/MD.
+- **Секреты не в git**: `feedback_token.txt`, `feedback_user_id.txt`,
+  `signing/`, `rust/vendor/pdfium/`.
+- **Python-версию не трогаем**, пока Rust не достигнет паритета.
+- **Журнал**: каждое сообщение пользователя фиксируется в
+  `docs/chat-history.md` (кратко: запрос → результат).
+
+## 6. Задачи по порядку
+
+### T1. Проверить распознавание на реальном PDF (этап 1)
+
+1. Взять PDF «Честного знака» (можно сгенерировать Python-версией:
+   вкладка «Этикетки DataMatrix» → PDF).
+2. `cargo run -p dctools-pdf -- .\тест.pdf --dpi 300`.
+3. Сверить с Python: `converter.decode_pdf_codes` (мягкий декодер) — набор
+   кодов должен совпасть.
+4. Добавить фикстуру (маленький PDF, 1–2 страницы) в
+   `rust/crates/dctools-pdf/tests/fixtures/` и интеграционный тест,
+   который пропускается, если `pdfium.dll` не найден (не ломать CI).
+5. Отполировать CLI: код возврата при пустом результате, вывод `--csv`.
+
+**Готово, когда**: на реальном PDF коды совпали с Python, тест зелёный,
+`clippy` чистый.
+
+### T2. Объединение PDF (порт `merge_pdf_pages`)
+
+- Вход: список `(файл, индекс страницы, поворот)`.
+- Сохранять закладки по файлам, поворот страницы, уникальное имя результата.
+- Реализация: pdfium (импорт страниц) или `lopdf`; выбрать по результату
+  эксперимента, зафиксировать в rust/README.
+- Тест: собрать 2 PDF по 2 страницы → 3 страницы в нужном порядке и повороте.
+
+### T3. Этикетки и XLSX
+
+- `zint` внешним процессом (DataMatrix из `[01]…` строк).
+- Вёрстка листа: pdfium/printpdf, размеры из `label_specs.py`.
+- XLSX — `rust_xlsxwriter`.
+
+### T4. Обратная связь и обновление
+
+- `dctools-feedback`: отчёт в MAX напрямую (встроенный токен) и через
+  `feedback_server`; ZIP/EML как в Python.
+- `dctools-update`: `update.json`, скачивание, подмена EXE через helper.
+
+### T5. UI
+
+- Tauri 2 или iced — решить по итогам T1–T3; экраны повторяют Qt-версию:
+  Этикетки DataMatrix, Быстрый DataMatrix, Сканер, PDF → CSV, Конвертер,
+  Объединение PDF, Этикетка, Журнал.
+- Единая папка вывода (`output_dir`), кнопка выбора папки в шапке.
+
+## 7. Критерии паритета (когда можно думать о замене поставки)
+
+- PDF → CSV: те же коды на тех же файлах, скорость не хуже.
+- Объединение PDF: страницы/поворот/закладки совпадают.
+- Этикетки: 1:1 по размерам и содержимому DataMatrix (сверить сканером).
+- Конфиг читается без миграции; автообновление работает.
+
+## 8. Грабли (уже наступали)
+
+- `link.exe not found` → нет Build Tools с C++ или Windows SDK; поставить оба
+  (раздел 2), перезапустить терминал.
+- `kernel32.lib` не найден → отсутствует Windows SDK.
+- `pdfium.dll` не рядом с exe → `--pdfium` или `DCTOOLS_PDFIUM`.
+- Первая сборка `rxing` долгая (10+ минут) — это нормально.
+- В GS1 AI: `00` — 18 цифр, `01`/`02` — 14. Ошибка здесь ломает разбор кода.
+- Разделитель GS — `\u{1D}`, в CSV встречается как `\x1d`.
+- PowerShell не поддерживает heredoc; файлы писать через инструменты записи.
+- gh-токен без scope `workflow` не пушит `.github/workflows/*`.
+
+## 9. Открытый блокер
+
+`.github/workflows/rust.yml` создан, но не отправлен. Дома:
+
+```powershell
+gh auth refresh -s workflow
+git add .github/workflows/rust.yml
+git commit -m "CI: проверка Rust (fmt, clippy, test)"
+git push origin main
+```
+
+## 10. Быстрые команды
+
+```powershell
+cargo test --manifest-path rust\Cargo.toml
+cargo fmt --manifest-path rust\Cargo.toml --all
+cargo clippy --manifest-path rust\Cargo.toml --all-targets -- -D warnings
+cargo run --manifest-path rust\Cargo.toml -p dctools-pdf -- .\тест.pdf
+.\.venv-build\Scripts\python.exe -m unittest discover -s tests
+```

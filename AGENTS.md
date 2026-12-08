@@ -36,6 +36,8 @@
 
 ## Локальные нормы (что принято в этом репозитории)
 
+- Rust-работа: сначала прочитать `docs/HANDOFF-RUST.md` — там состояние,
+  окружение, задачи с критериями и грабли.
 - Rust-часть: `cargo test --manifest-path rust\Cargo.toml`, стиль —
   `cargo fmt --manifest-path rust\Cargo.toml --all`; CI гоняет fmt/clippy/test.
 - Каждое сообщение пользователя фиксируется в `docs/chat-history.md`.
