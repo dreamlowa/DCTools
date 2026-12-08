@@ -16,3 +16,10 @@
 - **Старт Rust-миграции, этап 0.** Создан workspace `rust/` с `dctools-core`:
   контрольная цифра GS1 и проверка/нормализация дат этикеток, юнит-тесты;
   CI `.github/workflows/rust.yml` (fmt, clippy, test).
+- **Инструменты.** Rust 1.100.1 (MSVC), Visual Studio Build Tools 2022 с C++,
+  Windows SDK 10.0.26100, rustfmt/clippy/rust-analyzer, Prettier 3 и расширения
+  VS Code; конфиги стиля в корне.
+- **Этап 0 Rust готов.** cargo test — 25 тестов OK, clippy без предупреждений,
+  fmt чистый. Коммит 478eb4e отправлен в origin.
+- **Ограничение push.** CI-файл .github/workflows/rust.yml не уходит: у токена
+  gh нет scope workflow — нужен gh auth refresh -s workflow.
