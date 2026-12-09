@@ -164,3 +164,12 @@
   зелёные (39 core + 6 convert + 6 feedback + 13 labels + 1 render_decode +
   2 pdf + 1 decode_pdf + 1 labels_roundtrip + 2 merge + 4 scan + 10 ui +
   8 update + 1 text_extract).
+- **Релиз конвертера.** Коммит `fb99481` («крейт dctools-convert с 30 парами»),
+  `v1.9.95-rust` перезалит: `DCTools-rust.exe` 22 511 104 б и архив
+  `DCTools-rust-1.9.95.zip` 13 711 680 б. Важно: `pack.ps1` архив не собирает,
+  ZIP делается вручную (`Compress-Archive` из `output\rust-dctools`), иначе в
+  релиз уходит старый архив.
+- **Проверка экрана «Конвертер».** Синтетические клики computer-use до окна
+  egui не доходят (одиночный, двойной, после `bring_to_front` — экран не
+  меняется), поэтому список пар проверен тестом
+  `pair_labels_are_unique_and_non_empty`: 30 непустых уникальных подписей.

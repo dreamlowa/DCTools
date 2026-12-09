@@ -248,6 +248,14 @@ mod tests {
     }
 
     #[test]
+    fn pair_labels_are_unique_and_non_empty() {
+        let labels: Vec<String> = PAIRS.iter().map(|pair| pair.label()).collect();
+        let unique: std::collections::HashSet<&String> = labels.iter().collect();
+        assert_eq!(unique.len(), PAIRS.len());
+        assert!(labels.iter().all(|label| !label.trim().is_empty()));
+    }
+
+    #[test]
     fn markdown_to_html_renders_heading() {
         let html = markdown_to_html("# Заголовок\n\nтекст");
         assert!(html.contains("<h1>Заголовок</h1>"));
