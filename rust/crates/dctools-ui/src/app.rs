@@ -1,0 +1,407 @@
+//! Экраны приложения: этикетки DataMatrix и PDF → CSV.
+
+use std::path::PathBuf;
+
+use dctools_core::{Separator, parse_csv_codes, write_codes_csv};
+use dctools_labels::{LabelItem, SheetOptions, Zint, generate_sheet_pdf};
+use dctools_pdf::recognize::{bind_pdfium, decode_pdf_codes};
+use eframe::egui;
+
+use crate::paths::{downloads_dir, pdfium_library, unique_path, zint_exe};
+
+const SIZES: &[&str] = &["30 × 20", "25 × 25", "20 × 20", "15 × 15"];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    Labels,
+    PdfToCsv,
+}
+
+struct LabelsState {
+    csv: Option<PathBuf>,
+    size: String,
+    heading: String,
+    production_date: String,
+    expiry: String,
+    batch: String,
+    output_dir: PathBuf,
+    show_code: bool,
+}
+
+impl Default for LabelsState {
+    fn default() -> Self {
+        Self {
+            csv: None,
+            size: "30 × 20".to_string(),
+            heading: String::new(),
+            production_date: String::new(),
+            expiry: String::new(),
+            batch: String::new(),
+            output_dir: downloads_dir(),
+            show_code: true,
+        }
+    }
+}
+
+struct PdfState {
+    pdf: Option<PathBuf>,
+    dpi: u32,
+    output_dir: PathBuf,
+}
+
+impl Default for PdfState {
+    fn default() -> Self {
+        Self {
+            pdf: None,
+            dpi: 300,
+            output_dir: downloads_dir(),
+        }
+    }
+}
+
+pub struct DctoolsApp {
+    tab: Tab,
+    labels: LabelsState,
+    pdf: PdfState,
+    status: String,
+    is_error: bool,
+}
+
+impl DctoolsApp {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        install_fonts(&cc.egui_ctx);
+        Self {
+            tab: Tab::Labels,
+            labels: LabelsState::default(),
+            pdf: PdfState::default(),
+            status: "Готово к работе".to_string(),
+            is_error: false,
+        }
+    }
+
+    fn set_status(&mut self, text: impl Into<String>, is_error: bool) {
+        self.status = text.into();
+        self.is_error = is_error;
+    }
+
+    fn generate_labels(&mut self) {
+        let Some(csv) = self.labels.csv.clone() else {
+            self.set_status("Выберите CSV-файл с кодами", true);
+            return;
+        };
+        let text = match std::fs::read_to_string(&csv) {
+            Ok(text) => text,
+            Err(err) => {
+                self.set_status(format!("Не удалось прочитать CSV: {err}"), true);
+                return;
+            }
+        };
+        let codes = parse_csv_codes(&text);
+        if codes.is_empty() {
+            self.set_status("В CSV не найдено ни одного кода", true);
+            return;
+        }
+
+        let Some(zint_path) = zint_exe() else {
+            self.set_status("Не найден zint.exe — положите его рядом с программой", true);
+            return;
+        };
+        let zint = Zint::new(zint_path);
+
+        let label = match dctools_labels::LabelSize::parse(&self.labels.size) {
+            Ok(size) => size,
+            Err(err) => {
+                self.set_status(format!("Неверный размер этикетки: {err}"), true);
+                return;
+            }
+        };
+        let options = SheetOptions {
+            label_w_mm: label.width_mm,
+            label_h_mm: label.height_mm,
+            scale: dctools_labels::dm_scale_for(label.width_mm),
+            show_code: self.labels.show_code,
+            ..Default::default()
+        };
+
+        let items: Vec<LabelItem> = codes
+            .iter()
+            .map(|code| LabelItem {
+                code: code.clone(),
+                heading: non_empty(&self.labels.heading),
+                production_date: non_empty(&self.labels.production_date),
+                expiry: non_empty(&self.labels.expiry),
+                batch: non_empty(&self.labels.batch),
+            })
+            .collect();
+
+        let target = unique_path(&self.labels.output_dir.join("этикетки.pdf"));
+        match generate_sheet_pdf(&zint, &items, &target, &options) {
+            Ok(pages) => self.set_status(
+                format!(
+                    "Готово: {} этикеток на {} стр. — {}",
+                    items.len(),
+                    pages,
+                    target.display()
+                ),
+                false,
+            ),
+            Err(err) => self.set_status(format!("Ошибка генерации: {err}"), true),
+        }
+    }
+
+    fn convert_pdf(&mut self) {
+        let Some(pdf) = self.pdf.pdf.clone() else {
+            self.set_status("Выберите PDF-файл", true);
+            return;
+        };
+        let Some(library) = pdfium_library() else {
+            self.set_status(
+                "Не найден pdfium.dll — положите его рядом с программой",
+                true,
+            );
+            return;
+        };
+        let pdfium = match bind_pdfium(&library) {
+            Ok(pdfium) => pdfium,
+            Err(err) => {
+                self.set_status(format!("Ошибка pdfium: {err}"), true);
+                return;
+            }
+        };
+        let pages = match decode_pdf_codes(&pdfium, &pdf, self.pdf.dpi) {
+            Ok(pages) => pages,
+            Err(err) => {
+                self.set_status(format!("Ошибка чтения PDF: {err}"), true);
+                return;
+            }
+        };
+        let codes: Vec<String> = pages.into_iter().flat_map(|page| page.codes).collect();
+        if codes.is_empty() {
+            self.set_status("DataMatrix в PDF не найдены", true);
+            return;
+        }
+        let stem = pdf
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().to_string())
+            .unwrap_or_else(|| "коды".to_string());
+        let target = unique_path(&self.pdf.output_dir.join(format!("{stem}.csv")));
+        match write_codes_csv(&target, &codes, Separator::Raw) {
+            Ok(count) => self.set_status(
+                format!("Готово: {count} кодов — {}", target.display()),
+                false,
+            ),
+            Err(err) => self.set_status(format!("Ошибка записи CSV: {err}"), true),
+        }
+    }
+}
+
+impl eframe::App for DctoolsApp {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        egui::SidePanel::left("nav")
+            .resizable(false)
+            .exact_width(190.0)
+            .show(ctx, |ui| {
+                ui.add_space(12.0);
+                ui.heading("DCTools");
+                ui.add_space(10.0);
+                if ui
+                    .selectable_label(self.tab == Tab::Labels, "Этикетки DataMatrix")
+                    .clicked()
+                {
+                    self.tab = Tab::Labels;
+                }
+                if ui
+                    .selectable_label(self.tab == Tab::PdfToCsv, "PDF → CSV")
+                    .clicked()
+                {
+                    self.tab = Tab::PdfToCsv;
+                }
+                ui.add_space(12.0);
+                ui.separator();
+                ui.label("Папка вывода:");
+                ui.label(
+                    egui::RichText::new(self.output_dir().display().to_string())
+                        .small()
+                        .color(egui::Color32::GRAY),
+                );
+            });
+
+        egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
+            ui.add_space(4.0);
+            let color = if self.is_error {
+                egui::Color32::from_rgb(200, 60, 60)
+            } else {
+                egui::Color32::from_rgb(60, 140, 80)
+            };
+            ui.label(egui::RichText::new(&self.status).color(color));
+            ui.add_space(4.0);
+        });
+
+        egui::CentralPanel::default().show(ctx, |ui| match self.tab {
+            Tab::Labels => self.labels_ui(ui),
+            Tab::PdfToCsv => self.pdf_ui(ui),
+        });
+    }
+}
+
+impl DctoolsApp {
+    fn output_dir(&self) -> &PathBuf {
+        match self.tab {
+            Tab::Labels => &self.labels.output_dir,
+            Tab::PdfToCsv => &self.pdf.output_dir,
+        }
+    }
+
+    fn labels_ui(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Этикетки DataMatrix");
+        ui.add_space(6.0);
+
+        ui.horizontal(|ui| {
+            ui.label("CSV с кодами:");
+            if ui.button("Выбрать…").clicked()
+                && let Some(path) = rfd::FileDialog::new()
+                    .add_filter("CSV", &["csv", "txt"])
+                    .pick_file()
+            {
+                self.labels.csv = Some(path);
+            }
+            ui.label(
+                self.labels
+                    .csv
+                    .as_ref()
+                    .map(|path| path.display().to_string())
+                    .unwrap_or_else(|| "файл не выбран".to_string()),
+            );
+        });
+
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.label("Размер, мм:");
+            egui::ComboBox::from_id_salt("label_size")
+                .selected_text(self.labels.size.clone())
+                .show_ui(ui, |ui| {
+                    for size in SIZES {
+                        ui.selectable_value(&mut self.labels.size, (*size).to_string(), *size);
+                    }
+                });
+        });
+
+        ui.add_space(6.0);
+        egui::Grid::new("label_fields")
+            .num_columns(2)
+            .spacing([12.0, 6.0])
+            .show(ui, |ui| {
+                ui.label("Наименование:");
+                ui.text_edit_singleline(&mut self.labels.heading);
+                ui.end_row();
+                ui.label("Дата производства:");
+                ui.text_edit_singleline(&mut self.labels.production_date);
+                ui.end_row();
+                ui.label("Годен до:");
+                ui.text_edit_singleline(&mut self.labels.expiry);
+                ui.end_row();
+                ui.label("Партия:");
+                ui.text_edit_singleline(&mut self.labels.batch);
+                ui.end_row();
+            });
+        ui.checkbox(&mut self.labels.show_code, "Печатать код под меткой");
+
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.label("Папка вывода:");
+            if ui.button("Выбрать…").clicked()
+                && let Some(dir) = rfd::FileDialog::new().pick_folder()
+            {
+                self.labels.output_dir = dir;
+            }
+            ui.label(self.labels.output_dir.display().to_string());
+        });
+
+        ui.add_space(12.0);
+        if ui.button("Сгенерировать PDF").clicked() {
+            self.generate_labels();
+        }
+    }
+
+    fn pdf_ui(&mut self, ui: &mut egui::Ui) {
+        ui.heading("PDF → CSV");
+        ui.add_space(6.0);
+
+        ui.horizontal(|ui| {
+            ui.label("PDF:");
+            if ui.button("Выбрать…").clicked()
+                && let Some(path) = rfd::FileDialog::new()
+                    .add_filter("PDF", &["pdf"])
+                    .pick_file()
+            {
+                self.pdf.pdf = Some(path);
+            }
+            ui.label(
+                self.pdf
+                    .pdf
+                    .as_ref()
+                    .map(|path| path.display().to_string())
+                    .unwrap_or_else(|| "файл не выбран".to_string()),
+            );
+        });
+
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.label("Плотность, DPI:");
+            egui::ComboBox::from_id_salt("dpi")
+                .selected_text(self.pdf.dpi.to_string())
+                .show_ui(ui, |ui| {
+                    for dpi in [200u32, 300, 400, 600] {
+                        ui.selectable_value(&mut self.pdf.dpi, dpi, dpi.to_string());
+                    }
+                });
+        });
+
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.label("Папка вывода:");
+            if ui.button("Выбрать…").clicked()
+                && let Some(dir) = rfd::FileDialog::new().pick_folder()
+            {
+                self.pdf.output_dir = dir;
+            }
+            ui.label(self.pdf.output_dir.display().to_string());
+        });
+
+        ui.add_space(12.0);
+        if ui.button("Распознать и сохранить CSV").clicked() {
+            self.convert_pdf();
+        }
+    }
+}
+
+fn non_empty(text: &str) -> Option<String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+fn install_fonts(ctx: &egui::Context) {
+    let candidates = [
+        r"C:\Windows\Fonts\segoeui.ttf",
+        r"C:\Windows\Fonts\arial.ttf",
+        r"C:\Windows\Fonts\DejaVuSans.ttf",
+    ];
+    for candidate in candidates {
+        if let Ok(bytes) = std::fs::read(candidate) {
+            let mut fonts = egui::FontDefinitions::default();
+            fonts.font_data.insert(
+                "dctools".to_string(),
+                std::sync::Arc::new(egui::FontData::from_owned(bytes)),
+            );
+            if let Some(family) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
+                family.insert(0, "dctools".to_string());
+            }
+            ctx.set_fonts(fonts);
+            return;
+        }
+    }
+}

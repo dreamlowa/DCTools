@@ -4,11 +4,13 @@
 //! чтобы одинаковые правила работали и в Rust-версии, и в тестах.
 
 pub mod codes;
+pub mod csv;
 pub mod dates;
 pub mod gs1;
 pub mod gs1_ai;
 
 pub use codes::{CodeReport, parse_csv_codes, validate_code_structure, validate_codes};
+pub use csv::{CsvError, Separator, write_codes_csv};
 pub use dates::{DateFormat, DateProblem, normalize_date, validate_date, validate_date_today};
 pub use gs1::{Gs1Error, check_digit, with_check_digit};
 pub use gs1_ai::{GS, code_identification, is_code_truncated, to_zint_data, zint_from_short};
