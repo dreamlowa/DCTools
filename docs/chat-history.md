@@ -42,3 +42,8 @@
   (`-b DATAMATRIX --gs1 --gssep --square`), генерация PDF «один код — страница A4»
   на printpdf; замкнутый тест «код → zint → PDF → распознавание pdfium+rxing»
   проходит. Всего 34 теста Rust, clippy/fmt чистые.
+- **T3c/T3d (Rust).** `dctools-labels`: сетка этикеток на A4 (`grid.rs`,
+  `sheet.rs`, 18 этикеток 58×40 на лист, подписи и обрезка по ячейке) и
+  XLSX-выгрузка на 10 листов (`xlsx.rs`, `rust_xlsxwriter`, режимы `\x1d`
+  и `\u001d`). Тест «20 этикеток → 2 страницы → все коды распознаны».
+  Всего 45 тестов Rust, clippy/fmt чистые.

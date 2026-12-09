@@ -9,6 +9,7 @@ license.workspace = true
 [dependencies]
 dctools-core = { path = "../dctools-core" }
 printpdf = { version = "0.7", features = ["embedded_images"] }
+rust_xlsxwriter = "0.105"
 thiserror.workspace = true
 
 [dev-dependencies]

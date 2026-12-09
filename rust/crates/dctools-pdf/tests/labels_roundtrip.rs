@@ -2,10 +2,13 @@
 //!
 //! Требует `pdfium.dll` (см. `decode_pdf.rs`) и `zint.exe`. Без них тест
 //! пропускается, чтобы не ломать CI.
+//!
+//! pdfium можно инициализировать в процессе только один раз, поэтому оба
+//! сценария (страница на код и сетка на листе) живут в одном тесте.
 
 use std::path::{Path, PathBuf};
 
-use dctools_labels::{Zint, generate_codes_pdf};
+use dctools_labels::{LabelItem, SheetOptions, Zint, generate_codes_pdf, generate_sheet_pdf};
 use dctools_pdf::recognize::{bind_pdfium, decode_pdf_codes};
 
 fn pdfium_library() -> Option<PathBuf> {
@@ -29,8 +32,19 @@ fn code(gtin: &str, serial: &str) -> String {
     format!("01{gtin}21{serial}{gs}91KEY{gs}92SIG")
 }
 
+fn assert_all_decoded(found: Vec<dctools_pdf::recognize::PageCodes>, expected: &[String]) {
+    let decoded: Vec<String> = found.into_iter().flat_map(|page| page.codes).collect();
+    for code in expected {
+        assert!(
+            decoded.iter().any(|got| got == code),
+            "код не распознан: {code:?}; найдено {} кодов",
+            decoded.len()
+        );
+    }
+}
+
 #[test]
-fn labels_pdf_decodes_back_to_source_codes() {
+fn labels_and_sheet_pdfs_decode_back() {
     let Some(library) = pdfium_library() else {
         eprintln!("pdfium.dll не найден — тест пропущен");
         return;
@@ -40,28 +54,42 @@ fn labels_pdf_decodes_back_to_source_codes() {
         return;
     };
 
+    let dir = std::env::temp_dir().join(format!("dctools-labels-roundtrip-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("временная папка");
+    let pdfium = bind_pdfium(&library).expect("pdfium");
+
+    // 1. Один код — одна страница A4.
     let codes = vec![
         code("08803348035718", "ABC123"),
         code("00012345600012", "XYZ789"),
     ];
-
-    let dir = std::env::temp_dir().join(format!("dctools-labels-roundtrip-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("временная папка");
-    let pdf = dir.join("labels.pdf");
-
-    let pages = generate_codes_pdf(&zint, &codes, &pdf, true, 4).expect("PDF");
+    let per_page = dir.join("labels.pdf");
+    let pages = generate_codes_pdf(&zint, &codes, &per_page, true, 4).expect("PDF");
     assert_eq!(pages, codes.len());
+    assert_all_decoded(
+        decode_pdf_codes(&pdfium, &per_page, 300).expect("распознавание"),
+        &codes,
+    );
 
-    let pdfium = bind_pdfium(&library).expect("pdfium");
-    let found = decode_pdf_codes(&pdfium, &pdf, 300).expect("распознавание");
+    // 2. Сетка: 20 этикеток 58×40 → 2 страницы, все коды читаются.
+    let items: Vec<LabelItem> = (0..20)
+        .map(|n| LabelItem {
+            code: code("08803348035718", &format!("S{n:03}")),
+            heading: Some("Крем для рук".to_string()),
+            batch: Some("B-42".to_string()),
+            ..Default::default()
+        })
+        .collect();
+    let expected: Vec<String> = items.iter().map(|item| item.code.clone()).collect();
 
-    let decoded: Vec<String> = found.into_iter().flat_map(|page| page.codes).collect();
-    for expected in &codes {
-        assert!(
-            decoded.iter().any(|got| got == expected),
-            "код не распознан: {expected:?}; найдено: {decoded:?}"
-        );
-    }
+    let sheet = dir.join("sheet.pdf");
+    let sheet_pages =
+        generate_sheet_pdf(&zint, &items, &sheet, &SheetOptions::default()).expect("PDF листа");
+    assert_eq!(sheet_pages, 2, "18 этикеток на лист, 20 штук — 2 страницы");
+    assert_all_decoded(
+        decode_pdf_codes(&pdfium, &sheet, 300).expect("распознавание листа"),
+        &expected,
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }
