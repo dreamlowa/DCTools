@@ -662,7 +662,7 @@ checksum = "f27ae1dd37df86211c42e150270f82743308803d90a6f6e6651cd730d5e1732f"
 
 [[package]]
 name = "dctools-core"
-version = "0.1.0"
+version = "1.9.95"
 dependencies = [
  "chrono",
  "thiserror 2.0.21",
@@ -670,7 +670,7 @@ dependencies = [
 
 [[package]]
 name = "dctools-feedback"
-version = "0.1.0"
+version = "1.9.95"
 dependencies = [
  "serde_json",
  "thiserror 2.0.21",
@@ -679,7 +679,7 @@ dependencies = [
 
 [[package]]
 name = "dctools-labels"
-version = "0.1.0"
+version = "1.9.95"
 dependencies = [
  "dctools-core",
  "image 0.25.8",
@@ -691,18 +691,19 @@ dependencies = [
 
 [[package]]
 name = "dctools-pdf"
-version = "0.1.0"
+version = "1.9.95"
 dependencies = [
  "dctools-labels",
  "image 0.25.8",
  "pdfium-render",
+ "printpdf",
  "rxing",
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "dctools-scan"
-version = "0.1.0"
+version = "1.9.95"
 dependencies = [
  "serialport",
  "thiserror 2.0.21",
@@ -710,13 +711,14 @@ dependencies = [
 
 [[package]]
 name = "dctools-ui"
-version = "0.1.0"
+version = "1.9.95"
 dependencies = [
  "dctools-core",
  "dctools-labels",
  "dctools-pdf",
  "dctools-scan",
  "eframe",
+ "image 0.25.8",
  "rfd",
  "serde",
  "serde_json",
@@ -724,7 +726,7 @@ dependencies = [
 
 [[package]]
 name = "dctools-update"
-version = "0.1.0"
+version = "1.9.95"
 dependencies = [
  "serde",
  "serde_json",
@@ -1449,6 +1451,7 @@ dependencies = [
  "png 0.18.1",
  "qoi",
  "ravif",
+ "rayon",
  "rgb",
  "tiff 0.10.3",
  "zune-core",
@@ -1814,6 +1817,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8ea1f30cedd69f0a2954655f7188c6a834246d2bcf1e315e2ac40c4b24dc9519"
 dependencies = [
  "cfg-if",
+ "rayon",
 ]
 
 [[package]]
@@ -2804,6 +2808,7 @@ dependencies = [
  "loop9",
  "quick-error",
  "rav1e",
+ "rayon",
  "rgb",
 ]
 

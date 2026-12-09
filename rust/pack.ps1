@@ -7,7 +7,8 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$Destination = ""
+    [string]$Destination = "",
+    [switch]$BuildInstaller
 )
 
 $ErrorActionPreference = "Stop"
@@ -47,3 +48,19 @@ if (Test-Path $zint) {
 
 Write-Host "Готово: $Destination"
 Get-ChildItem $Destination | Select-Object Name, Length
+
+if ($BuildInstaller) {
+    $iscc = @(
+        (Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe"),
+        (Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"),
+        (Join-Path $env:ProgramFiles "Inno Setup 6\ISCC.exe")
+    ) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+    if (-not $iscc) {
+        Write-Warning "ISCC.exe не найден — установите Inno Setup 6, чтобы собрать установщик"
+    } else {
+        Write-Host "Сборка установщика (Inno Setup)…"
+        & $iscc (Join-Path $root "installer-rust.iss")
+        if ($LASTEXITCODE -ne 0) { throw "ISCC завершился с ошибкой" }
+        Write-Host "Установщик: $(Join-Path $root 'output\dctools-rust_setup.exe')"
+    }
+}

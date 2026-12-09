@@ -91,3 +91,50 @@
   и запушена в `rust` (`36f02dd` — сканер и подпись ветки, `73a3b3d` —
   передача); план задач 1–5 — в `docs/HANDOFF-RUST.md`, раздел 4. Журнал
   починен после порчи PowerShell-бэктиками в прошлых записях.
+- **Синхронизация (запрос «гит-пулл и прочитай историю», «локальную сделай в
+  соответствии с репозиторием»).** В origin появились ветки `main`, `rust`,
+  `python-1.9.95`. Локальная `main` опережала на 2 домашних коммита T3
+  (pdfium-реализация) и отставала на 13; эти коммиты в origin не входили —
+  origin уже заменил их реализацией `dctools-labels`. Переключился на ветку
+  `rust` (`git switch rust`, отслеживает origin/rust), домашние коммиты
+  остались в reflog. На `rust` 71 тест зелёный.
+- **Экран «Этикетка» (задача 1 передачи).** `SingleState` + вкладка «Этикетка»:
+  код маркировки, наименование, цена/EAN, дата производства, годен до, партия,
+  размер; генерация одной этикетки через `generate_sheet_pdf`. В
+  `dctools-labels::LabelItem` добавлено поле `price` и строка «Цена/EAN: …»
+  в вёрстке листа.
+- **Экран «Конвертер» (задача 2).** Чистый модуль `dctools-core::convert`
+  (`txt_to_html`, `html_to_text`, `markdown_to_text`, 6 тестов) и вкладка
+  «Конвертер» с выбором пары TXT → HTML / HTML → TXT / Markdown → TXT,
+  уникальным именем результата и папкой вывода.
+- **Настройки из DCTools_config.json (задача 3).** `settings::shared_config_path`
+  ищет файл рядом с exe и в текущей папке; `read_shared_config` только читает
+  `last_output_dir` и `dm_label_size`, чужие ключи не трогает, файл не
+  перезаписывается; `Settings::load_merged` дополняет пустые значения Rust.
+  4 новых теста, включая проверку «файл не изменён».
+- **Проверки (запрос «пройдём все проверки и править»).** `cargo fmt --check`
+  чисто, `cargo clippy --all-targets -D warnings` — 0 замечаний, Rust-тесты:
+  81 зелёный (34 core + 6 feedback + 13 labels + 1 render_decode + 2 pdf +
+  1 decode_pdf + 1 labels_roundtrip + 2 merge + 4 scan + 9 ui + 8 update),
+  Python: 212 тестов OK. Исправлять не потребовалось.
+- **Упаковка (задача 4).** Версия workspace поднята до 1.9.95; заголовок окна —
+  «DCTools 1.9.95 · Rust · ветка rust»; иконка приложения берётся из
+  `icons/dc-tools-256.png` (`image` в зависимостях). Добавлен
+  `installer-rust.iss` (отдельный AppId, `DCTools-rust.exe`, pdfium.dll и
+  zint.exe из `output\rust-dctools`); в `rust\pack.ps1` — ключ
+  `-BuildInstaller` (ищет ISCC.exe и собирает установщик).
+- **CI (задача 5).** В `rust.yml` и `ci.yml` обновлены actions:
+  `checkout@v5`, `cache@v5` — предупреждение о Node 20 уходит.
+- **Новые пары конвертации.** `dctools-pdf::text::extract_text` — извлечение
+  текста PDF через pdfium (`PdfPageText::all()`), ошибки `Open`/`Page`; тест
+  `tests/text_extract.rs` генерирует PDF через printpdf и пропускается, если
+  pdfium.dll не найден. В `dctools-core::convert` — `parse_csv_rows` (RFC 4180:
+  кавычки, переносы внутри полей), `csv_to_text` (табы между ячейками) и
+  `csv_to_html` (таблица с экранированием), 5 тестов. Экран «Конвертер»
+  получил пары PDF → TXT, CSV → TXT и CSV → HTML: `ConverterKind` вырос до
+  6 вариантов, `convert_file` обрабатывает PDF отдельной веткой через pdfium,
+  а запись результата вынесена в `save_converted` с уникальным именем.
+- **Проверки после новых пар.** `cargo fmt --check` и `clippy -D warnings` —
+  чисто; все Rust-тесты: 87 зелёных (39 core + 6 feedback + 13 labels +
+  1 render_decode + 2 pdf + 1 decode_pdf + 1 labels_roundtrip + 2 merge +
+  4 scan + 9 ui + 8 update + 1 text_extract).

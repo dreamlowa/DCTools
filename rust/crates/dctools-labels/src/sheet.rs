@@ -36,6 +36,7 @@ pub enum SheetError {
 pub struct LabelItem {
     pub code: String,
     pub heading: Option<String>,
+    pub price: Option<String>,
     pub production_date: Option<String>,
     pub expiry: Option<String>,
     pub batch: Option<String>,
@@ -142,6 +143,9 @@ pub fn generate_sheet_pdf(
                 let mut lines: Vec<String> = Vec::new();
                 if let Some(heading) = &item.heading {
                     lines.extend(wrap(heading, label.width_mm));
+                }
+                if let Some(price) = &item.price {
+                    lines.extend(wrap(&format!("Цена/EAN: {price}"), label.width_mm));
                 }
                 if let Some(date) = &item.production_date {
                     lines.extend(wrap(&format!("Дата производства: {date}"), label.width_mm));

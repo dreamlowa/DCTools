@@ -11,8 +11,8 @@ git branch --show-current     # ожидается rust
 cargo test --manifest-path rust\Cargo.toml
 ```
 
-Ожидается: ветка `rust`, последний коммит — про сканер/подпись веток,
-**71 тест** зелёный. Если ветка другая: `git switch rust`.
+Ожидается: ветка `rust`, последний коммит — про упаковку и экраны,
+**81 тест** зелёный. Если ветка другая: `git switch rust`.
 
 ## 1. Ветки проекта
 
@@ -39,19 +39,27 @@ cargo test --manifest-path rust\Cargo.toml
 | `dctools-scan` | COM-порт сканера, построчное чтение кодов |
 | `dctools-ui` | Приложение eframe: экраны и настройки |
 
-Экраны приложения: Этикетки DataMatrix, Быстрый DataMatrix, Сканер,
-PDF → CSV, Объединение PDF, Журнал.
+Экраны приложения: Этикетки DataMatrix, Этикетка (одна), Быстрый DataMatrix,
+Сканер, PDF → CSV, Объединение PDF, Конвертер, Журнал.
+
+Конвертер: текстовые пары TXT → HTML, HTML → TXT, Markdown → TXT
+(`dctools-core::convert`, без AGPL-зависимостей).
 
 Настройки: `%APPDATA%\DCTools\rust-settings.json` (папка вывода, размер, DPI),
-сохраняются при штатном закрытии окна.
+сохраняются при штатном закрытии окна. Недостающие значения дополняются из
+общего `DCTools_config.json` Python-версии (`last_output_dir`,
+`dm_label_size`); этот файл только читается и не перезаписывается.
 
 Сборка и упаковка:
 
 ```powershell
-rust\pack.ps1        # release + pdfium.dll + zint.exe → output\rust-dctools
+rust\pack.ps1                     # release + pdfium.dll + zint.exe → output\rust-dctools
+rust\pack.ps1 -BuildInstaller     # плюс установщик Inno (installer-rust.iss)
 ```
 
-Упакованное приложение: `output\rust-dctools\DCTools-rust.exe`.
+Упакованное приложение: `output\rust-dctools\DCTools-rust.exe`
+(в заголовке окна — версия workspace, сейчас 1.9.95; иконка из
+`icons/dc-tools-256.png`).
 
 ## 3. Окружение (если новый ПК)
 
@@ -76,16 +84,24 @@ tar -xzf "$env:TEMP\pdfium.tgz" -C rust\vendor\pdfium
 
 ## 4. Следующие задачи по порядку
 
-1. **Экран «Этикетка»** — одна этикетка с полями (наименование, цена/EAN,
-   дата, партия) без списка кодов; использует `dctools-labels`.
-2. **Экран «Конвертер»** — перенос основных пар конвертации из Python
-   (`converter.convert`): PDF → TXT/DOCX, XLSX → CSV и т.п.; начать с текстовых.
-3. **Настройки ближе к Python** — прочитать `DCTools_config.json` (не перезаписывая
-   чужие ключи), взять оттуда `output_dir` и `dm_label_size`.
-4. **Упаковка** — иконка приложения, версия в заголовке окна, установщик Inno
-   для `DCTools-rust.exe` (отдельно от Python-версии).
-5. **CI** — обновить `actions/checkout` и `actions/cache` до v5 (убрать
-   предупреждение о Node 20).
+Сделано 2026-12-09: экран «Этикетка», экран «Конвертер» (текстовые пары),
+чтение `DCTools_config.json`, упаковка (иконка, версия в заголовке,
+`installer-rust.iss`, `pack.ps1 -BuildInstaller`), CI на actions v5.
+
+Дальше:
+
+1. **Остальные пары конвертации** — PDF → TXT (pdfium уже умеет текст),
+   CSV/XLSX → HTML/TXT, изображения PNG ↔ JPG. Порядок: сначала без внешних
+   крейтов, затем `rust_xlsxwriter` (уже в зависимостях `dctools-labels`).
+2. **Проверить установщик** — `ISCC.exe installer-rust.iss`, установка,
+   запуск `DCTools-rust.exe`, удаление; убедиться, что pdfium.dll и zint.exe
+   попадают в `{app}`.
+3. **Обновление из приложения** — подключить `dctools-update` к UI:
+   кнопка «Проверить обновление», скачивание и подмена EXE.
+4. **Отчёт в MAX из UI** — экран для `dctools-feedback` (тема, текст,
+   вложение), токен не хранить в репозитории.
+5. **Релиз Rust-версии** — поднять версию во всех местах, собрать
+   `pack.ps1 -BuildInstaller`, тег и GitHub Release с ассетами.
 
 ## 5. Правила
 
