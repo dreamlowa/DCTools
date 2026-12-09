@@ -2,6 +2,7 @@
 
 mod app;
 mod paths;
+mod settings;
 
 fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {

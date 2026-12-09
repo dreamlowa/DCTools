@@ -9,12 +9,14 @@ use dctools_pdf::recognize::{bind_pdfium, decode_pdf_codes};
 use eframe::egui;
 
 use crate::paths::{downloads_dir, pdfium_library, unique_path, zint_exe};
+use crate::settings::{Settings, settings_path};
 
 const SIZES: &[&str] = &["30 × 20", "25 × 25", "20 × 20", "15 × 15"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
     Labels,
+    Quick,
     PdfToCsv,
     Merge,
     Journal,
@@ -35,6 +37,32 @@ impl Default for LabelsState {
     fn default() -> Self {
         Self {
             csv: None,
+            size: "30 × 20".to_string(),
+            heading: String::new(),
+            production_date: String::new(),
+            expiry: String::new(),
+            batch: String::new(),
+            output_dir: downloads_dir(),
+            show_code: true,
+        }
+    }
+}
+
+struct QuickState {
+    text: String,
+    size: String,
+    heading: String,
+    production_date: String,
+    expiry: String,
+    batch: String,
+    output_dir: PathBuf,
+    show_code: bool,
+}
+
+impl Default for QuickState {
+    fn default() -> Self {
+        Self {
+            text: String::new(),
             size: "30 × 20".to_string(),
             heading: String::new(),
             production_date: String::new(),
@@ -79,6 +107,7 @@ impl Default for PdfState {
 pub struct DctoolsApp {
     tab: Tab,
     labels: LabelsState,
+    quick: QuickState,
     pdf: PdfState,
     merge: MergeState,
     journal: Vec<String>,
@@ -89,14 +118,42 @@ pub struct DctoolsApp {
 impl DctoolsApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         install_fonts(&cc.egui_ctx);
+        let saved = Settings::load(&settings_path());
+        let mut labels = LabelsState::default();
+        let mut quick = QuickState::default();
+        let mut pdf = PdfState::default();
+        let mut merge = MergeState::default();
+        if let Some(dir) = saved.output_dir.as_ref() {
+            let dir = PathBuf::from(dir);
+            labels.output_dir = dir.clone();
+            quick.output_dir = dir.clone();
+            pdf.output_dir = dir.clone();
+            merge.output_dir = dir;
+        }
+        if let Some(size) = saved.label_size {
+            labels.size = size.clone();
+            quick.size = size;
+        }
+        if let Some(dpi) = saved.dpi {
+            pdf.dpi = dpi;
+        }
         Self {
             tab: Tab::Labels,
-            labels: LabelsState::default(),
-            pdf: PdfState::default(),
-            merge: MergeState::default(),
+            labels,
+            quick,
+            pdf,
+            merge,
             journal: Vec::new(),
             status: "Готово к работе".to_string(),
             is_error: false,
+        }
+    }
+
+    fn current_settings(&self) -> Settings {
+        Settings {
+            output_dir: Some(self.labels.output_dir.display().to_string()),
+            label_size: Some(self.labels.size.clone()),
+            dpi: Some(self.pdf.dpi),
         }
     }
 
@@ -161,6 +218,56 @@ impl DctoolsApp {
             .collect();
 
         let target = unique_path(&self.labels.output_dir.join("этикетки.pdf"));
+        match generate_sheet_pdf(&zint, &items, &target, &options) {
+            Ok(pages) => self.set_status(
+                format!(
+                    "Готово: {} этикеток на {} стр. — {}",
+                    items.len(),
+                    pages,
+                    target.display()
+                ),
+                false,
+            ),
+            Err(err) => self.set_status(format!("Ошибка генерации: {err}"), true),
+        }
+    }
+
+    fn quick_generate(&mut self) {
+        let codes = parse_csv_codes(&self.quick.text);
+        if codes.is_empty() {
+            self.set_status("Вставьте хотя бы один код", true);
+            return;
+        }
+        let Some(zint_path) = zint_exe() else {
+            self.set_status("Не найден zint.exe — положите его рядом с программой", true);
+            return;
+        };
+        let zint = Zint::new(zint_path);
+        let label = match dctools_labels::LabelSize::parse(&self.quick.size) {
+            Ok(size) => size,
+            Err(err) => {
+                self.set_status(format!("Неверный размер этикетки: {err}"), true);
+                return;
+            }
+        };
+        let options = SheetOptions {
+            label_w_mm: label.width_mm,
+            label_h_mm: label.height_mm,
+            scale: dctools_labels::dm_scale_for(label.width_mm),
+            show_code: self.quick.show_code,
+            ..Default::default()
+        };
+        let items: Vec<LabelItem> = codes
+            .iter()
+            .map(|code| LabelItem {
+                code: code.clone(),
+                heading: non_empty(&self.quick.heading),
+                production_date: non_empty(&self.quick.production_date),
+                expiry: non_empty(&self.quick.expiry),
+                batch: non_empty(&self.quick.batch),
+            })
+            .collect();
+        let target = unique_path(&self.quick.output_dir.join("этикетки.pdf"));
         match generate_sheet_pdf(&zint, &items, &target, &options) {
             Ok(pages) => self.set_status(
                 format!(
@@ -254,6 +361,10 @@ impl DctoolsApp {
 }
 
 impl eframe::App for DctoolsApp {
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        let _ = self.current_settings().save(&settings_path());
+    }
+
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         egui::SidePanel::left("nav")
             .resizable(false)
@@ -267,6 +378,12 @@ impl eframe::App for DctoolsApp {
                     .clicked()
                 {
                     self.tab = Tab::Labels;
+                }
+                if ui
+                    .selectable_label(self.tab == Tab::Quick, "Быстрый DataMatrix")
+                    .clicked()
+                {
+                    self.tab = Tab::Quick;
                 }
                 if ui
                     .selectable_label(self.tab == Tab::PdfToCsv, "PDF → CSV")
@@ -309,6 +426,7 @@ impl eframe::App for DctoolsApp {
 
         egui::CentralPanel::default().show(ctx, |ui| match self.tab {
             Tab::Labels => self.labels_ui(ui),
+            Tab::Quick => self.quick_ui(ui),
             Tab::PdfToCsv => self.pdf_ui(ui),
             Tab::Merge => self.merge_ui(ui),
             Tab::Journal => self.journal_ui(ui),
@@ -320,6 +438,7 @@ impl DctoolsApp {
     fn output_dir(&self) -> &PathBuf {
         match self.tab {
             Tab::Labels => &self.labels.output_dir,
+            Tab::Quick => &self.quick.output_dir,
             Tab::PdfToCsv => &self.pdf.output_dir,
             Tab::Merge => &self.merge.output_dir,
             Tab::Journal => &self.labels.output_dir,
@@ -394,6 +513,66 @@ impl DctoolsApp {
         ui.add_space(12.0);
         if ui.button("Сгенерировать PDF").clicked() {
             self.generate_labels();
+        }
+    }
+
+    fn quick_ui(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Быстрый DataMatrix");
+        ui.add_space(6.0);
+        ui.label("Коды маркировки — по одному в строке:");
+        ui.add(
+            egui::TextEdit::multiline(&mut self.quick.text)
+                .desired_rows(8)
+                .desired_width(f32::INFINITY)
+                .hint_text("010880334803571821ABC123…"),
+        );
+
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.label("Размер, мм:");
+            egui::ComboBox::from_id_salt("quick_size")
+                .selected_text(self.quick.size.clone())
+                .show_ui(ui, |ui| {
+                    for size in SIZES {
+                        ui.selectable_value(&mut self.quick.size, (*size).to_string(), *size);
+                    }
+                });
+        });
+
+        ui.add_space(6.0);
+        egui::Grid::new("quick_fields")
+            .num_columns(2)
+            .spacing([12.0, 6.0])
+            .show(ui, |ui| {
+                ui.label("Наименование:");
+                ui.text_edit_singleline(&mut self.quick.heading);
+                ui.end_row();
+                ui.label("Дата производства:");
+                ui.text_edit_singleline(&mut self.quick.production_date);
+                ui.end_row();
+                ui.label("Годен до:");
+                ui.text_edit_singleline(&mut self.quick.expiry);
+                ui.end_row();
+                ui.label("Партия:");
+                ui.text_edit_singleline(&mut self.quick.batch);
+                ui.end_row();
+            });
+        ui.checkbox(&mut self.quick.show_code, "Печатать код под меткой");
+
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.label("Папка вывода:");
+            if ui.button("Выбрать…").clicked()
+                && let Some(dir) = rfd::FileDialog::new().pick_folder()
+            {
+                self.quick.output_dir = dir;
+            }
+            ui.label(self.quick.output_dir.display().to_string());
+        });
+
+        ui.add_space(12.0);
+        if ui.button("Сгенерировать PDF").clicked() {
+            self.quick_generate();
         }
     }
 

@@ -69,3 +69,4 @@
   clippy/fmt чистые.
 - **T5: журнал и упаковка Rust-приложения.** Экран «Журнал», скрипт 
 ust/pack.ps1 (release-сборка, pdfium.dll и zint.exe рядом), проверен запуск output/rust-dctools/DCTools-rust.exe. Исправлено: pack.ps1 сохраняется с BOM — PowerShell 5.1 иначе не парсит кириллицу.
+- **T5: быстрый DataMatrix и настройки.** Экран «Быстрый DataMatrix» (код вставляется текстом, без CSV) и сохранение настроек в %APPDATA%\\DCTools\\rust-settings.json (папка вывода, размер, DPI) при штатном закрытии. Всего 67 тестов, clippy/fmt чистые.
