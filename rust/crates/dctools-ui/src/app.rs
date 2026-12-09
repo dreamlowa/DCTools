@@ -843,7 +843,7 @@ impl eframe::App for DctoolsApp {
                     (Tab::Journal, "scroll-text", "Журнал"),
                 ];
                 for (tab, icon, label) in items {
-                    if nav_item(ui, &palette, icon, label, self.tab == tab) {
+                    if nav_item(ui, &palette, icon, label, self.tab == tab).0 {
                         self.tab = tab;
                     }
                 }
@@ -1537,9 +1537,10 @@ fn nav_item(
     icon: &str,
     label: &str,
     active: bool,
-) -> bool {
+) -> (bool, egui::Rect) {
     let width = ui.available_width();
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 36.0), egui::Sense::click());
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 36.0), egui::Sense::hover());
+    let hovered = ui.rect_contains_pointer(rect);
     if active {
         ui.painter()
             .rect_filled(rect, egui::CornerRadius::same(9), palette.accent_soft);
@@ -1549,7 +1550,7 @@ fn nav_item(
         );
         ui.painter()
             .rect_filled(bar, egui::CornerRadius::same(2), palette.accent);
-    } else if response.hovered() {
+    } else if hovered {
         ui.painter()
             .rect_filled(rect, egui::CornerRadius::same(9), palette.card_alt);
     }
@@ -1570,14 +1571,127 @@ fn nav_item(
             ui.label(egui::RichText::new(label).color(palette.text));
         },
     );
-    response
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .clicked()
+    let response = ui
+        .interact(rect, ui.id().with(("nav", label)), egui::Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    (response.clicked(), rect)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::LabelTemplate;
+    use super::*;
+
+    #[test]
+    fn nav_item_switches_on_click() {
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1024.0, 768.0));
+        let palette = theme::Skin::Sapphire.palette();
+
+        let draw = |input: egui::RawInput| {
+            let mut row = egui::Rect::NOTHING;
+            let mut clicked = false;
+            let _ = ctx.run(input, |ctx| {
+                egui::SidePanel::left("nav")
+                    .exact_width(204.0)
+                    .show(ctx, |ui| {
+                        ui.add_space(2.0);
+                        let (hit, rect) =
+                            nav_item(ui, &palette, "arrow-left-right", "Конвертер", false);
+                        row = rect;
+                        clicked = hit;
+                    });
+            });
+            (row, clicked)
+        };
+
+        let (row, _) = draw(egui::RawInput {
+            screen_rect: Some(screen),
+            ..Default::default()
+        });
+        assert!(row.width() > 0.0, "строка меню не отрисовалась");
+
+        let centre = row.center();
+        let _ = draw(egui::RawInput {
+            screen_rect: Some(screen),
+            events: vec![
+                egui::Event::PointerMoved(centre),
+                egui::Event::PointerButton {
+                    pos: centre,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::default(),
+                },
+            ],
+            ..Default::default()
+        });
+        let (_, clicked) = draw(egui::RawInput {
+            screen_rect: Some(screen),
+            events: vec![
+                egui::Event::PointerMoved(centre),
+                egui::Event::PointerButton {
+                    pos: centre,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::default(),
+                },
+            ],
+            ..Default::default()
+        });
+        assert!(
+            clicked,
+            "клик по центру пункта меню не переключает страницу"
+        );
+    }
+
+    #[test]
+    fn plain_button_clicks_in_same_sequence() {
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1024.0, 768.0));
+        let draw = |input: egui::RawInput| {
+            let mut rect = egui::Rect::NOTHING;
+            let mut clicked = false;
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let response = ui.button("Кнопка");
+                    rect = response.rect;
+                    clicked = response.clicked();
+                });
+            });
+            (rect, clicked)
+        };
+        let (rect, _) = draw(egui::RawInput {
+            screen_rect: Some(screen),
+            ..Default::default()
+        });
+        let centre = rect.center();
+        let _ = draw(egui::RawInput {
+            screen_rect: Some(screen),
+            events: vec![
+                egui::Event::PointerMoved(centre),
+                egui::Event::PointerButton {
+                    pos: centre,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::default(),
+                },
+            ],
+            ..Default::default()
+        });
+        let (_, clicked) = draw(egui::RawInput {
+            screen_rect: Some(screen),
+            events: vec![
+                egui::Event::PointerMoved(centre),
+                egui::Event::PointerButton {
+                    pos: centre,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::default(),
+                },
+            ],
+            ..Default::default()
+        });
+        assert!(clicked, "обычная кнопка тоже не нажимается");
+    }
 
     #[test]
     fn label_template_round_trip() {
