@@ -67,3 +67,5 @@
   (список файлов, удаление, папка вывода), `merge_pdf_files` в `dctools-pdf`,
   тест «2 файла по 2 страницы → 4 страницы и 4 кода». Всего 64 теста,
   clippy/fmt чистые.
+- **T5: журнал и упаковка Rust-приложения.** Экран «Журнал», скрипт 
+ust/pack.ps1 (release-сборка, pdfium.dll и zint.exe рядом), проверен запуск output/rust-dctools/DCTools-rust.exe. Исправлено: pack.ps1 сохраняется с BOM — PowerShell 5.1 иначе не парсит кириллицу.

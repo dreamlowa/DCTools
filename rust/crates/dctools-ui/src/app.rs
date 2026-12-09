@@ -17,6 +17,7 @@ enum Tab {
     Labels,
     PdfToCsv,
     Merge,
+    Journal,
 }
 
 struct LabelsState {
@@ -80,6 +81,7 @@ pub struct DctoolsApp {
     labels: LabelsState,
     pdf: PdfState,
     merge: MergeState,
+    journal: Vec<String>,
     status: String,
     is_error: bool,
 }
@@ -92,13 +94,19 @@ impl DctoolsApp {
             labels: LabelsState::default(),
             pdf: PdfState::default(),
             merge: MergeState::default(),
+            journal: Vec::new(),
             status: "Готово к работе".to_string(),
             is_error: false,
         }
     }
 
     fn set_status(&mut self, text: impl Into<String>, is_error: bool) {
-        self.status = text.into();
+        let text = text.into();
+        self.journal.push(text.clone());
+        if self.journal.len() > 200 {
+            self.journal.remove(0);
+        }
+        self.status = text;
         self.is_error = is_error;
     }
 
@@ -272,6 +280,12 @@ impl eframe::App for DctoolsApp {
                 {
                     self.tab = Tab::Merge;
                 }
+                if ui
+                    .selectable_label(self.tab == Tab::Journal, "Журнал")
+                    .clicked()
+                {
+                    self.tab = Tab::Journal;
+                }
                 ui.add_space(12.0);
                 ui.separator();
                 ui.label("Папка вывода:");
@@ -297,6 +311,7 @@ impl eframe::App for DctoolsApp {
             Tab::Labels => self.labels_ui(ui),
             Tab::PdfToCsv => self.pdf_ui(ui),
             Tab::Merge => self.merge_ui(ui),
+            Tab::Journal => self.journal_ui(ui),
         });
     }
 }
@@ -307,6 +322,7 @@ impl DctoolsApp {
             Tab::Labels => &self.labels.output_dir,
             Tab::PdfToCsv => &self.pdf.output_dir,
             Tab::Merge => &self.merge.output_dir,
+            Tab::Journal => &self.labels.output_dir,
         }
     }
 
@@ -485,6 +501,16 @@ impl DctoolsApp {
         if ui.button("Объединить PDF").clicked() {
             self.merge_pdfs();
         }
+    }
+
+    fn journal_ui(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Журнал");
+        ui.add_space(6.0);
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            for line in self.journal.iter().rev() {
+                ui.label(line);
+            }
+        });
     }
 }
 
