@@ -1,0 +1,15 @@
+[package]
+name = "dctools-labels"
+description = "Генерация DataMatrix через zint и вёрстка этикеток"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+dctools-core = { path = "../dctools-core" }
+thiserror.workspace = true
+
+[dev-dependencies]
+rxing = "0.9"
+image = { version = "0.25", default-features = false, features = ["png"] }

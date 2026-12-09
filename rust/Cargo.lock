@@ -347,6 +347,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "dctools-labels"
+version = "0.1.0"
+dependencies = [
+ "dctools-core",
+ "image",
+ "rxing",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "dctools-pdf"
 version = "0.1.0"
 dependencies = [
