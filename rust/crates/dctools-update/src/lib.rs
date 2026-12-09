@@ -1,7 +1,11 @@
 //! Автообновление DCTools: разбор `update.json`, сравнение версий.
 
+pub mod download;
 pub mod version;
 
+pub use download::{
+    DownloadError, DownloadResult, download_update, install_replacement, looks_like_exe,
+};
 pub use version::{UpdateCheck, UpdateInfo, Version, is_newer, parse_update_json};
 
 pub mod error {
