@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use dctools_core::{Separator, parse_csv_codes, write_codes_csv};
 use dctools_labels::{LabelItem, SheetOptions, Zint, generate_sheet_pdf};
+use dctools_pdf::merge::merge_pdf_files;
 use dctools_pdf::recognize::{bind_pdfium, decode_pdf_codes};
 use eframe::egui;
 
@@ -15,6 +16,7 @@ const SIZES: &[&str] = &["30 × 20", "25 × 25", "20 × 20", "15 × 15"];
 enum Tab {
     Labels,
     PdfToCsv,
+    Merge,
 }
 
 struct LabelsState {
@@ -49,6 +51,20 @@ struct PdfState {
     output_dir: PathBuf,
 }
 
+struct MergeState {
+    files: Vec<PathBuf>,
+    output_dir: PathBuf,
+}
+
+impl Default for MergeState {
+    fn default() -> Self {
+        Self {
+            files: Vec::new(),
+            output_dir: downloads_dir(),
+        }
+    }
+}
+
 impl Default for PdfState {
     fn default() -> Self {
         Self {
@@ -63,6 +79,7 @@ pub struct DctoolsApp {
     tab: Tab,
     labels: LabelsState,
     pdf: PdfState,
+    merge: MergeState,
     status: String,
     is_error: bool,
 }
@@ -74,6 +91,7 @@ impl DctoolsApp {
             tab: Tab::Labels,
             labels: LabelsState::default(),
             pdf: PdfState::default(),
+            merge: MergeState::default(),
             status: "Готово к работе".to_string(),
             is_error: false,
         }
@@ -193,6 +211,38 @@ impl DctoolsApp {
             Err(err) => self.set_status(format!("Ошибка записи CSV: {err}"), true),
         }
     }
+
+    fn merge_pdfs(&mut self) {
+        if self.merge.files.is_empty() {
+            self.set_status("Добавьте хотя бы один PDF", true);
+            return;
+        }
+        let Some(library) = pdfium_library() else {
+            self.set_status(
+                "Не найден pdfium.dll — положите его рядом с программой",
+                true,
+            );
+            return;
+        };
+        let pdfium = match bind_pdfium(&library) {
+            Ok(pdfium) => pdfium,
+            Err(err) => {
+                self.set_status(format!("Ошибка pdfium: {err}"), true);
+                return;
+            }
+        };
+        let target = unique_path(&self.merge.output_dir.join("объединение.pdf"));
+        match merge_pdf_files(&pdfium, &self.merge.files, &target, true) {
+            Ok(result) => match result.path {
+                Some(path) => self.set_status(
+                    format!("Готово: {} стр. — {}", result.pages, path.display()),
+                    false,
+                ),
+                None => self.set_status("Не удалось создать PDF", true),
+            },
+            Err(err) => self.set_status(format!("Ошибка объединения: {err}"), true),
+        }
+    }
 }
 
 impl eframe::App for DctoolsApp {
@@ -215,6 +265,12 @@ impl eframe::App for DctoolsApp {
                     .clicked()
                 {
                     self.tab = Tab::PdfToCsv;
+                }
+                if ui
+                    .selectable_label(self.tab == Tab::Merge, "Объединение PDF")
+                    .clicked()
+                {
+                    self.tab = Tab::Merge;
                 }
                 ui.add_space(12.0);
                 ui.separator();
@@ -240,6 +296,7 @@ impl eframe::App for DctoolsApp {
         egui::CentralPanel::default().show(ctx, |ui| match self.tab {
             Tab::Labels => self.labels_ui(ui),
             Tab::PdfToCsv => self.pdf_ui(ui),
+            Tab::Merge => self.merge_ui(ui),
         });
     }
 }
@@ -249,6 +306,7 @@ impl DctoolsApp {
         match self.tab {
             Tab::Labels => &self.labels.output_dir,
             Tab::PdfToCsv => &self.pdf.output_dir,
+            Tab::Merge => &self.merge.output_dir,
         }
     }
 
@@ -371,6 +429,61 @@ impl DctoolsApp {
         ui.add_space(12.0);
         if ui.button("Распознать и сохранить CSV").clicked() {
             self.convert_pdf();
+        }
+    }
+
+    fn merge_ui(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Объединение PDF");
+        ui.add_space(6.0);
+
+        ui.horizontal(|ui| {
+            if ui.button("Добавить PDF…").clicked()
+                && let Some(paths) = rfd::FileDialog::new()
+                    .add_filter("PDF", &["pdf"])
+                    .pick_files()
+            {
+                self.merge.files.extend(paths);
+            }
+            if ui.button("Очистить список").clicked() {
+                self.merge.files.clear();
+            }
+        });
+
+        ui.add_space(6.0);
+        if self.merge.files.is_empty() {
+            ui.label("Файлы не добавлены — порядок в списке станет порядком страниц.");
+        }
+        let mut remove: Option<usize> = None;
+        egui::ScrollArea::vertical()
+            .max_height(280.0)
+            .show(ui, |ui| {
+                for (index, path) in self.merge.files.iter().enumerate() {
+                    ui.horizontal(|ui| {
+                        ui.label(format!("{}. {}", index + 1, path.display()));
+                        if ui.small_button("убрать").clicked() {
+                            remove = Some(index);
+                        }
+                    });
+                }
+            });
+        if let Some(index) = remove {
+            self.merge.files.remove(index);
+        }
+
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.label("Папка вывода:");
+            if ui.button("Выбрать…").clicked()
+                && let Some(dir) = rfd::FileDialog::new().pick_folder()
+            {
+                self.merge.output_dir = dir;
+            }
+            ui.label(self.merge.output_dir.display().to_string());
+        });
+
+        ui.add_space(12.0);
+        if ui.button("Объединить PDF").clicked() {
+            self.merge_pdfs();
         }
     }
 }

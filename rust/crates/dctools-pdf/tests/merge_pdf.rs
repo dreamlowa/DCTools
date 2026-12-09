@@ -88,6 +88,18 @@ fn merges_pages_with_rotation_and_bookmark() {
     );
 
     let _ = std::fs::remove_file(&path);
+
+    // Целые файлы: a (2 стр.) + b (2 стр.) = 4 страницы.
+    let whole = std::env::temp_dir().join("dctools-merge-whole.pdf");
+    let _ = std::fs::remove_file(&whole);
+    let whole_result =
+        dctools_pdf::merge::merge_pdf_files(&pdfium, &[a.clone(), b.clone()], &whole, true)
+            .expect("объединение файлов");
+    assert_eq!(whole_result.pages, 4, "две по две страницы");
+    let whole_path = whole_result.path.expect("файл сохранён");
+    let pages = decode_pdf_codes(&pdfium, &whole_path, 300).expect("читается");
+    assert_eq!(pages.iter().map(|p| p.codes.len()).sum::<usize>(), 4);
+    let _ = std::fs::remove_file(&whole_path);
 }
 
 #[test]

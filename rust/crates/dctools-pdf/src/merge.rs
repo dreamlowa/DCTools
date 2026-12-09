@@ -182,6 +182,29 @@ fn display_name(path: &Path) -> &str {
         .unwrap_or("?")
 }
 
+/// Собирает PDF из целых файлов в заданном порядке.
+pub fn merge_pdf_files(
+    pdfium: &Pdfium,
+    paths: &[std::path::PathBuf],
+    target: &Path,
+    add_bookmarks: bool,
+) -> Result<MergeResult, MergeError> {
+    let mut items = Vec::new();
+    for path in paths {
+        let document = pdfium
+            .load_pdf_from_file(path, None)
+            .map_err(|err| MergeError::Open(path.display().to_string(), err.to_string()))?;
+        for index in 0..document.pages().len() {
+            items.push(MergeItem {
+                path: path.clone(),
+                page_index: usize::try_from(index).unwrap_or(0),
+                rotation: 0,
+            });
+        }
+    }
+    merge_pdf_pages(pdfium, &items, target, add_bookmarks)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
