@@ -173,57 +173,15 @@ impl Default for MergeState {
 
 struct ConverterState {
     input: Option<PathBuf>,
-    kind: ConverterKind,
+    pair: dctools_convert::Pair,
     output_dir: PathBuf,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ConverterKind {
-    TxtToHtml,
-    HtmlToTxt,
-    MarkdownToTxt,
-    CsvToText,
-    CsvToHtml,
-    PdfToTxt,
-}
-
-impl ConverterKind {
-    const ALL: [Self; 6] = [
-        Self::TxtToHtml,
-        Self::HtmlToTxt,
-        Self::MarkdownToTxt,
-        Self::CsvToText,
-        Self::CsvToHtml,
-        Self::PdfToTxt,
-    ];
-
-    fn label(self) -> &'static str {
-        match self {
-            Self::TxtToHtml => "TXT → HTML",
-            Self::HtmlToTxt => "HTML → TXT",
-            Self::MarkdownToTxt => "Markdown → TXT",
-            Self::CsvToText => "CSV → TXT",
-            Self::CsvToHtml => "CSV → HTML",
-            Self::PdfToTxt => "PDF → TXT",
-        }
-    }
-
-    fn extensions(self) -> &'static [&'static str] {
-        match self {
-            Self::TxtToHtml => &["txt", "csv", "md"],
-            Self::HtmlToTxt => &["html", "htm"],
-            Self::MarkdownToTxt => &["md", "markdown", "txt"],
-            Self::CsvToText | Self::CsvToHtml => &["csv"],
-            Self::PdfToTxt => &["pdf"],
-        }
-    }
 }
 
 impl Default for ConverterState {
     fn default() -> Self {
         Self {
             input: None,
-            kind: ConverterKind::TxtToHtml,
+            pair: dctools_convert::PAIRS[1],
             output_dir: downloads_dir(),
         }
     }
@@ -750,9 +708,9 @@ impl DctoolsApp {
             self.set_status("Выберите файл для конвертации", true);
             return;
         };
-        let kind = self.converter.kind;
+        let pair = self.converter.pair;
 
-        if kind == ConverterKind::PdfToTxt {
+        let pdfium = if pair.from == dctools_convert::Format::Pdf {
             let Some(library) = pdfium_library() else {
                 self.set_status(
                     "Не найден pdfium.dll — положите его рядом с программой",
@@ -760,49 +718,31 @@ impl DctoolsApp {
                 );
                 return;
             };
-            let pdfium = match bind_pdfium(&library) {
-                Ok(pdfium) => pdfium,
+            match bind_pdfium(&library) {
+                Ok(pdfium) => Some(pdfium),
                 Err(err) => {
                     self.set_status(format!("Ошибка pdfium: {err}"), true);
                     return;
                 }
-            };
-            match dctools_pdf::text::extract_text(&pdfium, &input) {
-                Ok(text) => self.save_converted(&input, "txt", text),
-                Err(err) => self.set_status(format!("Ошибка чтения PDF: {err}"), true),
             }
-            return;
-        }
-
-        let text = match std::fs::read_to_string(&input) {
-            Ok(text) => text,
-            Err(err) => {
-                self.set_status(format!("Не удалось прочитать файл: {err}"), true);
-                return;
-            }
+        } else {
+            None
         };
-        let (converted, dst_ext) = match kind {
-            ConverterKind::TxtToHtml => (dctools_core::txt_to_html(&text), "html"),
-            ConverterKind::HtmlToTxt => (dctools_core::html_to_text(&text), "txt"),
-            ConverterKind::MarkdownToTxt => (dctools_core::markdown_to_text(&text), "txt"),
-            ConverterKind::CsvToText => (dctools_core::csv_to_text(&text), "txt"),
-            ConverterKind::CsvToHtml => (dctools_core::csv_to_html(&text), "html"),
-            ConverterKind::PdfToTxt => unreachable!(),
-        };
-        self.save_converted(&input, dst_ext, converted);
-    }
 
-    fn save_converted(&mut self, input: &std::path::Path, dst_ext: &str, converted: String) {
         let stem = input
             .file_stem()
             .map(|stem| stem.to_string_lossy().to_string())
             .unwrap_or_else(|| "конвертация".to_string());
-        let target = unique_path(&self.converter.output_dir.join(format!("{stem}.{dst_ext}")));
-        if let Err(err) = std::fs::write(&target, converted.as_bytes()) {
-            self.set_status(format!("Ошибка записи результата: {err}"), true);
-            return;
+        let target = unique_path(
+            &self
+                .converter
+                .output_dir
+                .join(format!("{stem}.{}", pair.output_extension())),
+        );
+        match dctools_convert::convert(pair, &input, &target, pdfium.as_ref()) {
+            Ok(()) => self.set_status(format!("Готово: {}", target.display()), false),
+            Err(err) => self.set_status(format!("Ошибка конвертации: {err}"), true),
         }
-        self.set_status(format!("Готово: {}", target.display()), false);
     }
 
     fn merge_pdfs(&mut self) {
@@ -1419,17 +1359,19 @@ impl DctoolsApp {
     fn converter_ui(&mut self, ui: &mut egui::Ui) {
         ui.heading("Конвертер");
         ui.add_space(6.0);
-        ui.label("Конверсии: TXT → HTML, HTML → TXT, Markdown → TXT, CSV → TXT/HTML, PDF → TXT.");
+        ui.label(
+            "30 конверсий как в Python-версии: PDF, Word, Excel, HTML, Markdown, CSV, PNG и JPG.",
+        );
         ui.add_space(6.0);
 
         ui.horizontal(|ui| {
             ui.label("Конверсия:");
-            let current = self.converter.kind.label();
-            egui::ComboBox::from_id_salt("conv_kind")
-                .selected_text(current)
+            egui::ComboBox::from_id_salt("conv_pair")
+                .selected_text(self.converter.pair.label())
+                .width(260.0)
                 .show_ui(ui, |ui| {
-                    for kind in ConverterKind::ALL {
-                        ui.selectable_value(&mut self.converter.kind, kind, kind.label());
+                    for pair in dctools_convert::PAIRS {
+                        ui.selectable_value(&mut self.converter.pair, pair, pair.label());
                     }
                 });
         });
@@ -1439,7 +1381,7 @@ impl DctoolsApp {
             ui.label("Файл:");
             if ui.button("Выбрать…").clicked()
                 && let Some(path) = rfd::FileDialog::new()
-                    .add_filter("Входной файл", self.converter.kind.extensions())
+                    .add_filter("Входной файл", &[self.converter.pair.input_extension()])
                     .pick_file()
             {
                 self.converter.input = Some(path);
@@ -1463,6 +1405,15 @@ impl DctoolsApp {
             }
             ui.label(self.converter.output_dir.display().to_string());
         });
+
+        ui.add_space(6.0);
+        ui.label(
+            egui::RichText::new(format!(
+                "Результат: {}",
+                self.converter.pair.output_extension()
+            ))
+            .small(),
+        );
 
         ui.add_space(12.0);
         if ui.button("Конвертировать").clicked() {

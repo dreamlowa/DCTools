@@ -152,3 +152,15 @@
   коды читаются при выборе CSV и показываются на предпросмотре.
 - **Проверки оформления.** fmt/clippy чисто, Rust-тесты зелёные (добавлен тест
   шаблона этикетки), экран проверен визуально.
+- **Конвертер: все 30 пар.** Полный набор Python-пар вынесен в отдельный крейт
+  `dctools-convert`: `Format`, `Pair`, таблица `PAIRS` (30 пар), `convert()`.
+  DOCX читается и пишется своим кодом на `zip` (`word/document.xml`), XLSX —
+  `calamine` + `rust_xlsxwriter`, PDF из текста и изображений — `printpdf`
+  (картинки отдаются как RGBA через `printpdf::image_crate`, потому что крейт
+  тянет `image` 0.24, а у нас 0.25), PNG ↔ JPG — `image`. Экран «Конвертер»
+  переведён на `ConverterState.pair: dctools_convert::Pair`: список показывает
+  все 30 пар, рядом подсказка «Результат: …» с путём по умолчанию.
+- **Проверки конвертера.** fmt и clippy (`-D warnings`) чисто; 94 Rust-теста
+  зелёные (39 core + 6 convert + 6 feedback + 13 labels + 1 render_decode +
+  2 pdf + 1 decode_pdf + 1 labels_roundtrip + 2 merge + 4 scan + 10 ui +
+  8 update + 1 text_extract).

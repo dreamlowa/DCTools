@@ -7,6 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+dctools-convert = { path = "../dctools-convert" }
 dctools-core = { path = "../dctools-core" }
 dctools-labels = { path = "../dctools-labels" }
 dctools-pdf = { path = "../dctools-pdf" }

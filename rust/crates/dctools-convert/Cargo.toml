@@ -1,0 +1,19 @@
+[package]
+name = "dctools-convert"
+description = "Конвертация документов: DOCX, XLSX, PDF, HTML, Markdown, изображения"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+dctools-core = { path = "../dctools-core" }
+dctools-pdf = { path = "../dctools-pdf" }
+pdfium-render = "0.9"
+printpdf = { version = "0.7", features = ["embedded_images"] }
+rust_xlsxwriter = "0.105"
+calamine = "0.40"
+pulldown-cmark = "0.13"
+zip = "9"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+thiserror.workspace = true
