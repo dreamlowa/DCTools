@@ -1,0 +1,11 @@
+[package]
+name = "dctools-scan"
+description = "Приём кодов со сканера (COM-порт)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+serialport = "4.10"
+thiserror.workspace = true

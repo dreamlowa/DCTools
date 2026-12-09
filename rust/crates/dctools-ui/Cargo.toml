@@ -10,6 +10,7 @@ license.workspace = true
 dctools-core = { path = "../dctools-core" }
 dctools-labels = { path = "../dctools-labels" }
 dctools-pdf = { path = "../dctools-pdf" }
+dctools-scan = { path = "../dctools-scan" }
 eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow"] }
 rfd = "0.18"
 serde = { version = "1", features = ["derive"] }

@@ -17,6 +17,7 @@ const SIZES: &[&str] = &["30 × 20", "25 × 25", "20 × 20", "15 × 15"];
 enum Tab {
     Labels,
     Quick,
+    Scanner,
     PdfToCsv,
     Merge,
     Journal,
@@ -74,6 +75,33 @@ impl Default for QuickState {
     }
 }
 
+struct ScannerState {
+    ports: Vec<String>,
+    port: Option<String>,
+    baud: u32,
+    scanner: Option<dctools_scan::SerialScanner>,
+    receiver: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
+    codes: Vec<String>,
+}
+
+impl Default for ScannerState {
+    fn default() -> Self {
+        let ports: Vec<String> = dctools_scan::available_ports()
+            .into_iter()
+            .map(|port| port.port_name)
+            .collect();
+        let port = ports.first().cloned();
+        Self {
+            ports,
+            port,
+            baud: dctools_scan::DEFAULT_BAUD,
+            scanner: None,
+            receiver: None,
+            codes: Vec::new(),
+        }
+    }
+}
+
 struct PdfState {
     pdf: Option<PathBuf>,
     dpi: u32,
@@ -108,6 +136,7 @@ pub struct DctoolsApp {
     tab: Tab,
     labels: LabelsState,
     quick: QuickState,
+    scanner: ScannerState,
     pdf: PdfState,
     merge: MergeState,
     journal: Vec<String>,
@@ -141,6 +170,7 @@ impl DctoolsApp {
             tab: Tab::Labels,
             labels,
             quick,
+            scanner: ScannerState::default(),
             pdf,
             merge,
             journal: Vec::new(),
@@ -230,6 +260,60 @@ impl DctoolsApp {
             ),
             Err(err) => self.set_status(format!("Ошибка генерации: {err}"), true),
         }
+    }
+
+    fn poll_scanner(&mut self, ctx: &egui::Context) {
+        let mut received: Vec<Result<String, String>> = Vec::new();
+        if let Some(receiver) = self.scanner.receiver.as_ref() {
+            while let Ok(message) = receiver.try_recv() {
+                received.push(message);
+            }
+        }
+        for message in received {
+            match message {
+                Ok(code) => {
+                    self.scanner.codes.push(code.clone());
+                    self.set_status(
+                        format!("Сканер: получен код ({})", self.scanner.codes.len()),
+                        false,
+                    );
+                }
+                Err(err) => {
+                    self.set_status(format!("Ошибка сканера: {err}"), true);
+                    if let Some(scanner) = self.scanner.scanner.take() {
+                        scanner.stop();
+                    }
+                    self.scanner.receiver = None;
+                }
+            }
+        }
+        if self.scanner.receiver.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(200));
+        }
+    }
+
+    fn scanner_connect(&mut self) {
+        let Some(port) = self.scanner.port.clone() else {
+            self.set_status("Выберите COM-порт", true);
+            return;
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        match dctools_scan::SerialScanner::start(&port, self.scanner.baud, tx) {
+            Ok(scanner) => {
+                self.scanner.scanner = Some(scanner);
+                self.scanner.receiver = Some(rx);
+                self.set_status(format!("Сканер подключён: {port}"), false);
+            }
+            Err(err) => self.set_status(format!("Не удалось открыть порт: {err}"), true),
+        }
+    }
+
+    fn scanner_disconnect(&mut self) {
+        if let Some(scanner) = self.scanner.scanner.take() {
+            scanner.stop();
+        }
+        self.scanner.receiver = None;
+        self.set_status("Сканер отключён", false);
     }
 
     fn quick_generate(&mut self) {
@@ -366,6 +450,7 @@ impl eframe::App for DctoolsApp {
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.poll_scanner(ctx);
         egui::SidePanel::left("nav")
             .resizable(false)
             .exact_width(190.0)
@@ -384,6 +469,12 @@ impl eframe::App for DctoolsApp {
                     .clicked()
                 {
                     self.tab = Tab::Quick;
+                }
+                if ui
+                    .selectable_label(self.tab == Tab::Scanner, "Сканер")
+                    .clicked()
+                {
+                    self.tab = Tab::Scanner;
                 }
                 if ui
                     .selectable_label(self.tab == Tab::PdfToCsv, "PDF → CSV")
@@ -405,6 +496,12 @@ impl eframe::App for DctoolsApp {
                 }
                 ui.add_space(12.0);
                 ui.separator();
+                ui.label(
+                    egui::RichText::new("Rust-версия · ветка rust")
+                        .small()
+                        .color(egui::Color32::GRAY),
+                );
+                ui.add_space(6.0);
                 ui.label("Папка вывода:");
                 ui.label(
                     egui::RichText::new(self.output_dir().display().to_string())
@@ -427,6 +524,7 @@ impl eframe::App for DctoolsApp {
         egui::CentralPanel::default().show(ctx, |ui| match self.tab {
             Tab::Labels => self.labels_ui(ui),
             Tab::Quick => self.quick_ui(ui),
+            Tab::Scanner => self.scanner_ui(ui),
             Tab::PdfToCsv => self.pdf_ui(ui),
             Tab::Merge => self.merge_ui(ui),
             Tab::Journal => self.journal_ui(ui),
@@ -439,6 +537,7 @@ impl DctoolsApp {
         match self.tab {
             Tab::Labels => &self.labels.output_dir,
             Tab::Quick => &self.quick.output_dir,
+            Tab::Scanner => &self.labels.output_dir,
             Tab::PdfToCsv => &self.pdf.output_dir,
             Tab::Merge => &self.merge.output_dir,
             Tab::Journal => &self.labels.output_dir,
@@ -680,6 +779,90 @@ impl DctoolsApp {
         if ui.button("Объединить PDF").clicked() {
             self.merge_pdfs();
         }
+    }
+
+    fn scanner_ui(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Сканер");
+        ui.add_space(6.0);
+
+        ui.horizontal(|ui| {
+            ui.label("COM-порт:");
+            if ui.button("Обновить").clicked() {
+                self.scanner.ports = dctools_scan::available_ports()
+                    .into_iter()
+                    .map(|port| port.port_name)
+                    .collect();
+                if self.scanner.port.is_none() {
+                    self.scanner.port = self.scanner.ports.first().cloned();
+                }
+            }
+            let current = self
+                .scanner
+                .port
+                .clone()
+                .unwrap_or_else(|| "нет портов".to_string());
+            egui::ComboBox::from_id_salt("scanner_port")
+                .selected_text(current)
+                .show_ui(ui, |ui| {
+                    for port in self.scanner.ports.clone() {
+                        let selected = self.scanner.port.as_deref() == Some(port.as_str());
+                        if ui.selectable_label(selected, &port).clicked() {
+                            self.scanner.port = Some(port);
+                        }
+                    }
+                });
+
+            ui.label("Скорость:");
+            egui::ComboBox::from_id_salt("scanner_baud")
+                .selected_text(self.scanner.baud.to_string())
+                .show_ui(ui, |ui| {
+                    for baud in [9600u32, 19200, 38400, 57600, 115200] {
+                        ui.selectable_value(&mut self.scanner.baud, baud, baud.to_string());
+                    }
+                });
+        });
+
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            let connected = self.scanner.scanner.is_some();
+            if !connected && ui.button("Подключить").clicked() {
+                self.scanner_connect();
+            }
+            if connected && ui.button("Отключить").clicked() {
+                self.scanner_disconnect();
+            }
+            ui.label(format!("Получено кодов: {}", self.scanner.codes.len()));
+        });
+
+        ui.add_space(8.0);
+        egui::ScrollArea::vertical()
+            .max_height(360.0)
+            .show(ui, |ui| {
+                for code in self.scanner.codes.iter().rev() {
+                    ui.label(code.replace('\u{1d}', "/"));
+                }
+            });
+
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            if ui.button("Сохранить CSV…").clicked()
+                && let Some(path) = rfd::FileDialog::new()
+                    .set_file_name("коды.csv")
+                    .add_filter("CSV", &["csv"])
+                    .save_file()
+            {
+                match write_codes_csv(&path, &self.scanner.codes, Separator::Raw) {
+                    Ok(count) => self.set_status(
+                        format!("Сохранено {count} кодов: {}", path.display()),
+                        false,
+                    ),
+                    Err(err) => self.set_status(format!("Ошибка записи CSV: {err}"), true),
+                }
+            }
+            if ui.button("Очистить").clicked() {
+                self.scanner.codes.clear();
+            }
+        });
     }
 
     fn journal_ui(&mut self, ui: &mut egui::Ui) {
