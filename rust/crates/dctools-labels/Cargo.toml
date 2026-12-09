@@ -8,6 +8,7 @@ license.workspace = true
 
 [dependencies]
 dctools-core = { path = "../dctools-core" }
+printpdf = { version = "0.7", features = ["embedded_images"] }
 thiserror.workspace = true
 
 [dev-dependencies]

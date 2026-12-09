@@ -38,3 +38,7 @@
 - **Проверка после пулла.** fmt и clippy (`-D warnings`) чистые, `cargo test`
   — 30 тестов OK (25 core, 5 pdf), Python-набор — OK; последние прогоны CI
   (CI и Rust) в GitHub — success.
+- **T3a/T3b (Rust).** Крейт `dctools-labels`: обёртка `zint.exe`
+  (`-b DATAMATRIX --gs1 --gssep --square`), генерация PDF «один код — страница A4»
+  на printpdf; замкнутый тест «код → zint → PDF → распознавание pdfium+rxing»
+  проходит. Всего 34 теста Rust, clippy/fmt чистые.

@@ -23,7 +23,8 @@ fn zint_png_decodes_back_to_source_code() {
     std::fs::create_dir_all(&dir).expect("временная папка");
     let png: PathBuf = dir.join("code.png");
 
-    zint.render_datamatrix(&zint_data, &png, 4).expect("отрисовка");
+    zint.render_datamatrix(&zint_data, &png, 4)
+        .expect("отрисовка");
 
     let decoded = rxing::helpers::detect_in_file(
         png.to_str().expect("путь в utf-8"),

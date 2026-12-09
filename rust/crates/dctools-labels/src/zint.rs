@@ -91,7 +91,9 @@ impl Zint {
             command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
         }
 
-        let result = command.output().map_err(|err| ZintError::Spawn(err.to_string()))?;
+        let result = command
+            .output()
+            .map_err(|err| ZintError::Spawn(err.to_string()))?;
         if !result.status.success() {
             let message = String::from_utf8_lossy(&result.stderr).trim().to_string();
             return Err(ZintError::Failed {
@@ -116,10 +118,7 @@ mod tests {
             eprintln!("zint.exe не найден — тест пропущен");
             return;
         };
-        let dir = std::env::temp_dir().join(format!(
-            "dctools-labels-{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("dctools-labels-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("временная папка");
         let png = dir.join("dm.png");
         let data = "[01]08803348035718[21]ABC123[91]KEY[92]SIG";

@@ -12,6 +12,9 @@ rxing = "0.9"
 image = { version = "0.25", default-features = false, features = ["png"] }
 thiserror.workspace = true
 
+[dev-dependencies]
+dctools-labels = { path = "../dctools-labels" }
+
 [[bin]]
 name = "dctools-pdf"
 path = "src/main.rs"
