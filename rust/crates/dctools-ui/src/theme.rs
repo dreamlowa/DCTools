@@ -1,0 +1,308 @@
+//! Оформление приложения: скины Sapphire, шрифт, скругления и иконки Lucide.
+
+use eframe::egui;
+
+fn c(rgb: u32) -> egui::Color32 {
+    egui::Color32::from_rgb(
+        ((rgb >> 16) & 0xff) as u8,
+        ((rgb >> 8) & 0xff) as u8,
+        (rgb & 0xff) as u8,
+    )
+}
+
+/// Скин приложения — те же четыре варианта, что у Python-версии.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Skin {
+    #[default]
+    Sapphire,
+    SapphireLight,
+    Graphite,
+    Aurora,
+}
+
+impl Skin {
+    pub const ALL: [Self; 4] = [
+        Self::Sapphire,
+        Self::SapphireLight,
+        Self::Graphite,
+        Self::Aurora,
+    ];
+
+    #[must_use]
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Sapphire => "sapphire",
+            Self::SapphireLight => "sapphire-light",
+            Self::Graphite => "graphite",
+            Self::Aurora => "aurora",
+        }
+    }
+
+    #[must_use]
+    pub fn from_key(key: &str) -> Self {
+        match key {
+            "sapphire-light" | "light" => Self::SapphireLight,
+            "graphite" => Self::Graphite,
+            "aurora" => Self::Aurora,
+            _ => Self::Sapphire,
+        }
+    }
+
+    #[must_use]
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Sapphire => "Сапфир (тёмный)",
+            Self::SapphireLight => "Сапфир (светлый)",
+            Self::Graphite => "Графит",
+            Self::Aurora => "Аврора",
+        }
+    }
+
+    #[must_use]
+    pub fn icon(self) -> &'static str {
+        match self {
+            Self::Sapphire => "moon",
+            Self::SapphireLight => "sun",
+            Self::Graphite => "contrast",
+            Self::Aurora => "sparkles",
+        }
+    }
+
+    #[must_use]
+    pub fn next(self) -> Self {
+        let index = Self::ALL.iter().position(|skin| *skin == self).unwrap_or(0);
+        Self::ALL[(index + 1) % Self::ALL.len()]
+    }
+
+    #[must_use]
+    pub fn palette(self) -> Palette {
+        match self {
+            Self::Sapphire => Palette {
+                dark: true,
+                bg: c(0x0f1115),
+                panel: c(0x12151a),
+                card: c(0x171a20),
+                card_alt: c(0x1c2027),
+                field: c(0x12151a),
+                accent: c(0x3b82f6),
+                accent_soft: c(0x1a2434),
+                text: c(0xe6e9ef),
+                muted: c(0x98a2b3),
+                border: c(0x262b33),
+                success: c(0x4ade80),
+                danger: c(0xef4444),
+            },
+            Self::SapphireLight => Palette {
+                dark: false,
+                bg: c(0xeceff6),
+                panel: c(0xf4f6fb),
+                card: c(0xffffff),
+                card_alt: c(0xf1f4fa),
+                field: c(0xf7f9fc),
+                accent: c(0x2563eb),
+                accent_soft: c(0xdbe7fe),
+                text: c(0x1f2430),
+                muted: c(0x6b7280),
+                border: c(0xd6dce8),
+                success: c(0x16a34a),
+                danger: c(0xdc2626),
+            },
+            Self::Graphite => Palette {
+                dark: true,
+                bg: c(0x15171a),
+                panel: c(0x191c20),
+                card: c(0x1e2126),
+                card_alt: c(0x24282e),
+                field: c(0x16181c),
+                accent: c(0x94a3b8),
+                accent_soft: c(0x2a2f37),
+                text: c(0xe5e7eb),
+                muted: c(0x9ca3af),
+                border: c(0x2e333a),
+                success: c(0x4ade80),
+                danger: c(0xf87171),
+            },
+            Self::Aurora => Palette {
+                dark: true,
+                bg: c(0x121319),
+                panel: c(0x161822),
+                card: c(0x1a1c26),
+                card_alt: c(0x222533),
+                field: c(0x14161d),
+                accent: c(0x8b5cf6),
+                accent_soft: c(0x2a2340),
+                text: c(0xe9e7f2),
+                muted: c(0xa39fb8),
+                border: c(0x2f2b45),
+                success: c(0x34d399),
+                danger: c(0xfb7185),
+            },
+        }
+    }
+}
+
+/// Цвета одного скина.
+pub struct Palette {
+    pub dark: bool,
+    pub bg: egui::Color32,
+    pub panel: egui::Color32,
+    pub card: egui::Color32,
+    pub card_alt: egui::Color32,
+    pub field: egui::Color32,
+    pub accent: egui::Color32,
+    pub accent_soft: egui::Color32,
+    pub text: egui::Color32,
+    pub muted: egui::Color32,
+    pub border: egui::Color32,
+    pub success: egui::Color32,
+    pub danger: egui::Color32,
+}
+
+/// Применяет скин к контексту egui.
+pub fn apply(ctx: &egui::Context, skin: Skin) {
+    install_fonts(ctx);
+    let p = skin.palette();
+    let mut style = (*ctx.style()).clone();
+
+    style.visuals.dark_mode = p.dark;
+    style.visuals.override_text_color = Some(p.text);
+    style.visuals.panel_fill = p.bg;
+    style.visuals.window_fill = p.card;
+    style.visuals.window_stroke = egui::Stroke::new(1.0_f32, p.border);
+    style.visuals.window_corner_radius = egui::CornerRadius::same(14);
+    style.visuals.menu_corner_radius = egui::CornerRadius::same(10);
+    style.visuals.faint_bg_color = p.card_alt;
+    style.visuals.extreme_bg_color = p.field;
+    style.visuals.selection.bg_fill = p.accent_soft;
+    style.visuals.selection.stroke = egui::Stroke::new(1.0_f32, p.accent);
+    style.visuals.hyperlink_color = p.accent;
+
+    let radius = egui::CornerRadius::same(8);
+    let widgets = &mut style.visuals.widgets;
+    for widget in [
+        &mut widgets.noninteractive,
+        &mut widgets.inactive,
+        &mut widgets.hovered,
+        &mut widgets.active,
+        &mut widgets.open,
+    ] {
+        widget.corner_radius = radius;
+        widget.expansion = 0.0;
+    }
+    widgets.noninteractive.bg_fill = p.card;
+    widgets.noninteractive.weak_bg_fill = p.card;
+    widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0_f32, p.border);
+    widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0_f32, p.text);
+
+    widgets.inactive.bg_fill = p.card_alt;
+    widgets.inactive.weak_bg_fill = p.card_alt;
+    widgets.inactive.bg_stroke = egui::Stroke::new(1.0_f32, p.border);
+    widgets.inactive.fg_stroke = egui::Stroke::new(1.0_f32, p.text);
+
+    widgets.hovered.bg_fill = p.card_alt;
+    widgets.hovered.weak_bg_fill = p.card_alt;
+    widgets.hovered.bg_stroke = egui::Stroke::new(1.0_f32, p.accent);
+    widgets.hovered.fg_stroke = egui::Stroke::new(1.0_f32, p.text);
+
+    widgets.active.bg_fill = p.accent_soft;
+    widgets.active.weak_bg_fill = p.accent_soft;
+    widgets.active.bg_stroke = egui::Stroke::new(1.0_f32, p.accent);
+    widgets.active.fg_stroke = egui::Stroke::new(1.0_f32, p.text);
+
+    widgets.open.bg_fill = p.accent_soft;
+    widgets.open.weak_bg_fill = p.accent_soft;
+    widgets.open.bg_stroke = egui::Stroke::new(1.0_f32, p.accent);
+    widgets.open.fg_stroke = egui::Stroke::new(1.0_f32, p.text);
+
+    style.spacing.item_spacing = egui::vec2(8.0, 6.0);
+    style.spacing.button_padding = egui::vec2(12.0, 7.0);
+    style.spacing.interact_size.y = 30.0;
+    style.text_styles = [
+        (
+            egui::TextStyle::Heading,
+            egui::FontId::new(17.0, egui::FontFamily::Proportional),
+        ),
+        (
+            egui::TextStyle::Body,
+            egui::FontId::new(13.5, egui::FontFamily::Proportional),
+        ),
+        (
+            egui::TextStyle::Button,
+            egui::FontId::new(13.5, egui::FontFamily::Proportional),
+        ),
+        (
+            egui::TextStyle::Small,
+            egui::FontId::new(11.5, egui::FontFamily::Proportional),
+        ),
+        (
+            egui::TextStyle::Monospace,
+            egui::FontId::new(12.0, egui::FontFamily::Monospace),
+        ),
+    ]
+    .into();
+
+    ctx.set_style(style);
+}
+
+/// Segoe UI, если он есть в системе (как в Python-версии), иначе штатные шрифты egui.
+fn install_fonts(ctx: &egui::Context) {
+    let mut fonts = egui::FontDefinitions::default();
+    if let Ok(bytes) = std::fs::read(r"C:\Windows\Fonts\segoeui.ttf") {
+        fonts
+            .font_data
+            .insert("segoe".to_owned(), egui::FontData::from_owned(bytes).into());
+        for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+            fonts
+                .families
+                .entry(family)
+                .or_default()
+                .insert(0, "segoe".to_owned());
+        }
+    }
+    ctx.set_fonts(fonts);
+}
+
+/// SVG-источники Lucide (ISC), встроенные в бинарник.
+fn svg_source(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "arrow-left-right" => include_str!("../../../../ui/assets/lucide/arrow-left-right.svg"),
+        "barcode" => include_str!("../../../../ui/assets/lucide/barcode.svg"),
+        "contrast" => include_str!("../../../../ui/assets/lucide/contrast.svg"),
+        "file-spreadsheet" => include_str!("../../../../ui/assets/lucide/file-spreadsheet.svg"),
+        "files" => include_str!("../../../../ui/assets/lucide/files.svg"),
+        "moon" => include_str!("../../../../ui/assets/lucide/moon.svg"),
+        "scan-line" => include_str!("../../../../ui/assets/lucide/scan-line.svg"),
+        "scroll-text" => include_str!("../../../../ui/assets/lucide/scroll-text.svg"),
+        "sparkles" => include_str!("../../../../ui/assets/lucide/sparkles.svg"),
+        "sun" => include_str!("../../../../ui/assets/lucide/sun.svg"),
+        "tag" => include_str!("../../../../ui/assets/lucide/tag.svg"),
+        "zap" => include_str!("../../../../ui/assets/lucide/zap.svg"),
+        _ => return None,
+    })
+}
+
+/// Иконка нужного цвета и размера.
+pub fn icon(name: &str, color: egui::Color32, size: f32) -> Option<egui::Image<'static>> {
+    let svg = svg_source(name)?;
+    let hex = format!("#{:02x}{:02x}{:02x}", color.r(), color.g(), color.b());
+    let svg = svg.replace("currentColor", &hex);
+    let uri = format!("bytes://{name}-{}.svg", &hex[1..]);
+    Some(
+        egui::Image::new(egui::ImageSource::Bytes {
+            uri: uri.into(),
+            bytes: svg.into_bytes().into(),
+        })
+        .fit_to_exact_size(egui::vec2(size, size)),
+    )
+}
+
+/// Логотип DC Tools из иконки приложения.
+pub fn logo(size: f32) -> egui::Image<'static> {
+    egui::Image::new(egui::ImageSource::Bytes {
+        uri: "bytes://dc-tools-logo.png".into(),
+        bytes: include_bytes!("../../../../icons/dc-tools-256.png")
+            .to_vec()
+            .into(),
+    })
+    .fit_to_exact_size(egui::vec2(size, size))
+}

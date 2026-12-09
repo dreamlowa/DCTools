@@ -13,6 +13,8 @@ pub struct Settings {
     pub label_size: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dpi: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skin: Option<String>,
 }
 
 /// Значения, которые берём из общего конфига Python-версии.
@@ -139,6 +141,7 @@ mod tests {
             output_dir: Some(r"C:\Users\me\Downloads".to_string()),
             label_size: Some("15 × 15".to_string()),
             dpi: Some(400),
+            skin: Some("aurora".to_string()),
         };
         settings.save(&path).expect("сохранение");
         assert_eq!(Settings::load(&path), settings);
@@ -202,6 +205,7 @@ mod tests {
             output_dir: Some(r"C:\из-rust".to_string()),
             label_size: None,
             dpi: Some(300),
+            skin: None,
         }
         .save(&rust)
         .expect("файл");

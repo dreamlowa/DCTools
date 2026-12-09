@@ -3,8 +3,9 @@
 mod app;
 mod paths;
 mod settings;
+mod theme;
 
-const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub(crate) const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn icon() -> Option<eframe::egui::IconData> {
     let bytes = include_bytes!("../../../../icons/dc-tools-256.png");
@@ -33,6 +34,9 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         &title,
         options,
-        Box::new(|cc| Ok(Box::new(app::DctoolsApp::new(cc)))),
+        Box::new(|cc| {
+            egui_extras::install_image_loaders(&cc.egui_ctx);
+            Ok(Box::new(app::DctoolsApp::new(cc)))
+        }),
     )
 }
