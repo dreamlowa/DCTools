@@ -814,7 +814,7 @@ checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
 
 [[package]]
 name = "dctools-convert"
-version = "1.9.95"
+version = "1.9.96"
 dependencies = [
  "calamine",
  "dctools-core",
@@ -830,7 +830,7 @@ dependencies = [
 
 [[package]]
 name = "dctools-core"
-version = "1.9.95"
+version = "1.9.96"
 dependencies = [
  "chrono",
  "thiserror 2.0.21",
@@ -838,7 +838,7 @@ dependencies = [
 
 [[package]]
 name = "dctools-feedback"
-version = "1.9.95"
+version = "1.9.96"
 dependencies = [
  "serde_json",
  "thiserror 2.0.21",
@@ -847,7 +847,7 @@ dependencies = [
 
 [[package]]
 name = "dctools-labels"
-version = "1.9.95"
+version = "1.9.96"
 dependencies = [
  "dctools-core",
  "image 0.25.8",
@@ -859,7 +859,7 @@ dependencies = [
 
 [[package]]
 name = "dctools-pdf"
-version = "1.9.95"
+version = "1.9.96"
 dependencies = [
  "dctools-labels",
  "image 0.25.8",
@@ -871,7 +871,7 @@ dependencies = [
 
 [[package]]
 name = "dctools-scan"
-version = "1.9.95"
+version = "1.9.96"
 dependencies = [
  "serialport",
  "thiserror 2.0.21",
@@ -879,7 +879,7 @@ dependencies = [
 
 [[package]]
 name = "dctools-ui"
-version = "1.9.95"
+version = "1.9.96"
 dependencies = [
  "dctools-convert",
  "dctools-core",
@@ -896,7 +896,7 @@ dependencies = [
 
 [[package]]
 name = "dctools-update"
-version = "1.9.95"
+version = "1.9.96"
 dependencies = [
  "serde",
  "serde_json",
