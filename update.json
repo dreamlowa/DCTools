@@ -1,5 +1,5 @@
 {
-  "version": "1.9.94",
-  "url": "https://github.com/dreamlowa/DCTools/releases/download/v1.9.94/DCTools.exe",
-  "notes": "Техническое обновление: спецификация сборки и документация переименованы в DCTools, старые имена остались только в истории."
+  "version": "1.9.95",
+  "url": "https://github.com/dreamlowa/DCTools/releases/download/v1.9.95/DCTools.exe",
+  "notes": "Добавлены размеры этикеток 20×20 и 15×15 (вкладка «Этикетки DataMatrix»)."
 }

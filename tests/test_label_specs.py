@@ -54,10 +54,10 @@ class DmScaleTests(unittest.TestCase):
 
 
 class SizesForGroupTests(unittest.TestCase):
-    """Пока доступны только два ходовых размера, независимо от группы."""
+    """Ходовые размеры одинаковы для всех групп."""
 
-    def test_all_groups_have_two_sizes(self) -> None:
-        expected = ["30 × 20", "25 × 25"]
+    def test_all_groups_have_four_sizes(self) -> None:
+        expected = ["30 × 20", "25 × 25", "20 × 20", "15 × 15"]
         for group in (
             "— без группы —", "Косметика", "Духи/парфюмерия", "Медизделия",
             "Лёгкая промышленность", "Антисептики", "Неизвестно",
@@ -66,6 +66,15 @@ class SizesForGroupTests(unittest.TestCase):
 
     def test_default_size_is_available(self) -> None:
         self.assertIn("25 × 25", sizes_for_group("Косметика"))
+
+    def test_small_sizes_are_available(self) -> None:
+        sizes = sizes_for_group("Косметика")
+        self.assertIn("20 × 20", sizes)
+        self.assertIn("15 × 15", sizes)
+
+    def test_all_label_sizes_contains_small(self) -> None:
+        self.assertIn("20 × 20", ALL_LABEL_SIZES)
+        self.assertIn("15 × 15", ALL_LABEL_SIZES)
 
 
 if __name__ == "__main__":
