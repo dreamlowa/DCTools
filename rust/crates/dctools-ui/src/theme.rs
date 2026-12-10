@@ -299,8 +299,8 @@ pub fn icon(name: &str, color: egui::Color32, size: f32) -> Option<egui::Image<'
 /// Логотип DC Tools из иконки приложения.
 pub fn logo(size: f32) -> egui::Image<'static> {
     egui::Image::new(egui::ImageSource::Bytes {
-        uri: "bytes://dc-tools-logo.png".into(),
-        bytes: include_bytes!("../../../../icons/dc-tools-256.png")
+        uri: "bytes://dc-tools-2-logo.png".into(),
+        bytes: include_bytes!("../../../../icons/dc-tools-2-256.png")
             .to_vec()
             .into(),
     })

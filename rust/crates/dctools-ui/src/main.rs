@@ -1,5 +1,7 @@
 //! Настольное приложение DCTools на Rust (eframe).
 
+#![windows_subsystem = "windows"]
+
 mod app;
 mod paths;
 mod settings;
@@ -8,7 +10,7 @@ mod theme;
 pub(crate) const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn icon() -> Option<eframe::egui::IconData> {
-    let bytes = include_bytes!("../../../../icons/dc-tools-256.png");
+    let bytes = include_bytes!("../../../../icons/dc-tools-2-256.png");
     let image = image::load_from_memory(bytes).ok()?.into_rgba8();
     let (width, height) = image.dimensions();
     Some(eframe::egui::IconData {

@@ -42,6 +42,14 @@ pub struct LabelItem {
     pub batch: Option<String>,
 }
 
+/// Расположение DataMatrix на этикетке.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CodePos {
+    Center,
+    Left,
+    Right,
+}
+
 /// Параметры листа.
 #[derive(Debug, Clone)]
 pub struct SheetOptions {
@@ -51,6 +59,19 @@ pub struct SheetOptions {
     pub gap_mm: f32,
     pub scale: u32,
     pub show_code: bool,
+    pub code_pos: CodePos,
+    pub font_pt: f32,
+    pub font_heading: f32,
+    pub font_price: f32,
+    pub font_date: f32,
+    pub font_expiry: f32,
+    pub font_batch: f32,
+    pub bold_heading: bool,
+    pub bold_price: bool,
+    pub bold_date: bool,
+    pub bold_expiry: bool,
+    pub bold_batch: bool,
+    pub bold_code: bool,
 }
 
 impl Default for SheetOptions {
@@ -63,6 +84,19 @@ impl Default for SheetOptions {
             gap_mm: 2.0,
             scale: dm_scale_for(label_w_mm),
             show_code: true,
+            code_pos: CodePos::Center,
+            font_pt: FONT_PT,
+            font_heading: FONT_PT,
+            font_price: FONT_PT,
+            font_date: FONT_PT,
+            font_expiry: FONT_PT,
+            font_batch: FONT_PT,
+            bold_heading: false,
+            bold_price: false,
+            bold_date: false,
+            bold_expiry: false,
+            bold_batch: false,
+            bold_code: false,
         }
     }
 }
@@ -87,6 +121,9 @@ pub fn generate_sheet_pdf(
         PdfDocument::new("DCTools labels", Mm(A4_W_MM), Mm(A4_H_MM), "Labels");
     let font = doc
         .add_builtin_font(BuiltinFont::Helvetica)
+        .map_err(|err| SheetError::Save(err.to_string()))?;
+    let font_bold = doc
+        .add_builtin_font(BuiltinFont::HelveticaBold)
         .map_err(|err| SheetError::Save(err.to_string()))?;
 
     let temp = std::env::temp_dir().join(format!("dctools-sheet-{}", std::process::id()));
@@ -126,7 +163,11 @@ pub fn generate_sheet_pdf(
                     image_w = image_h * px_w / px_h;
                 }
 
-                let image_x = cell_x + (label.width_mm - image_w) / 2.0;
+                let image_x = match options.code_pos {
+                    CodePos::Left => cell_x + 1.0,
+                    CodePos::Right => cell_x + label.width_mm - image_w - 1.0,
+                    CodePos::Center => cell_x + (label.width_mm - image_w) / 2.0,
+                };
                 let image_y_top = cell_y + 1.0;
                 let dpi = px_w / (image_w / 25.4);
                 Image::from_dynamic_image(&image).add_to_layer(
@@ -140,31 +181,52 @@ pub fn generate_sheet_pdf(
                 );
 
                 let mut text_y = image_y_top + image_h + 1.5;
-                let mut lines: Vec<String> = Vec::new();
+                let mut lines: Vec<(String, bool, f32)> = Vec::new();
                 if let Some(heading) = &item.heading {
-                    lines.extend(wrap(heading, label.width_mm));
+                    for line in wrap(heading, label.width_mm) {
+                        lines.push((line, options.bold_heading, options.font_heading));
+                    }
                 }
                 if let Some(price) = &item.price {
-                    lines.extend(wrap(&format!("Цена/EAN: {price}"), label.width_mm));
+                    for line in wrap(&format!("Цена/EAN: {price}"), label.width_mm) {
+                        lines.push((line, options.bold_price, options.font_price));
+                    }
                 }
                 if let Some(date) = &item.production_date {
-                    lines.extend(wrap(&format!("Дата производства: {date}"), label.width_mm));
+                    for line in wrap(&format!("Дата производства: {date}"), label.width_mm)
+                    {
+                        lines.push((line, options.bold_date, options.font_date));
+                    }
                 }
                 if let Some(expiry) = &item.expiry {
-                    lines.extend(wrap(&format!("Годен до: {expiry}"), label.width_mm));
+                    for line in wrap(&format!("Годен до: {expiry}"), label.width_mm) {
+                        lines.push((line, options.bold_expiry, options.font_expiry));
+                    }
                 }
                 if let Some(batch) = &item.batch {
-                    lines.extend(wrap(&format!("Партия: {batch}"), label.width_mm));
+                    for line in wrap(&format!("Партия: {batch}"), label.width_mm) {
+                        lines.push((line, options.bold_batch, options.font_batch));
+                    }
                 }
                 if options.show_code {
-                    lines.extend(wrap(&item.code.replace('\u{1d}', "/"), label.width_mm));
+                    for line in wrap(&item.code.replace('\u{1d}', "/"), label.width_mm) {
+                        lines.push((line, options.bold_code, options.font_pt));
+                    }
                 }
-                for line in lines {
-                    if text_y + FONT_PT * 0.35 > cell_y + label.height_mm {
+                for (line, bold, size) in lines {
+                    let font_pt = size.clamp(3.0, 24.0);
+                    if text_y + font_pt * 0.35 > cell_y + label.height_mm {
                         break;
                     }
-                    layer.use_text(line, FONT_PT, Mm(cell_x + 1.0), Mm(A4_H_MM - text_y), &font);
-                    text_y += FONT_PT * 0.45;
+                    let line_font = if bold { &font_bold } else { &font };
+                    layer.use_text(
+                        line,
+                        font_pt,
+                        Mm(cell_x + 1.0),
+                        Mm(A4_H_MM - text_y),
+                        line_font,
+                    );
+                    text_y += font_pt * 0.45;
                 }
             }
         }

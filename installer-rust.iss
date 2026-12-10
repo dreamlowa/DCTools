@@ -3,7 +3,7 @@
 ; Компиляция: ISCC.exe installer-rust.iss
 
 #define AppName "DC Tools Rust"
-#define AppVersion "1.9.96"
+#define AppVersion "2.0.0"
 #define AppExe "DCTools-rust.exe"
 
 [Setup]
@@ -18,7 +18,7 @@ DisableProgramGroupPage=yes
 DefaultGroupName=DC Tools Rust
 OutputDir=output
 OutputBaseFilename=dctools-rust_setup
-SetupIconFile=centrdelfin.ico
+SetupIconFile=icons\dc-tools-2.ico
 UninstallDisplayIcon={app}\{#AppExe}
 Compression=lzma2
 SolidCompression=yes

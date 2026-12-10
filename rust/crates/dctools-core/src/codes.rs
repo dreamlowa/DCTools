@@ -30,6 +30,34 @@ pub fn parse_csv_codes(csv_text: &str) -> Vec<String> {
         .collect()
 }
 
+/// Код, который zint примет в режиме GS1: печатный ASCII и разделитель GS.
+///
+/// Строки с кириллицей (например, заголовок CSV «Код маркировки») zint
+/// отклоняет с ошибкой 250, поэтому их отбрасываем до генерации.
+#[must_use]
+pub fn is_zint_compatible(code: &str) -> bool {
+    !code.is_empty()
+        && code.chars().all(|c| {
+            let value = c as u32;
+            value == 0x1d || (0x20..=0x7e).contains(&value)
+        })
+}
+
+/// Делит коды на пригодные для zint и отброшенные.
+#[must_use]
+pub fn split_zint_compatible(codes: Vec<String>) -> (Vec<String>, Vec<String>) {
+    let mut valid = Vec::new();
+    let mut skipped = Vec::new();
+    for code in codes {
+        if is_zint_compatible(&code) {
+            valid.push(code);
+        } else {
+            skipped.push(code);
+        }
+    }
+    (valid, skipped)
+}
+
 /// Проблемы структуры одного кода (пустой список — код корректен).
 pub fn validate_code_structure(code: &str) -> Vec<String> {
     let mut problems = Vec::new();
@@ -146,6 +174,21 @@ mod tests {
     fn csv_gs_escape_normalised() {
         let codes = parse_csv_codes("01ABC\\x1d91KEY");
         assert_eq!(codes[0], format!("01ABC{GS}91KEY"));
+    }
+
+    #[test]
+    fn cyrillic_rows_are_not_zint_compatible() {
+        assert!(is_zint_compatible("010880334803571821ABC123"));
+        assert!(is_zint_compatible(&full_code()));
+        assert!(!is_zint_compatible("Код маркировки"));
+        assert!(!is_zint_compatible("01ABC\u{00e9}21SER"));
+        let (valid, skipped) = split_zint_compatible(vec![
+            "Код маркировки".to_string(),
+            full_code(),
+            "".to_string(),
+        ]);
+        assert_eq!(valid, vec![full_code()]);
+        assert_eq!(skipped.len(), 2);
     }
 
     #[test]

@@ -1,10 +1,13 @@
 //! Экраны приложения: этикетки DataMatrix и PDF → CSV.
 
-use std::collections::HashSet;
-use std::path::PathBuf;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 
-use dctools_core::{Separator, parse_csv_codes, write_codes_csv};
-use dctools_labels::{LabelItem, SheetOptions, Zint, generate_sheet_pdf};
+use dctools_core::{
+    DateFormat, Separator, describe_ais, normalize_date, parse_csv_codes, split_zint_compatible,
+    to_zint_data, validate_date_today, write_codes_csv,
+};
+use dctools_labels::{CodePos, LabelItem, SheetOptions, Zint, generate_sheet_pdf};
 use dctools_pdf::merge::merge_pdf_files;
 use dctools_pdf::recognize::{bind_pdfium, decode_pdf_codes};
 use eframe::egui;
@@ -27,18 +30,46 @@ enum Tab {
     Journal,
 }
 
+/// Действие из верхнего меню — применяется после отрисовки панелей.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MenuAction {
+    OpenCsv,
+    OpenOutputFolder,
+    GoTo(Tab),
+    SetSkin(Skin),
+    ScannerConnect,
+    ScannerStop,
+    ClearScanned,
+    About,
+    Quit,
+}
+
 struct LabelsState {
     csv: Option<PathBuf>,
     codes: Vec<String>,
+    source_name: String,
     last_pdf: Option<PathBuf>,
     size: String,
-    heading: String,
-    price: String,
     production_date: String,
     expiry: String,
     batch: String,
     output_dir: PathBuf,
     show_code: bool,
+    font_pt: f32,
+    font_date: f32,
+    font_expiry: f32,
+    font_batch: f32,
+    bold_date: bool,
+    bold_expiry: bool,
+    bold_batch: bool,
+    bold_code: bool,
+    show_date: bool,
+    show_expiry: bool,
+    show_batch: bool,
+    prod_format: DateFormat,
+    exp_format: DateFormat,
+    code_pos: CodePos,
+    dm_cache: HashMap<String, egui::TextureHandle>,
 }
 
 impl Default for LabelsState {
@@ -46,15 +77,29 @@ impl Default for LabelsState {
         Self {
             csv: None,
             codes: Vec::new(),
+            source_name: String::new(),
             last_pdf: None,
             size: "30 × 20".to_string(),
-            heading: String::new(),
-            price: String::new(),
             production_date: String::new(),
             expiry: String::new(),
             batch: String::new(),
             output_dir: downloads_dir(),
             show_code: true,
+            font_pt: 6.0,
+            font_date: 6.0,
+            font_expiry: 6.0,
+            font_batch: 6.0,
+            bold_date: false,
+            bold_expiry: false,
+            bold_batch: false,
+            bold_code: false,
+            show_date: true,
+            show_expiry: true,
+            show_batch: true,
+            prod_format: DateFormat::MonthYear,
+            exp_format: DateFormat::MonthYear,
+            code_pos: CodePos::Center,
+            dm_cache: HashMap::new(),
         }
     }
 }
@@ -62,8 +107,6 @@ impl Default for LabelsState {
 #[derive(serde::Serialize, serde::Deserialize)]
 struct LabelTemplate {
     size: String,
-    heading: String,
-    price: String,
     production_date: String,
     expiry: String,
     batch: String,
@@ -210,6 +253,7 @@ pub struct DctoolsApp {
     status: String,
     is_error: bool,
     skin: Skin,
+    show_about: bool,
 }
 
 impl DctoolsApp {
@@ -257,6 +301,7 @@ impl DctoolsApp {
             status: "Готово к работе".to_string(),
             is_error: false,
             skin,
+            show_about: false,
         }
     }
 
@@ -271,7 +316,8 @@ impl DctoolsApp {
 
     fn set_status(&mut self, text: impl Into<String>, is_error: bool) {
         let text = text.into();
-        self.journal.push(text.clone());
+        let now = chrono::Local::now().format("%H:%M:%S").to_string();
+        self.journal.push(format!("[{now}] {text}"));
         if self.journal.len() > 200 {
             self.journal.remove(0);
         }
@@ -280,23 +326,59 @@ impl DctoolsApp {
     }
 
     fn generate_labels(&mut self) {
-        let Some(csv) = self.labels.csv.clone() else {
-            self.set_status("Выберите CSV-файл с кодами", true);
-            return;
-        };
-        let text = match std::fs::read_to_string(&csv) {
-            Ok(text) => text,
-            Err(err) => {
-                self.set_status(format!("Не удалось прочитать CSV: {err}"), true);
+        let codes = if self.labels.codes.is_empty() {
+            let Some(csv) = self.labels.csv.clone() else {
+                self.set_status("Загрузите CSV или PDF с кодами", true);
+                return;
+            };
+            let text = match std::fs::read_to_string(&csv) {
+                Ok(text) => text,
+                Err(err) => {
+                    self.set_status(format!("Не удалось прочитать файл: {err}"), true);
+                    return;
+                }
+            };
+            let (codes, skipped) = split_zint_compatible(parse_csv_codes(&text));
+            if !skipped.is_empty() {
+                let first: String = skipped[0].chars().take(24).collect();
+                self.set_status(
+                    format!(
+                        "Пропущено {} строк(и) с не-ASCII символами, например «{first}»",
+                        skipped.len()
+                    ),
+                    true,
+                );
+            }
+            if codes.is_empty() {
+                self.set_status("В файле не найдено ни одного кода", true);
                 return;
             }
+            self.labels.codes = codes.clone();
+            codes
+        } else {
+            self.labels.codes.clone()
         };
-        let codes = parse_csv_codes(&text);
-        if codes.is_empty() {
-            self.set_status("В CSV не найдено ни одного кода", true);
+
+        if !self.labels.production_date.trim().is_empty()
+            && let Err(problem) =
+                validate_date_today(&self.labels.production_date, self.labels.prod_format, false)
+        {
+            self.set_status(format!("Дата производства: {problem}"), true);
             return;
         }
-        self.labels.codes = codes.clone();
+        if !self.labels.expiry.trim().is_empty()
+            && let Err(problem) =
+                validate_date_today(&self.labels.expiry, self.labels.exp_format, true)
+        {
+            self.set_status(format!("Годен до: {problem}"), true);
+            return;
+        }
+        if let Ok(value) = normalize_date(&self.labels.production_date, self.labels.prod_format) {
+            self.labels.production_date = value;
+        }
+        if let Ok(value) = normalize_date(&self.labels.expiry, self.labels.exp_format) {
+            self.labels.expiry = value;
+        }
 
         let Some(zint_path) = zint_exe() else {
             self.set_status("Не найден zint.exe — положите его рядом с программой", true);
@@ -316,6 +398,15 @@ impl DctoolsApp {
             label_h_mm: label.height_mm,
             scale: dctools_labels::dm_scale_for(label.width_mm),
             show_code: self.labels.show_code,
+            font_pt: self.labels.font_pt,
+            font_date: self.labels.font_date,
+            font_expiry: self.labels.font_expiry,
+            font_batch: self.labels.font_batch,
+            bold_date: self.labels.bold_date,
+            bold_expiry: self.labels.bold_expiry,
+            bold_batch: self.labels.bold_batch,
+            bold_code: self.labels.bold_code,
+            code_pos: self.labels.code_pos,
             ..Default::default()
         };
 
@@ -323,11 +414,23 @@ impl DctoolsApp {
             .iter()
             .map(|code| LabelItem {
                 code: code.clone(),
-                heading: non_empty(&self.labels.heading),
-                price: non_empty(&self.labels.price),
-                production_date: non_empty(&self.labels.production_date),
-                expiry: non_empty(&self.labels.expiry),
-                batch: non_empty(&self.labels.batch),
+                heading: None,
+                price: None,
+                production_date: if self.labels.show_date {
+                    non_empty(&self.labels.production_date)
+                } else {
+                    None
+                },
+                expiry: if self.labels.show_expiry {
+                    non_empty(&self.labels.expiry)
+                } else {
+                    None
+                },
+                batch: if self.labels.show_batch {
+                    non_empty(&self.labels.batch)
+                } else {
+                    None
+                },
             })
             .collect();
 
@@ -349,24 +452,107 @@ impl DctoolsApp {
         }
     }
 
-    fn check_codes(&mut self) {
-        let Some(csv) = self.labels.csv.clone() else {
-            self.set_status("Выберите CSV-файл с кодами", true);
+    fn load_pdf_codes(&mut self, pdf: &Path) {
+        let Some(library) = pdfium_library() else {
+            self.set_status(
+                "Не найден pdfium.dll — положите его рядом с программой",
+                true,
+            );
             return;
         };
-        let text = match std::fs::read_to_string(&csv) {
-            Ok(text) => text,
+        let pdfium = match bind_pdfium(&library) {
+            Ok(pdfium) => pdfium,
             Err(err) => {
-                self.set_status(format!("Не удалось прочитать CSV: {err}"), true);
+                self.set_status(format!("Ошибка pdfium: {err}"), true);
                 return;
             }
         };
-        let codes = parse_csv_codes(&text);
+        let pages = match decode_pdf_codes(&pdfium, pdf, 300) {
+            Ok(pages) => pages,
+            Err(err) => {
+                self.set_status(format!("Ошибка чтения PDF: {err}"), true);
+                return;
+            }
+        };
+        let codes: Vec<String> = pages.into_iter().flat_map(|page| page.codes).collect();
         if codes.is_empty() {
-            self.set_status("В CSV не найдено ни одного кода", true);
+            self.set_status("DataMatrix в PDF не найдены", true);
             return;
         }
-        self.labels.codes = codes.clone();
+        self.labels.codes = codes;
+        self.labels.dm_cache.clear();
+        self.labels.csv = Some(pdf.to_path_buf());
+        self.labels.source_name = format!(
+            "PDF: {}",
+            pdf.file_name()
+                .map(|name| name.to_string_lossy().to_string())
+                .unwrap_or_else(|| pdf.display().to_string())
+        );
+        self.set_status(
+            format!("Из PDF загружено кодов: {}", self.labels.codes.len()),
+            false,
+        );
+    }
+
+    fn preview_dm(
+        &mut self,
+        ctx: &egui::Context,
+        code: &str,
+        size: &str,
+    ) -> Option<egui::TextureHandle> {
+        if let Some(texture) = self.labels.dm_cache.get(code) {
+            return Some(texture.clone());
+        }
+        let (width_mm, _) = parse_label_size(size);
+        let zint_path = zint_exe()?;
+        let temp = std::env::temp_dir().join(format!(
+            "dctools-preview-{}-{}.png",
+            std::process::id(),
+            self.labels.dm_cache.len()
+        ));
+        let zint = Zint::new(zint_path);
+        zint.render_datamatrix(
+            &to_zint_data(code),
+            &temp,
+            dctools_labels::dm_scale_for(width_mm),
+        )
+        .ok()?;
+        let image = image::open(&temp).ok()?.to_rgba8();
+        let pixels = egui::ColorImage::from_rgba_unmultiplied(
+            [image.width() as usize, image.height() as usize],
+            image.as_raw(),
+        );
+        let texture = ctx.load_texture("dm-preview", pixels, egui::TextureOptions::LINEAR);
+        self.labels
+            .dm_cache
+            .insert(code.to_string(), texture.clone());
+        Some(texture)
+    }
+
+    fn check_codes(&mut self) {
+        let codes = if self.labels.codes.is_empty() {
+            let Some(csv) = self.labels.csv.clone() else {
+                self.set_status("Загрузите CSV или PDF с кодами", true);
+                return;
+            };
+            let text = match std::fs::read_to_string(&csv) {
+                Ok(text) => text,
+                Err(err) => {
+                    self.set_status(format!("Не удалось прочитать файл: {err}"), true);
+                    return;
+                }
+            };
+            let (codes, _skipped) = split_zint_compatible(parse_csv_codes(&text));
+            if codes.is_empty() {
+                self.set_status("В файле не найдено ни одного кода", true);
+                return;
+            }
+            self.labels.codes = codes.clone();
+            self.labels.dm_cache.clear();
+            codes
+        } else {
+            self.labels.codes.clone()
+        };
         let mut seen = HashSet::new();
         let mut duplicates = 0;
         for code in &codes {
@@ -386,7 +572,7 @@ impl DctoolsApp {
 
     fn batch_report(&mut self) {
         if self.labels.codes.is_empty() {
-            self.set_status("Сначала выберите CSV с кодами", true);
+            self.set_status("Сначала загрузите файл с кодами (CSV или PDF)", true);
             return;
         }
         let mut lines = vec![
@@ -401,8 +587,6 @@ impl DctoolsApp {
             ),
             format!("Кодов: {}", self.labels.codes.len()),
             format!("Размер этикетки: {}", self.labels.size),
-            format!("Наименование: {}", self.labels.heading),
-            format!("Цена/EAN: {}", self.labels.price),
             format!("Дата производства: {}", self.labels.production_date),
             format!("Годен до: {}", self.labels.expiry),
             format!("Партия: {}", self.labels.batch),
@@ -439,8 +623,6 @@ impl DctoolsApp {
         };
         let template = LabelTemplate {
             size: self.labels.size.clone(),
-            heading: self.labels.heading.clone(),
-            price: self.labels.price.clone(),
             production_date: self.labels.production_date.clone(),
             expiry: self.labels.expiry.clone(),
             batch: self.labels.batch.clone(),
@@ -481,8 +663,6 @@ impl DctoolsApp {
             }
         };
         self.labels.size = template.size;
-        self.labels.heading = template.heading;
-        self.labels.price = template.price;
         self.labels.production_date = template.production_date;
         self.labels.expiry = template.expiry;
         self.labels.batch = template.batch;
@@ -504,10 +684,14 @@ impl DctoolsApp {
             return;
         };
         let script = format!("Start-Process -FilePath '{}' -Verb Print", path.display());
-        match std::process::Command::new("powershell")
-            .args(["-NoProfile", "-Command", &script])
-            .spawn()
+        let mut command = std::process::Command::new("powershell");
+        command.args(["-NoProfile", "-Command", &script]);
+        #[cfg(windows)]
         {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        }
+        match command.spawn() {
             Ok(_) => self.set_status(format!("Отправлено на печать: {}", path.display()), false),
             Err(err) => self.set_status(format!("Не удалось напечатать: {err}"), true),
         }
@@ -787,15 +971,90 @@ impl eframe::App for DctoolsApp {
         self.poll_scanner(ctx);
         let palette = self.skin.palette();
 
+        let mut action: Option<MenuAction> = None;
+
         egui::TopBottomPanel::top("header")
-            .exact_height(50.0)
             .frame(
                 egui::Frame::new()
                     .fill(palette.panel)
-                    .inner_margin(egui::Margin::symmetric(14, 8)),
+                    .inner_margin(egui::Margin::symmetric(14, 6)),
             )
             .show(ctx, |ui| {
-                ui.horizontal_centered(|ui| {
+                egui::menu::bar(ui, |ui| {
+                    ui.menu_button("Файл", |ui| {
+                        if ui.button("Открыть CSV с кодами…").clicked() {
+                            action = Some(MenuAction::OpenCsv);
+                            ui.close_menu();
+                        }
+                        if ui.button("Открыть папку с результатами").clicked()
+                        {
+                            action = Some(MenuAction::OpenOutputFolder);
+                            ui.close_menu();
+                        }
+                        ui.separator();
+                        if ui.button("Выход").clicked() {
+                            action = Some(MenuAction::Quit);
+                            ui.close_menu();
+                        }
+                    });
+                    ui.menu_button("Инструменты", |ui| {
+                        for (tab, label) in [
+                            (Tab::Labels, "Этикетки DataMatrix"),
+                            (Tab::Single, "Этикетка"),
+                            (Tab::Quick, "Быстрый DataMatrix"),
+                            (Tab::PdfToCsv, "PDF → CSV"),
+                            (Tab::Merge, "Объединение PDF"),
+                            (Tab::Converter, "Конвертер"),
+                            (Tab::Journal, "Журнал"),
+                        ] {
+                            if ui.button(label).clicked() {
+                                action = Some(MenuAction::GoTo(tab));
+                                ui.close_menu();
+                            }
+                        }
+                    });
+                    ui.menu_button("Вид", |ui| {
+                        for skin in Skin::ALL {
+                            if ui
+                                .selectable_label(self.skin == skin, skin.title())
+                                .clicked()
+                            {
+                                action = Some(MenuAction::SetSkin(skin));
+                                ui.close_menu();
+                            }
+                        }
+                    });
+                    ui.menu_button("Сканер", |ui| {
+                        if ui.button("Настройки и проверка…").clicked() {
+                            action = Some(MenuAction::GoTo(Tab::Scanner));
+                            ui.close_menu();
+                        }
+                        if ui.button("Подключить").clicked() {
+                            action = Some(MenuAction::ScannerConnect);
+                            ui.close_menu();
+                        }
+                        if ui.button("Остановить").clicked() {
+                            action = Some(MenuAction::ScannerStop);
+                            ui.close_menu();
+                        }
+                        if ui.button("Очистить коды").clicked() {
+                            action = Some(MenuAction::ClearScanned);
+                            ui.close_menu();
+                        }
+                    });
+                    ui.menu_button("Справка", |ui| {
+                        if ui.button("О программе").clicked() {
+                            action = Some(MenuAction::About);
+                            ui.close_menu();
+                        }
+                        if ui.button("Журнал").clicked() {
+                            action = Some(MenuAction::GoTo(Tab::Journal));
+                            ui.close_menu();
+                        }
+                    });
+                });
+                ui.add_space(2.0);
+                ui.horizontal(|ui| {
                     ui.add(theme::logo(26.0));
                     ui.add_space(10.0);
                     ui.label(egui::RichText::new("DC Tools").size(16.0).strong());
@@ -889,16 +1148,68 @@ impl eframe::App for DctoolsApp {
                     .fill(palette.bg)
                     .inner_margin(egui::Margin::symmetric(18, 14)),
             )
-            .show(ctx, |ui| match self.tab {
-                Tab::Labels => self.labels_ui(ui),
-                Tab::Single => self.single_ui(ui),
-                Tab::Quick => self.quick_ui(ui),
-                Tab::Scanner => self.scanner_ui(ui),
-                Tab::PdfToCsv => self.pdf_ui(ui),
-                Tab::Merge => self.merge_ui(ui),
-                Tab::Converter => self.converter_ui(ui),
-                Tab::Journal => self.journal_ui(ui),
+            .show(ctx, |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("main_scroll")
+                    .auto_shrink([false, false])
+                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+                    .show(ui, |ui| match self.tab {
+                        Tab::Labels => self.labels_ui(ui),
+                        Tab::Single => self.single_ui(ui),
+                        Tab::Quick => self.quick_ui(ui),
+                        Tab::Scanner => self.scanner_ui(ui),
+                        Tab::PdfToCsv => self.pdf_ui(ui),
+                        Tab::Merge => self.merge_ui(ui),
+                        Tab::Converter => self.converter_ui(ui),
+                        Tab::Journal => self.journal_ui(ui),
+                    });
             });
+
+        match action {
+            Some(MenuAction::OpenCsv) => {
+                if let Some(path) = rfd::FileDialog::new()
+                    .add_filter("CSV", &["csv", "txt"])
+                    .pick_file()
+                {
+                    self.labels.csv = Some(path);
+                    self.tab = Tab::Labels;
+                }
+            }
+            Some(MenuAction::OpenOutputFolder) => self.open_output_dir(),
+            Some(MenuAction::GoTo(tab)) => self.tab = tab,
+            Some(MenuAction::SetSkin(skin)) => {
+                self.skin = skin;
+                theme::apply(ctx, skin);
+                let _ = self.current_settings().save(&settings_path());
+            }
+            Some(MenuAction::ScannerConnect) => self.scanner_connect(),
+            Some(MenuAction::ScannerStop) => self.scanner_disconnect(),
+            Some(MenuAction::ClearScanned) => self.scanner.codes.clear(),
+            Some(MenuAction::About) => self.show_about = true,
+            Some(MenuAction::Quit) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            None => {}
+        }
+
+        if self.show_about {
+            egui::Window::new("О программе")
+                .open(&mut self.show_about)
+                .collapsible(false)
+                .resizable(false)
+                .show(ctx, |ui| {
+                    ui.label(
+                        egui::RichText::new(format!("DCTools {}", crate::APP_VERSION)).strong(),
+                    );
+                    ui.label(
+                        "Rust-версия: этикетки DataMatrix, PDF → CSV, конвертер, сканер и журнал.",
+                    );
+                    ui.add_space(6.0);
+                    ui.label(
+                        egui::RichText::new("Ветка rust · сборка без Python-зависимостей")
+                            .small()
+                            .color(palette.muted),
+                    );
+                });
+        }
     }
 }
 
@@ -917,243 +1228,409 @@ impl DctoolsApp {
     }
 
     fn single_ui(&mut self, ui: &mut egui::Ui) {
+        let palette = self.skin.palette();
+        let available = ui.available_width();
+        let preview_width = (available * 0.45).clamp(240.0, 520.0);
+        let form_width = (available - 24.0).max(320.0);
         ui.heading("Этикетка");
         ui.add_space(6.0);
         ui.label("Одна этикетка: заполните поля и укажите код маркировки.");
         ui.add_space(6.0);
 
-        ui.horizontal(|ui| {
-            ui.label("Размер, мм:");
-            egui::ComboBox::from_id_salt("single_size")
-                .selected_text(self.single.size.clone())
-                .show_ui(ui, |ui| {
-                    for size in SIZES {
-                        ui.selectable_value(&mut self.single.size, (*size).to_string(), *size);
-                    }
-                });
-        });
-
-        ui.add_space(6.0);
-        egui::Grid::new("single_fields")
-            .num_columns(2)
-            .spacing([12.0, 6.0])
-            .show(ui, |ui| {
-                ui.label("Код маркировки:");
-                ui.text_edit_singleline(&mut self.single.code);
-                ui.end_row();
-                ui.label("Наименование:");
-                ui.text_edit_singleline(&mut self.single.heading);
-                ui.end_row();
-                ui.label("Цена / EAN:");
-                ui.text_edit_singleline(&mut self.single.price);
-                ui.end_row();
-                ui.label("Дата производства:");
-                ui.text_edit_singleline(&mut self.single.production_date);
-                ui.end_row();
-                ui.label("Годен до:");
-                ui.text_edit_singleline(&mut self.single.expiry);
-                ui.end_row();
-                ui.label("Партия:");
-                ui.text_edit_singleline(&mut self.single.batch);
-                ui.end_row();
+        ui.vertical(|ui| {
+            ui.set_max_width(form_width);
+            let field_w = (form_width - 460.0).clamp(140.0, 560.0);
+            ui.horizontal(|ui| {
+                ui.label("Размер, мм:");
+                egui::ComboBox::from_id_salt("single_size")
+                    .selected_text(self.single.size.clone())
+                    .show_ui(ui, |ui| {
+                        for size in SIZES {
+                            ui.selectable_value(&mut self.single.size, (*size).to_string(), *size);
+                        }
+                    });
             });
-        ui.checkbox(&mut self.single.show_code, "Печатать код под меткой");
 
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            ui.label("Папка вывода:");
-            if ui.button("Выбрать…").clicked()
-                && let Some(dir) = rfd::FileDialog::new().pick_folder()
-            {
-                self.single.output_dir = dir;
+            ui.add_space(6.0);
+            egui::Grid::new("single_fields")
+                .num_columns(2)
+                .spacing([12.0, 6.0])
+                .show(ui, |ui| {
+                    ui.label("Код маркировки:");
+                    text_field(ui, &mut self.single.code, field_w);
+                    ui.end_row();
+                    ui.label("Наименование:");
+                    text_field(ui, &mut self.single.heading, field_w);
+                    ui.end_row();
+                    ui.label("Цена / EAN:");
+                    text_field(ui, &mut self.single.price, field_w);
+                    ui.end_row();
+                    ui.label("Дата производства:");
+                    text_field(ui, &mut self.single.production_date, field_w);
+                    ui.end_row();
+                    ui.label("Годен до:");
+                    text_field(ui, &mut self.single.expiry, field_w);
+                    ui.end_row();
+                    ui.label("Партия:");
+                    text_field(ui, &mut self.single.batch, field_w);
+                    ui.end_row();
+                });
+            ui.checkbox(&mut self.single.show_code, "Печатать код под меткой");
+
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.label("Папка вывода:");
+                if ui.button("Выбрать…").clicked()
+                    && let Some(dir) = rfd::FileDialog::new().pick_folder()
+                {
+                    self.single.output_dir = dir;
+                }
+                ui.label(self.single.output_dir.display().to_string());
+            });
+
+            ui.add_space(12.0);
+            if ui.button("Сгенерировать PDF").clicked() {
+                self.single_generate();
             }
-            ui.label(self.single.output_dir.display().to_string());
         });
-
-        ui.add_space(12.0);
-        if ui.button("Сгенерировать PDF").clicked() {
-            self.single_generate();
-        }
+        ui.add_space(18.0);
+        ui.vertical(|ui| {
+            let code = self.single.code.trim().to_string();
+            let size = self.single.size.clone();
+            let dm = if code.is_empty() {
+                None
+            } else {
+                self.preview_dm(ui.ctx(), &code, &size)
+            };
+            label_preview(
+                ui,
+                &palette,
+                &self.single.preview(),
+                preview_width,
+                dm.as_ref(),
+            );
+        });
     }
 
     fn labels_ui(&mut self, ui: &mut egui::Ui) {
         let palette = self.skin.palette();
         let available = ui.available_width();
-        let preview_width = (available - 480.0).clamp(220.0, 320.0);
-        let form_width = (available - preview_width - 24.0).max(320.0);
+        let preview_width = (available * 0.45).clamp(240.0, 520.0);
+        let form_width = (available - 24.0).max(320.0);
         ui.heading("Этикетки DataMatrix");
         ui.add_space(8.0);
 
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            ui.horizontal_top(|ui| {
-                ui.vertical(|ui| {
-                    ui.set_max_width(form_width);
-                    ui.horizontal(|ui| {
-                        ui.label("CSV с кодами:");
-                        if ui.button("Выбрать…").clicked()
-                            && let Some(path) = rfd::FileDialog::new()
-                                .add_filter("CSV", &["csv", "txt"])
-                                .pick_file()
-                        {
-                            self.labels.codes = std::fs::read_to_string(&path)
-                                .map(|text| parse_csv_codes(&text))
-                                .unwrap_or_default();
-                            self.labels.csv = Some(path);
-                        }
-                        ui.label(
-                            self.labels
-                                .csv
-                                .as_ref()
-                                .map(|path| path.display().to_string())
-                                .unwrap_or_else(|| "файл не выбран".to_string()),
+        ui.vertical(|ui| {
+            ui.set_max_width(form_width);
+            let field_w = (form_width - 460.0).clamp(140.0, 560.0);
+            ui.horizontal(|ui| {
+                ui.label("Источник кодов:");
+                if ui.button("CSV…").clicked()
+                    && let Some(path) = rfd::FileDialog::new()
+                        .add_filter("CSV", &["csv", "txt"])
+                        .pick_file()
+                {
+                    let (codes, skipped) = std::fs::read_to_string(&path)
+                        .map(|text| split_zint_compatible(parse_csv_codes(&text)))
+                        .unwrap_or_default();
+                    self.labels.codes = codes;
+                    self.labels.dm_cache.clear();
+                    if !skipped.is_empty() {
+                        self.set_status(
+                            format!(
+                                "Пропущено {} строк(и) с не-ASCII символами — zint их не принимает",
+                                skipped.len()
+                            ),
+                            true,
                         );
-                    });
-
-                    ui.add_space(6.0);
-                    ui.horizontal(|ui| {
-                        ui.label("Размер, мм:");
-                        egui::ComboBox::from_id_salt("label_size")
-                            .selected_text(self.labels.size.clone())
-                            .show_ui(ui, |ui| {
-                                for size in SIZES {
-                                    ui.selectable_value(
-                                        &mut self.labels.size,
-                                        (*size).to_string(),
-                                        *size,
-                                    );
-                                }
-                            });
-                    });
-
-                    ui.add_space(6.0);
-                    egui::Grid::new("label_fields")
-                        .num_columns(2)
-                        .spacing([12.0, 6.0])
-                        .show(ui, |ui| {
-                            ui.label("Наименование:");
-                            ui.text_edit_singleline(&mut self.labels.heading);
-                            ui.end_row();
-                            ui.label("Цена/EAN:");
-                            ui.text_edit_singleline(&mut self.labels.price);
-                            ui.end_row();
-                            ui.label("Дата производства:");
-                            ui.text_edit_singleline(&mut self.labels.production_date);
-                            ui.end_row();
-                            ui.label("Годен до:");
-                            ui.text_edit_singleline(&mut self.labels.expiry);
-                            ui.end_row();
-                            ui.label("Партия:");
-                            ui.text_edit_singleline(&mut self.labels.batch);
-                            ui.end_row();
-                        });
-                    ui.checkbox(&mut self.labels.show_code, "Печатать код под меткой");
-
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        ui.label("Папка вывода:");
-                        if ui.button("Выбрать…").clicked()
-                            && let Some(dir) = rfd::FileDialog::new().pick_folder()
-                        {
-                            self.labels.output_dir = dir;
-                        }
-                        ui.label(self.labels.output_dir.display().to_string());
-                    });
-
-                    ui.add_space(12.0);
-                    ui.horizontal_wrapped(|ui| {
-                        if ui.button("Сгенерировать PDF").clicked() {
-                            self.generate_labels();
-                        }
-                        if ui.button("Проверить коды").clicked() {
-                            self.check_codes();
-                        }
-                        if ui.button("Отчёт о партии").clicked() {
-                            self.batch_report();
-                        }
-                    });
-                    ui.add_space(6.0);
-                    ui.horizontal_wrapped(|ui| {
-                        if ui.button("Сохранить шаблон").clicked() {
-                            self.save_template();
-                        }
-                        if ui.button("Загрузить шаблон").clicked() {
-                            self.load_template();
-                        }
-                        if ui.button("Открыть папку").clicked() {
-                            self.open_output_dir();
-                        }
-                        if ui.button("Печать").clicked() {
-                            self.print_last_pdf();
-                        }
-                    });
-                });
-
-                ui.add_space(18.0);
-                ui.vertical(|ui| {
-                    label_preview(ui, &palette, &self.labels, preview_width);
+                    }
+                    self.labels.csv = Some(path.clone());
+                    self.labels.source_name = format!(
+                        "CSV: {}",
+                        path.file_name()
+                            .map(|name| name.to_string_lossy().to_string())
+                            .unwrap_or_else(|| path.display().to_string())
+                    );
+                }
+                if ui.button("PDF…").clicked()
+                    && let Some(path) = rfd::FileDialog::new()
+                        .add_filter("PDF", &["pdf"])
+                        .pick_file()
+                {
+                    self.load_pdf_codes(&path);
+                }
+                ui.label({
+                    let name = self.labels.source_name.clone();
+                    if name.is_empty() {
+                        "файл не выбран".to_string()
+                    } else {
+                        name
+                    }
                 });
             });
+
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.label("Размер, мм:");
+                egui::ComboBox::from_id_salt("label_size")
+                    .selected_text(self.labels.size.clone())
+                    .show_ui(ui, |ui| {
+                        for size in SIZES {
+                            ui.selectable_value(&mut self.labels.size, (*size).to_string(), *size);
+                        }
+                    });
+            });
+
+            ui.add_space(6.0);
+            egui::Grid::new("label_fields")
+                .num_columns(5)
+                .spacing([12.0, 6.0])
+                .show(ui, |ui| {
+                    ui.label("Дата производства:");
+                    ui.horizontal(|ui| {
+                        let format = self.labels.prod_format;
+                        date_field(
+                            ui,
+                            &mut self.labels.production_date,
+                            (field_w - 120.0).max(80.0),
+                            format,
+                        );
+                        date_format_combo(ui, &mut self.labels.prod_format, "prod_fmt");
+                    });
+                    ui.checkbox(&mut self.labels.show_date, "Показ.");
+                    ui.checkbox(&mut self.labels.bold_date, "Жирн.");
+                    font_size(ui, &mut self.labels.font_date);
+                    ui.end_row();
+                    ui.label("Годен до:");
+                    ui.horizontal(|ui| {
+                        let format = self.labels.exp_format;
+                        date_field(
+                            ui,
+                            &mut self.labels.expiry,
+                            (field_w - 120.0).max(80.0),
+                            format,
+                        );
+                        date_format_combo(ui, &mut self.labels.exp_format, "exp_fmt");
+                    });
+                    ui.checkbox(&mut self.labels.show_expiry, "Показ.");
+                    ui.checkbox(&mut self.labels.bold_expiry, "Жирн.");
+                    font_size(ui, &mut self.labels.font_expiry);
+                    ui.end_row();
+                    ui.label("Партия:");
+                    text_field(ui, &mut self.labels.batch, field_w);
+                    ui.checkbox(&mut self.labels.show_batch, "Показ.");
+                    ui.checkbox(&mut self.labels.bold_batch, "Жирн.");
+                    font_size(ui, &mut self.labels.font_batch);
+                    ui.end_row();
+                });
+            ui.horizontal(|ui| {
+                ui.label("Код, пт:");
+                font_size(ui, &mut self.labels.font_pt);
+                ui.checkbox(&mut self.labels.bold_code, "Код жирным");
+            });
+            ui.checkbox(&mut self.labels.show_code, "Печатать код под меткой");
+
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.label("Папка вывода:");
+                if ui.button("Выбрать…").clicked()
+                    && let Some(dir) = rfd::FileDialog::new().pick_folder()
+                {
+                    self.labels.output_dir = dir;
+                }
+                ui.label(self.labels.output_dir.display().to_string());
+            });
+
+            ui.add_space(12.0);
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Сгенерировать PDF").clicked() {
+                    self.generate_labels();
+                }
+                if ui.button("Проверить коды").clicked() {
+                    self.check_codes();
+                }
+                if ui.button("Отчёт о партии").clicked() {
+                    self.batch_report();
+                }
+            });
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Сохранить шаблон").clicked() {
+                    self.save_template();
+                }
+                if ui.button("Загрузить шаблон").clicked() {
+                    self.load_template();
+                }
+                if ui.button("Открыть папку").clicked() {
+                    self.open_output_dir();
+                }
+                if ui.button("Печать").clicked() {
+                    self.print_last_pdf();
+                }
+            });
+        });
+
+        ui.add_space(18.0);
+        ui.vertical(|ui| {
+            ui.horizontal(|ui| {
+                ui.label("Код на этикетке:");
+                egui::ComboBox::from_id_salt("code_pos")
+                    .selected_text(match self.labels.code_pos {
+                        CodePos::Center => "по центру",
+                        CodePos::Left => "слева",
+                        CodePos::Right => "справа",
+                    })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(
+                            &mut self.labels.code_pos,
+                            CodePos::Center,
+                            "по центру",
+                        );
+                        ui.selectable_value(&mut self.labels.code_pos, CodePos::Left, "слева");
+                        ui.selectable_value(&mut self.labels.code_pos, CodePos::Right, "справа");
+                    });
+                ui.add_space(16.0);
+                ui.label(
+                    egui::RichText::new(format!("Кодов в файле: {}", self.labels.codes.len()))
+                        .small()
+                        .color(palette.muted),
+                );
+            });
+            ui.add_space(8.0);
+            let size = self.labels.size.clone();
+            let previews: Vec<String> = self.labels.codes.iter().take(30).cloned().collect();
+            if previews.is_empty() {
+                ui.label(
+                    egui::RichText::new("Выберите файл с кодами (CSV или PDF)")
+                        .color(palette.muted),
+                );
+                ui.add_space(8.0);
+                label_preview(ui, &palette, &self.labels.preview(), preview_width, None);
+                ui.add_space(4.0);
+                ui.label(
+                    egui::RichText::new(
+                        "Образец этикетки без кодов — DataMatrix появится после загрузки CSV",
+                    )
+                    .small()
+                    .color(palette.muted),
+                );
+            } else {
+                egui::Grid::new("labels_preview_grid")
+                    .num_columns(2)
+                    .spacing([24.0, 16.0])
+                    .show(ui, |ui| {
+                        for code in &previews {
+                            ui.vertical(|ui| {
+                                let dm = self.preview_dm(ui.ctx(), code, &size);
+                                label_preview(
+                                    ui,
+                                    &palette,
+                                    &self.labels.preview(),
+                                    preview_width,
+                                    dm.as_ref(),
+                                );
+                                ui.add_space(4.0);
+                                ui.label(
+                                    egui::RichText::new(describe_ais(code))
+                                        .small()
+                                        .color(palette.muted),
+                                );
+                            });
+                            ui.end_row();
+                        }
+                    });
+            }
         });
     }
 
     fn quick_ui(&mut self, ui: &mut egui::Ui) {
+        let palette = self.skin.palette();
+        let available = ui.available_width();
+        let preview_width = (available * 0.45).clamp(240.0, 520.0);
+        let form_width = (available - 24.0).max(320.0);
         ui.heading("Быстрый DataMatrix");
         ui.add_space(6.0);
-        ui.label("Коды маркировки — по одному в строке:");
-        ui.add(
-            egui::TextEdit::multiline(&mut self.quick.text)
-                .desired_rows(8)
-                .desired_width(f32::INFINITY)
-                .hint_text("010880334803571821ABC123…"),
-        );
 
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            ui.label("Размер, мм:");
-            egui::ComboBox::from_id_salt("quick_size")
-                .selected_text(self.quick.size.clone())
-                .show_ui(ui, |ui| {
-                    for size in SIZES {
-                        ui.selectable_value(&mut self.quick.size, (*size).to_string(), *size);
-                    }
-                });
-        });
+        ui.vertical(|ui| {
+            ui.set_max_width(form_width);
+            let field_w = (form_width - 460.0).clamp(140.0, 560.0);
+            ui.label("Коды маркировки — по одному в строке:");
+            ui.add(
+                egui::TextEdit::multiline(&mut self.quick.text)
+                    .desired_rows(8)
+                    .desired_width(f32::INFINITY)
+                    .hint_text("010880334803571821ABC123…"),
+            );
 
-        ui.add_space(6.0);
-        egui::Grid::new("quick_fields")
-            .num_columns(2)
-            .spacing([12.0, 6.0])
-            .show(ui, |ui| {
-                ui.label("Наименование:");
-                ui.text_edit_singleline(&mut self.quick.heading);
-                ui.end_row();
-                ui.label("Дата производства:");
-                ui.text_edit_singleline(&mut self.quick.production_date);
-                ui.end_row();
-                ui.label("Годен до:");
-                ui.text_edit_singleline(&mut self.quick.expiry);
-                ui.end_row();
-                ui.label("Партия:");
-                ui.text_edit_singleline(&mut self.quick.batch);
-                ui.end_row();
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.label("Размер, мм:");
+                egui::ComboBox::from_id_salt("quick_size")
+                    .selected_text(self.quick.size.clone())
+                    .show_ui(ui, |ui| {
+                        for size in SIZES {
+                            ui.selectable_value(&mut self.quick.size, (*size).to_string(), *size);
+                        }
+                    });
             });
-        ui.checkbox(&mut self.quick.show_code, "Печатать код под меткой");
 
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            ui.label("Папка вывода:");
-            if ui.button("Выбрать…").clicked()
-                && let Some(dir) = rfd::FileDialog::new().pick_folder()
-            {
-                self.quick.output_dir = dir;
+            ui.add_space(6.0);
+            egui::Grid::new("quick_fields")
+                .num_columns(2)
+                .spacing([12.0, 6.0])
+                .show(ui, |ui| {
+                    ui.label("Наименование:");
+                    text_field(ui, &mut self.quick.heading, field_w);
+                    ui.end_row();
+                    ui.label("Дата производства:");
+                    text_field(ui, &mut self.quick.production_date, field_w);
+                    ui.end_row();
+                    ui.label("Годен до:");
+                    text_field(ui, &mut self.quick.expiry, field_w);
+                    ui.end_row();
+                    ui.label("Партия:");
+                    text_field(ui, &mut self.quick.batch, field_w);
+                    ui.end_row();
+                });
+            ui.checkbox(&mut self.quick.show_code, "Печатать код под меткой");
+
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.label("Папка вывода:");
+                if ui.button("Выбрать…").clicked()
+                    && let Some(dir) = rfd::FileDialog::new().pick_folder()
+                {
+                    self.quick.output_dir = dir;
+                }
+                ui.label(self.quick.output_dir.display().to_string());
+            });
+
+            ui.add_space(12.0);
+            if ui.button("Сгенерировать PDF").clicked() {
+                self.quick_generate();
             }
-            ui.label(self.quick.output_dir.display().to_string());
         });
-
-        ui.add_space(12.0);
-        if ui.button("Сгенерировать PDF").clicked() {
-            self.quick_generate();
-        }
+        ui.add_space(18.0);
+        ui.vertical(|ui| {
+            let code = self
+                .quick
+                .text
+                .lines()
+                .map(str::trim)
+                .find(|line| !line.is_empty())
+                .map(str::to_string);
+            let size = self.quick.size.clone();
+            let dm = code
+                .as_deref()
+                .and_then(|code| self.preview_dm(ui.ctx(), code, &size));
+            label_preview(
+                ui,
+                &palette,
+                &self.quick.preview(),
+                preview_width,
+                dm.as_ref(),
+            );
+        });
     }
 
     fn pdf_ui(&mut self, ui: &mut egui::Ui) {
@@ -1229,18 +1706,14 @@ impl DctoolsApp {
             ui.label("Файлы не добавлены — порядок в списке станет порядком страниц.");
         }
         let mut remove: Option<usize> = None;
-        egui::ScrollArea::vertical()
-            .max_height(280.0)
-            .show(ui, |ui| {
-                for (index, path) in self.merge.files.iter().enumerate() {
-                    ui.horizontal(|ui| {
-                        ui.label(format!("{}. {}", index + 1, path.display()));
-                        if ui.small_button("убрать").clicked() {
-                            remove = Some(index);
-                        }
-                    });
+        for (index, path) in self.merge.files.iter().enumerate() {
+            ui.horizontal(|ui| {
+                ui.label(format!("{}. {}", index + 1, path.display()));
+                if ui.small_button("убрать").clicked() {
+                    remove = Some(index);
                 }
             });
+        }
         if let Some(index) = remove {
             self.merge.files.remove(index);
         }
@@ -1316,13 +1789,9 @@ impl DctoolsApp {
         });
 
         ui.add_space(8.0);
-        egui::ScrollArea::vertical()
-            .max_height(360.0)
-            .show(ui, |ui| {
-                for code in self.scanner.codes.iter().rev() {
-                    ui.label(code.replace('\u{1d}', "/"));
-                }
-            });
+        for code in self.scanner.codes.iter().rev() {
+            ui.label(code.replace('\u{1d}', "/"));
+        }
 
         ui.add_space(8.0);
         ui.horizontal(|ui| {
@@ -1349,11 +1818,13 @@ impl DctoolsApp {
     fn journal_ui(&mut self, ui: &mut egui::Ui) {
         ui.heading("Журнал");
         ui.add_space(6.0);
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            for line in self.journal.iter().rev() {
-                ui.label(line);
-            }
-        });
+        if self.journal.is_empty() {
+            ui.label("Пока нет записей — операции будут появляться здесь.");
+            return;
+        }
+        for line in self.journal.iter().rev() {
+            ui.label(egui::RichText::new(line).small().monospace());
+        }
     }
 
     fn converter_ui(&mut self, ui: &mut egui::Ui) {
@@ -1368,7 +1839,7 @@ impl DctoolsApp {
             ui.label("Конверсия:");
             egui::ComboBox::from_id_salt("conv_pair")
                 .selected_text(self.converter.pair.label())
-                .width(260.0)
+                .width((ui.available_width() - 160.0).clamp(200.0, 420.0))
                 .show_ui(ui, |ui| {
                     for pair in dctools_convert::PAIRS {
                         ui.selectable_value(&mut self.converter.pair, pair, pair.label());
@@ -1422,6 +1893,71 @@ impl DctoolsApp {
     }
 }
 
+fn date_field(ui: &mut egui::Ui, text: &mut String, width: f32, format: DateFormat) {
+    let response = ui.add_sized([width, 22.0], egui::TextEdit::singleline(text));
+    if response.changed() {
+        let (mask, mask_len) = match format {
+            DateFormat::DayMonthYear => ([2, 4], 2usize),
+            DateFormat::DayMonthYearShort => ([2, 4], 2usize),
+            DateFormat::MonthYear => ([2, 0], 1usize),
+            DateFormat::MonthYearShort => ([2, 0], 1usize),
+        };
+        let digits: String = text.chars().filter(|c| c.is_ascii_digit()).collect();
+        let mut formatted = String::new();
+        for (index, ch) in digits.chars().enumerate() {
+            if mask[..mask_len].contains(&index) {
+                formatted.push('.');
+            }
+            formatted.push(ch);
+        }
+        let max_len = mask_len + mask[mask_len - 1];
+        if formatted.chars().count() > max_len {
+            formatted.truncate(max_len);
+            while formatted.ends_with('.') {
+                formatted.pop();
+            }
+        }
+        *text = formatted;
+    }
+    if response.lost_focus()
+        && !text.trim().is_empty()
+        && let Ok(value) = normalize_date(text, format)
+    {
+        *text = value;
+    }
+}
+
+fn date_format_combo(ui: &mut egui::Ui, format: &mut DateFormat, id: &str) {
+    egui::ComboBox::from_id_salt(id)
+        .selected_text(format.label())
+        .width(108.0)
+        .show_ui(ui, |ui| {
+            for option in [
+                DateFormat::MonthYear,
+                DateFormat::MonthYearShort,
+                DateFormat::DayMonthYear,
+                DateFormat::DayMonthYearShort,
+            ] {
+                ui.selectable_value(format, option, option.label());
+            }
+        });
+}
+
+fn font_size(ui: &mut egui::Ui, value: &mut f32) {
+    ui.add(
+        egui::DragValue::new(value)
+            .range(3.0..=24.0)
+            .speed(0.1)
+            .fixed_decimals(1),
+    );
+    // DragValue по умолчанию включает курсор-«стрелки влево-вправо»; возвращаем обычный.
+    ui.output_mut(|out| out.cursor_icon = egui::CursorIcon::Default);
+}
+
+fn text_field(ui: &mut egui::Ui, text: &mut String, width: f32) {
+    ui.add_sized([width, 22.0], egui::TextEdit::singleline(text));
+}
+
 fn non_empty(text: &str) -> Option<String> {
     let trimmed = text.trim();
     if trimmed.is_empty() {
@@ -1431,13 +1967,69 @@ fn non_empty(text: &str) -> Option<String> {
     }
 }
 
-fn label_preview(ui: &mut egui::Ui, palette: &theme::Palette, state: &LabelsState, width: f32) {
+/// Данные живого предпросмотра этикетки (общие для всех экранов).
+struct PreviewData {
+    size: String,
+    heading: String,
+    price: String,
+    date: String,
+    expiry: String,
+    batch: String,
+    code: Option<String>,
+    show_code: bool,
+    code_pos: CodePos,
+    font_heading: f32,
+    font_price: f32,
+    font_date: f32,
+    font_expiry: f32,
+    font_batch: f32,
+    font_code: f32,
+}
+
+fn parse_label_size(size: &str) -> (f32, f32) {
+    let cleaned = size.replace(' ', "");
+    let mut parts = cleaned.split('×');
+    let width = parts.next().and_then(|v| v.parse::<f32>().ok());
+    let height = parts.next().and_then(|v| v.parse::<f32>().ok());
+    match (width, height) {
+        (Some(w), Some(h)) if w > 0.0 && h > 0.0 => (w, h),
+        _ => (30.0, 20.0),
+    }
+}
+
+fn clip_text(text: &str, max_chars: f32) -> String {
+    let limit = max_chars.max(4.0) as usize;
+    let mut out: String = text.chars().take(limit).collect();
+    if text.chars().count() > limit {
+        out.push('…');
+    }
+    out
+}
+
+fn label_preview(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    data: &PreviewData,
+    width: f32,
+    dm: Option<&egui::TextureHandle>,
+) {
     ui.label(egui::RichText::new("Предпросмотр").strong());
     ui.add_space(6.0);
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 190.0), egui::Sense::hover());
-    let ink = egui::Color32::from_rgb(0x11, 0x13, 0x18);
+    let (w_mm, h_mm) = parse_label_size(&data.size);
+    let height = (width * h_mm / w_mm).clamp(90.0, 420.0);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
+    let paper = if palette.dark {
+        palette.card_alt
+    } else {
+        egui::Color32::WHITE
+    };
+    let ink = if palette.dark {
+        palette.text
+    } else {
+        egui::Color32::from_rgb(0x11, 0x13, 0x18)
+    };
     ui.painter()
-        .rect_filled(rect, egui::CornerRadius::same(10), egui::Color32::WHITE);
+        .rect_filled(rect, egui::CornerRadius::same(10), paper);
     ui.painter().rect_stroke(
         rect,
         egui::CornerRadius::same(10),
@@ -1445,90 +2037,196 @@ fn label_preview(ui: &mut egui::Ui, palette: &theme::Palette, state: &LabelsStat
         egui::StrokeKind::Inside,
     );
 
-    let inner = rect.shrink(14.0);
-    let heading = state.heading.trim();
-    let heading = if heading.is_empty() {
-        "Наименование"
-    } else {
-        heading
-    };
-    let mut rows: Vec<String> = Vec::new();
-    if !state.production_date.trim().is_empty() {
-        rows.push(format!("Дата: {}", state.production_date.trim()));
+    let inner = rect.shrink(10.0);
+    let px_per_mm = inner.height() / h_mm;
+    let to_px = |pt: f32| (pt * 0.3528 * px_per_mm).clamp(6.0, 34.0);
+    let heading = data.heading.trim();
+    let mut rows: Vec<(String, f32, bool)> = Vec::new();
+    if !heading.is_empty() {
+        rows.push((heading.to_string(), data.font_heading, true));
     }
-    if !state.expiry.trim().is_empty() {
-        rows.push(format!("Годен до: {}", state.expiry.trim()));
+    if !data.price.trim().is_empty() {
+        rows.push((
+            format!("Цена/EAN: {}", data.price.trim()),
+            data.font_price,
+            false,
+        ));
     }
-    if !state.batch.trim().is_empty() {
-        rows.push(format!("Партия: {}", state.batch.trim()));
+    if !data.date.trim().is_empty() {
+        rows.push((
+            format!("Дата производства: {}", data.date.trim()),
+            data.font_date,
+            false,
+        ));
     }
-    if !state.price.trim().is_empty() {
-        rows.push(format!("Цена: {}", state.price.trim()));
+    if !data.expiry.trim().is_empty() {
+        rows.push((
+            format!("Годен до: {}", data.expiry.trim()),
+            data.font_expiry,
+            false,
+        ));
     }
-    if rows.is_empty() {
-        rows.push("Дата · Партия · Цена".to_string());
+    if !data.batch.trim().is_empty() {
+        rows.push((
+            format!("Партия: {}", data.batch.trim()),
+            data.font_batch,
+            false,
+        ));
     }
 
-    let dmsize = 62.0;
+    let dm_size = (inner.width() * 0.34).min(inner.height() * 0.42).max(28.0);
+    let dm_x = match data.code_pos {
+        CodePos::Left => inner.left(),
+        CodePos::Right => inner.right() - dm_size,
+        CodePos::Center => inner.left() + (inner.width() - dm_size) / 2.0,
+    };
     let dm_rect = egui::Rect::from_min_size(
-        egui::pos2(inner.right() - dmsize, inner.bottom() - dmsize),
-        egui::vec2(dmsize, dmsize),
+        egui::pos2(dm_x, inner.bottom() - dm_size),
+        egui::vec2(dm_size, dm_size),
     );
-    let cell = dmsize / 8.0;
-    for row in 0..8 {
-        for col in 0..8 {
-            if (row + col) % 3 != 0 {
-                let cell_rect = egui::Rect::from_min_size(
-                    egui::pos2(
-                        dm_rect.left() + col as f32 * cell,
-                        dm_rect.top() + row as f32 * cell,
-                    ),
-                    egui::vec2(cell, cell),
-                );
-                ui.painter()
-                    .rect_filled(cell_rect, egui::CornerRadius::ZERO, ink);
+    let cell = dm_size / 8.0;
+    if let Some(texture) = dm {
+        ui.painter().image(
+            texture.id(),
+            dm_rect,
+            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+            egui::Color32::WHITE,
+        );
+    } else {
+        for row in 0..8 {
+            for col in 0..8 {
+                if (row + col) % 3 != 0 {
+                    let cell_rect = egui::Rect::from_min_size(
+                        egui::pos2(
+                            dm_rect.left() + col as f32 * cell,
+                            dm_rect.top() + row as f32 * cell,
+                        ),
+                        egui::vec2(cell, cell),
+                    );
+                    ui.painter()
+                        .rect_filled(cell_rect, egui::CornerRadius::ZERO, ink);
+                }
             }
         }
     }
 
     let painter = ui.painter();
-    painter.text(
-        egui::pos2(inner.left(), inner.top()),
-        egui::Align2::LEFT_TOP,
-        heading,
-        egui::FontId::proportional(13.0),
-        ink,
-    );
-    let mut y = inner.top() + 22.0;
-    for row in rows {
+    let text_right = dm_rect.left() - 6.0;
+    let mut y = inner.top();
+    for (row, pt, bold) in rows {
+        let px = to_px(pt);
+        if y + px > inner.bottom() {
+            break;
+        }
+        let clipped = clip_text(&row, (text_right - inner.left()) / (px * 0.55));
         painter.text(
             egui::pos2(inner.left(), y),
             egui::Align2::LEFT_TOP,
-            row,
-            egui::FontId::proportional(11.0),
-            ink,
+            clipped,
+            egui::FontId::proportional(px),
+            if bold { ink } else { ink.gamma_multiply(0.9) },
         );
-        y += 16.0;
+        y += px * 1.25;
     }
-    if state.show_code
-        && let Some(code) = state.codes.first()
+    if data.show_code
+        && let Some(code) = data.code.as_deref()
     {
-        let short: String = code.chars().take(28).collect();
+        let short: String = code.replace('\u{1d}', "/").chars().take(34).collect();
         painter.text(
-            egui::pos2(inner.left(), inner.bottom() - 10.0),
+            egui::pos2(inner.left(), inner.bottom()),
             egui::Align2::LEFT_BOTTOM,
             short,
-            egui::FontId::monospace(9.0),
+            egui::FontId::monospace(to_px(data.font_code)),
             ink,
         );
     }
+}
 
-    ui.add_space(6.0);
-    ui.label(
-        egui::RichText::new(format!("Кодов в файле: {}", state.codes.len()))
-            .small()
-            .color(palette.muted),
-    );
+impl LabelsState {
+    fn preview(&self) -> PreviewData {
+        PreviewData {
+            size: self.size.clone(),
+            heading: String::new(),
+            price: String::new(),
+            date: if self.show_date {
+                self.production_date.clone()
+            } else {
+                String::new()
+            },
+            expiry: if self.show_expiry {
+                self.expiry.clone()
+            } else {
+                String::new()
+            },
+            batch: if self.show_batch {
+                self.batch.clone()
+            } else {
+                String::new()
+            },
+            code: self.codes.first().cloned(),
+            show_code: self.show_code,
+            code_pos: self.code_pos,
+            font_heading: 6.0,
+            font_price: 6.0,
+            font_date: self.font_date,
+            font_expiry: self.font_expiry,
+            font_batch: self.font_batch,
+            font_code: self.font_pt,
+        }
+    }
+}
+
+impl SingleState {
+    fn preview(&self) -> PreviewData {
+        PreviewData {
+            size: self.size.clone(),
+            heading: self.heading.clone(),
+            price: self.price.clone(),
+            date: self.production_date.clone(),
+            expiry: self.expiry.clone(),
+            batch: self.batch.clone(),
+            code: if self.code.trim().is_empty() {
+                None
+            } else {
+                Some(self.code.clone())
+            },
+            show_code: self.show_code,
+            code_pos: CodePos::Center,
+            font_heading: 6.0,
+            font_price: 6.0,
+            font_date: 6.0,
+            font_expiry: 6.0,
+            font_batch: 6.0,
+            font_code: 6.0,
+        }
+    }
+}
+
+impl QuickState {
+    fn preview(&self) -> PreviewData {
+        PreviewData {
+            size: self.size.clone(),
+            heading: self.heading.clone(),
+            price: String::new(),
+            date: self.production_date.clone(),
+            expiry: self.expiry.clone(),
+            batch: self.batch.clone(),
+            code: self
+                .text
+                .lines()
+                .map(str::trim)
+                .find(|line| !line.is_empty())
+                .map(str::to_string),
+            show_code: self.show_code,
+            code_pos: CodePos::Center,
+            font_heading: 6.0,
+            font_price: 6.0,
+            font_date: 6.0,
+            font_expiry: 6.0,
+            font_batch: 6.0,
+            font_code: 6.0,
+        }
+    }
 }
 
 fn nav_item(
@@ -1592,7 +2290,7 @@ mod tests {
             let mut clicked = false;
             let _ = ctx.run(input, |ctx| {
                 egui::SidePanel::left("nav")
-                    .exact_width(204.0)
+                    .exact_width((ctx.screen_rect().width() * 0.16).clamp(170.0, 230.0))
                     .show(ctx, |ui| {
                         ui.add_space(2.0);
                         let (hit, rect) =
@@ -1697,8 +2395,6 @@ mod tests {
     fn label_template_round_trip() {
         let template = LabelTemplate {
             size: "30 × 20".to_string(),
-            heading: "Молоко 3,2%".to_string(),
-            price: "89.90".to_string(),
             production_date: "01.12.2026".to_string(),
             expiry: "10.12.2026".to_string(),
             batch: "42".to_string(),
@@ -1707,8 +2403,6 @@ mod tests {
         let text = serde_json::to_string(&template).expect("json");
         let parsed: LabelTemplate = serde_json::from_str(&text).expect("разбор");
         assert_eq!(parsed.size, template.size);
-        assert_eq!(parsed.heading, template.heading);
-        assert_eq!(parsed.price, template.price);
         assert_eq!(parsed.production_date, template.production_date);
         assert_eq!(parsed.expiry, template.expiry);
         assert_eq!(parsed.batch, template.batch);

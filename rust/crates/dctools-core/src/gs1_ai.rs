@@ -81,6 +81,35 @@ pub fn split_ais(full_code: &str) -> Option<Vec<(String, String)>> {
     if parts.is_empty() { None } else { Some(parts) }
 }
 
+fn ai_label(ai: &str) -> &'static str {
+    match ai {
+        "01" => "GTIN",
+        "00" => "SSCC",
+        "10" => "Партия",
+        "21" => "Серия",
+        "11" => "Дата произв.",
+        "13" => "Упаковано",
+        "15" => "Годен до",
+        "17" => "Годен до",
+        "91" => "Ключ",
+        "92" => "Подпись",
+        _ => "AI",
+    }
+}
+
+/// Краткое описание кода по AI для подписи под этикеткой.
+#[must_use]
+pub fn describe_ais(full_code: &str) -> String {
+    let Some(parts) = split_ais(full_code) else {
+        return full_code.replace('\u{1d}', " / ");
+    };
+    parts
+        .iter()
+        .map(|(ai, value)| format!("{} {}:", ai_label(ai), value))
+        .collect::<Vec<_>>()
+        .join("  ")
+}
+
 /// Данные для Zint: `[01]GTIN[21]SER[91]KEY[92]SIG`.
 ///
 /// Набор AI берётся из кода как есть — неизвестные (например 93) сохраняются.
@@ -194,6 +223,15 @@ pub fn zint_from_short(short_code: &str) -> String {
         .and_then(|p| p.strip_prefix("91"))
         .unwrap_or("");
     format!("[01]{gtin}[21]{serial}[91]{key91}")
+}
+
+#[test]
+fn describe_ais_readable() {
+    let code = format!("0108803348035718{GS}21ABC123{GS}91KEY{GS}92SIG");
+    let text = describe_ais(&code);
+    assert!(text.contains("GTIN 08803348035718"), "{text}");
+    assert!(text.contains("Серия ABC123"), "{text}");
+    assert!(text.contains("Ключ KEY"), "{text}");
 }
 
 #[cfg(test)]

@@ -11,6 +11,6 @@ pub mod zint;
 
 pub use grid::{ALL_LABEL_SIZES, Grid, GridError, LabelSize, dm_scale_for};
 pub use pdf::{LabelsPdfError, generate_codes_pdf};
-pub use sheet::{LabelItem, SheetError, SheetOptions, generate_sheet_pdf};
+pub use sheet::{CodePos, LabelItem, SheetError, SheetOptions, generate_sheet_pdf};
 pub use xlsx::{EscapeMode, XlsxError, write_codes_xlsx};
 pub use zint::{Zint, ZintError};
