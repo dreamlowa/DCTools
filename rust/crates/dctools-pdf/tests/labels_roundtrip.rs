@@ -104,9 +104,10 @@ fn labels_and_sheet_pdfs_decode_back() {
         &expected,
     );
 
-    // 3. Этикетка 15×15: полный код не помещается — генерация отклоняется.
+    // 3. Этикетка 15×15: полный код печатается полностью (рекомендация — 20×20),
+    // «/» из выгрузки ЧЗ становятся настоящими GS и в код не попадают.
     let small_items = vec![LabelItem {
-        code: code("08803348035718", "ABC123"),
+        code: "010880334803571821ABC123/91KEY/92SIG".to_string(),
         ..Default::default()
     }];
     let small_sheet = dir.join("sheet-15.pdf");
@@ -115,9 +116,21 @@ fn labels_and_sheet_pdfs_decode_back() {
         label_h_mm: 15.0,
         ..Default::default()
     };
-    let err = generate_sheet_pdf(&zint, &small_items, &small_sheet, &small_options)
-        .expect_err("полный код на 15×15 должен отклоняться");
-    assert!(err.to_string().contains("AI 92"), "{err}");
+    generate_sheet_pdf(&zint, &small_items, &small_sheet, &small_options).expect("PDF 15×15");
+    let decoded_small: Vec<String> = decode_pdf_codes(pdfium, &small_sheet, 600)
+        .expect("распознавание 15×15")
+        .into_iter()
+        .flat_map(|page| page.codes)
+        .collect();
+    let expected_full = "010880334803571821ABC123\u{1d}91KEY\u{1d}92SIG";
+    assert!(
+        decoded_small.iter().any(|got| got == expected_full),
+        "полный код не распознан: {decoded_small:?}"
+    );
+    assert!(
+        decoded_small.iter().all(|got| !got.contains('/')),
+        "в коде остался слэш: {decoded_small:?}"
+    );
 
     // 4. Этикетка 15×15 с укороченным кодом ЧЗ (AI 93): печатается и читается.
     let short_code = "010880334803571821ABC123\u{1d}93XYZ".to_string();

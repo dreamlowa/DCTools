@@ -846,7 +846,7 @@ impl DctoolsApp {
             self.labels.dm_cache.len()
         ));
         let zint = Zint::new(zint_path);
-        let data = zint_data_for_label(code, width_mm, height_mm).ok()?;
+        let data = zint_data_for_label(code, width_mm, height_mm);
         zint.render_datamatrix(&data, &temp, dctools_labels::dm_scale_for(width_mm))
             .ok()?;
         let image = image::open(&temp).ok()?.to_rgba8();
@@ -1150,7 +1150,7 @@ impl DctoolsApp {
             .map(|code| {
                 let mut lines = base.clone();
                 if self.quick.show_code {
-                    lines.push(code.replace('\u{1d}', "/"));
+                    lines.push(code.replace('\u{1d}', ""));
                 }
                 PageCode {
                     code: code.clone(),
@@ -2711,7 +2711,7 @@ impl DctoolsApp {
             if label_w.min(label_h) < dctools_core::FULL_CODE_MIN_SIDE_MM {
                 ui.label(
                     egui::RichText::new(
-                        "Меньше 20×20 мм печатается только укороченный код «Честного знака» (AI 93): полный код туда не помещается, а из полного укороченный не получается.",
+                        "Для полного кода (с AI 92) рекомендуемый размер этикетки — от 20×20 мм: меньше может не считаться сканером.",
                     )
                     .small(),
                 );
@@ -3175,7 +3175,7 @@ impl DctoolsApp {
 
         ui.add_space(8.0);
         for code in self.scanner.codes.iter().rev() {
-            ui.label(code.replace('\u{1d}', "/"));
+            ui.label(code.replace('\u{1d}', ""));
         }
 
         ui.add_space(8.0);
@@ -3833,7 +3833,7 @@ fn label_preview(
     if data.show_code
         && let Some(code) = data.code.as_deref()
     {
-        let short: String = code.replace('\u{1d}', "/").chars().take(34).collect();
+        let short: String = code.replace('\u{1d}', "").chars().take(34).collect();
         let code_pt = if data.font_code <= 0.0 {
             dctools_labels::auto_font_pt(text_w_mm, short.chars().count())
         } else {

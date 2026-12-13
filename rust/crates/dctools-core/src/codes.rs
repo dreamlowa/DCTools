@@ -3,7 +3,7 @@
 //! Порт `converter.parse_csv_codes`, `validate_code_structure`, `validate_codes`.
 
 use crate::gs1::check_digit;
-use crate::gs1_ai::GS;
+use crate::gs1_ai::{GS, normalize_separators};
 
 /// Достаёт полные коды маркировки: одна строка — один код.
 ///
@@ -21,6 +21,7 @@ pub fn parse_csv_codes(csv_text: &str) -> Vec<String> {
                 cell = cell[1..cell.len() - 1].to_string();
             }
             let cell = cell.replace("\\x1d", &GS.to_string());
+            let cell = normalize_separators(&cell);
             if cell.trim().is_empty() {
                 None
             } else {
@@ -220,5 +221,12 @@ mod tests {
         assert!(reports[1].is_duplicate);
         assert_eq!(reports[1].problems[0], "дубликат кода");
         assert_eq!(reports[1].index, 2);
+    }
+
+    #[test]
+    fn csv_slashes_become_gs() {
+        let codes = parse_csv_codes("010463005606435821ABC/91KEY\n");
+        assert_eq!(codes.len(), 1);
+        assert_eq!(codes[0], format!("010463005606435821ABC{GS}91KEY"));
     }
 }

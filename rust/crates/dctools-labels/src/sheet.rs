@@ -150,12 +150,7 @@ pub fn generate_sheet_pdf(
 
     let result = (|| {
         for (index, item) in items.iter().enumerate() {
-            let data = zint_data_for_label(&item.code, label.width_mm, label.height_mm).map_err(
-                |err| {
-                    let head: String = item.code.chars().take(24).collect();
-                    SheetError::Code(format!("{err}: код «{head}…»"))
-                },
-            )?;
+            let data = zint_data_for_label(&item.code, label.width_mm, label.height_mm);
 
             let (page_index, layer_index) = if index == 0 {
                 (first_page, first_layer)
@@ -262,7 +257,7 @@ pub fn generate_sheet_pdf(
                     }
                 }
                 if options.show_code {
-                    for line in wrap(&item.code.replace('\u{1d}', "/"), text_w) {
+                    for line in wrap(&item.code.replace('\u{1d}', ""), text_w) {
                         raw_lines.push((line, options.bold_code, options.font_pt));
                     }
                 }
