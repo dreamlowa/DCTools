@@ -59,6 +59,30 @@ pub fn write_rows(rows: &[Vec<String>]) -> Result<Vec<u8>, ConvertError> {
         .map_err(|err| ConvertError::Xlsx(err.to_string()))
 }
 
+/// Собирает XLSX из нескольких листов: `(название, строки)`.
+pub fn write_sheets(sheets: &[(String, Vec<Vec<String>>)]) -> Result<Vec<u8>, ConvertError> {
+    let mut workbook = Workbook::new();
+    for (name, rows) in sheets {
+        let sheet = workbook.add_worksheet();
+        sheet
+            .set_name(name)
+            .map_err(|err| ConvertError::Xlsx(err.to_string()))?;
+        for (row_index, row) in rows.iter().enumerate() {
+            for (column_index, value) in row.iter().enumerate() {
+                if value.is_empty() {
+                    continue;
+                }
+                sheet
+                    .write_string(row_index as u32, column_index as u16, value)
+                    .map_err(|err| ConvertError::Xlsx(err.to_string()))?;
+            }
+        }
+    }
+    workbook
+        .save_to_buffer()
+        .map_err(|err| ConvertError::Xlsx(err.to_string()))
+}
+
 /// Строки → текст с табуляцией между ячейками.
 #[must_use]
 pub fn rows_to_text(rows: &[Vec<String>]) -> String {

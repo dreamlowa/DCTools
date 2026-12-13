@@ -44,7 +44,7 @@ fn extracts_text_layer() {
         doc.save(&mut std::io::BufWriter::new(file)).expect("PDF");
     }
 
-    let text = extract_text(&pdfium, &pdf).expect("текст");
+    let text = extract_text(pdfium, &pdf).expect("текст");
     assert!(
         text.contains("DCTools text layer"),
         "нет текста в PDF, получено: {text:?}"

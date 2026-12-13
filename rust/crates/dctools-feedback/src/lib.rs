@@ -5,4 +5,6 @@
 
 pub mod max;
 
-pub use max::{MAX_ATTACHMENTS, TEXT_LIMIT, attachment_kind, build_report, validate_attachments};
+pub use max::{
+    MAX_ATTACHMENTS, MaxClient, TEXT_LIMIT, attachment_kind, build_report, validate_attachments,
+};

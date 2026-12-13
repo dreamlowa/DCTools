@@ -9,6 +9,9 @@ use std::path::Path;
 
 use pdfium_render::prelude::Pdfium;
 
+/// Запись строк таблицы в XLSX (используется отчётами приложения).
+pub use xlsx::{write_rows, write_sheets};
+
 /// Форматы, между которыми конвертирует приложение.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {

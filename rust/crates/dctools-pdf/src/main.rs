@@ -57,7 +57,7 @@ fn main() -> ExitCode {
         }
     };
 
-    let pages = match decode_pdf_codes(&pdfium, PathBuf::from(&file).as_path(), dpi) {
+    let pages = match decode_pdf_codes(pdfium, PathBuf::from(&file).as_path(), dpi) {
         Ok(pages) => pages,
         Err(err) => {
             eprintln!("{err}");

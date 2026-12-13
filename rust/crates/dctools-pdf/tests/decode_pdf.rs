@@ -46,7 +46,7 @@ fn decodes_datamatrix_codes_from_pdf() {
         "фикстура должна существовать: {fixture:?}"
     );
 
-    let pages = decode_pdf_codes(&pdfium, &fixture, 300).expect("PDF читается");
+    let pages = decode_pdf_codes(pdfium, &fixture, 300).expect("PDF читается");
 
     let total: usize = pages.iter().map(|p| p.codes.len()).sum();
     assert_eq!(total, 3, "на PDF три DataMatrix-кода, страницы: {pages:?}");

@@ -5,6 +5,7 @@
 //! дубликаты внутри страницы отбрасываются.
 
 use std::path::Path;
+use std::sync::OnceLock;
 
 use pdfium_render::prelude::*;
 use rxing::BarcodeFormat;
@@ -29,11 +30,22 @@ pub struct PageCodes {
     pub codes: Vec<String>,
 }
 
+/// Единый на процесс pdfium: крейт запрещает повторную инициализацию.
+static PDFIUM: OnceLock<Result<Pdfium, String>> = OnceLock::new();
+
 /// Подключает pdfium из явного пути (обычно `pdfium.dll` рядом с exe).
-pub fn bind_pdfium(library: &Path) -> Result<Pdfium, PdfCodesError> {
-    let bindings =
-        Pdfium::bind_to_library(library).map_err(|err| PdfCodesError::Pdfium(err.to_string()))?;
-    Ok(Pdfium::new(bindings))
+///
+/// Биндинг создаётся один раз и затем переиспользуется: повторный
+/// `Pdfium::bind_to_library` вернул бы `PdfiumLibraryBindingsAlreadyInitialized`.
+pub fn bind_pdfium(library: &Path) -> Result<&'static Pdfium, PdfCodesError> {
+    PDFIUM
+        .get_or_init(|| {
+            Pdfium::bind_to_library(library)
+                .map(Pdfium::new)
+                .map_err(|err| err.to_string())
+        })
+        .as_ref()
+        .map_err(|err| PdfCodesError::Pdfium(err.clone()))
 }
 
 /// Распознаёт коды на всех страницах PDF.
@@ -44,6 +56,9 @@ pub fn decode_pdf_codes(
     path: &Path,
     dpi: u32,
 ) -> Result<Vec<PageCodes>, PdfCodesError> {
+    let _guard = crate::PDFIUM_LOCK
+        .lock()
+        .unwrap_or_else(|err| err.into_inner());
     let document = pdfium
         .load_pdf_from_file(path, None)
         .map_err(|err| PdfCodesError::Pdf(err.to_string()))?;

@@ -8,7 +8,9 @@
 
 use std::path::{Path, PathBuf};
 
-use dctools_labels::{LabelItem, SheetOptions, Zint, generate_codes_pdf, generate_sheet_pdf};
+use dctools_labels::{
+    LabelItem, PageCode, SheetOptions, Zint, generate_codes_pdf, generate_sheet_pdf,
+};
 use dctools_pdf::recognize::{bind_pdfium, decode_pdf_codes};
 
 fn pdfium_library() -> Option<PathBuf> {
@@ -64,10 +66,17 @@ fn labels_and_sheet_pdfs_decode_back() {
         code("00012345600012", "XYZ789"),
     ];
     let per_page = dir.join("labels.pdf");
-    let pages = generate_codes_pdf(&zint, &codes, &per_page, true, 4).expect("PDF");
+    let page_codes: Vec<PageCode> = codes
+        .iter()
+        .map(|code| PageCode {
+            code: code.clone(),
+            lines: Vec::new(),
+        })
+        .collect();
+    let pages = generate_codes_pdf(&zint, &page_codes, &per_page).expect("PDF");
     assert_eq!(pages, codes.len());
     assert_all_decoded(
-        decode_pdf_codes(&pdfium, &per_page, 300).expect("распознавание"),
+        decode_pdf_codes(pdfium, &per_page, 300).expect("распознавание"),
         &codes,
     );
 
@@ -85,10 +94,48 @@ fn labels_and_sheet_pdfs_decode_back() {
     let sheet = dir.join("sheet.pdf");
     let sheet_pages =
         generate_sheet_pdf(&zint, &items, &sheet, &SheetOptions::default()).expect("PDF листа");
-    assert_eq!(sheet_pages, 2, "18 этикеток на лист, 20 штук — 2 страницы");
+    assert_eq!(
+        sheet_pages,
+        items.len(),
+        "по одной этикетке на страницу размером с этикетку"
+    );
     assert_all_decoded(
-        decode_pdf_codes(&pdfium, &sheet, 300).expect("распознавание листа"),
+        decode_pdf_codes(pdfium, &sheet, 300).expect("распознавание листа"),
         &expected,
+    );
+
+    // 3. Этикетка 15×15: полный код не помещается — генерация отклоняется.
+    let small_items = vec![LabelItem {
+        code: code("08803348035718", "ABC123"),
+        ..Default::default()
+    }];
+    let small_sheet = dir.join("sheet-15.pdf");
+    let small_options = SheetOptions {
+        label_w_mm: 15.0,
+        label_h_mm: 15.0,
+        ..Default::default()
+    };
+    let err = generate_sheet_pdf(&zint, &small_items, &small_sheet, &small_options)
+        .expect_err("полный код на 15×15 должен отклоняться");
+    assert!(err.to_string().contains("AI 92"), "{err}");
+
+    // 4. Этикетка 15×15 с укороченным кодом ЧЗ (AI 93): печатается и читается.
+    let short_code = "010880334803571821ABC123\u{1d}93XYZ".to_string();
+    let short_items = vec![LabelItem {
+        code: short_code.clone(),
+        ..Default::default()
+    }];
+    let short_sheet = dir.join("sheet-15-short.pdf");
+    generate_sheet_pdf(&zint, &short_items, &short_sheet, &small_options)
+        .expect("PDF 15×15 с укороченным кодом");
+    let decoded_short: Vec<String> = decode_pdf_codes(pdfium, &short_sheet, 600)
+        .expect("распознавание 15×15")
+        .into_iter()
+        .flat_map(|page| page.codes)
+        .collect();
+    assert!(
+        decoded_short.iter().any(|got| got == &short_code),
+        "укороченный код не распознан: {decoded_short:?}"
     );
 
     let _ = std::fs::remove_dir_all(&dir);

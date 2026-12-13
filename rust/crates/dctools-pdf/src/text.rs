@@ -18,6 +18,9 @@ pub enum PdfTextError {
 
 /// Возвращает текст всех страниц, разделяя страницы переводом строки.
 pub fn extract_text(pdfium: &Pdfium, path: &Path) -> Result<String, PdfTextError> {
+    let _guard = crate::PDFIUM_LOCK
+        .lock()
+        .unwrap_or_else(|err| err.into_inner());
     let document = pdfium
         .load_pdf_from_file(path, None)
         .map_err(|err: PdfiumError| PdfTextError::Open(err.to_string()))?;

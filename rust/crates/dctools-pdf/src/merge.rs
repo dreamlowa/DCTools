@@ -49,6 +49,9 @@ pub fn merge_pdf_pages(
     target: &Path,
     add_bookmarks: bool,
 ) -> Result<MergeResult, MergeError> {
+    let _guard = crate::PDFIUM_LOCK
+        .lock()
+        .unwrap_or_else(|err| err.into_inner());
     let mut document = pdfium
         .create_new_pdf()
         .map_err(|err| MergeError::Pdfium(err.to_string()))?;

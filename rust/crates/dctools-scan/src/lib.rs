@@ -8,6 +8,9 @@ use std::time::Duration;
 
 use thiserror::Error;
 
+mod diagnostics;
+
+pub use diagnostics::collect_diagnostic;
 pub use serialport::SerialPortInfo;
 
 /// Порт по умолчанию, как в Python-версии.

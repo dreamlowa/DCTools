@@ -146,6 +146,38 @@ pub fn validate_date_today(
     validate_date(text, format, allow_future, Local::now().date_naive())
 }
 
+/// Парсит дату (`ДД.ММ.ГГГГ`, `ДД.ММ.ГГ`, `ММ.ГГГГ`, `ММ.ГГ`) в `NaiveDate`
+/// для сравнения дат между собой (например «годен до >= даты производства»).
+/// Двузначный год трактуется как 20xx.
+pub fn parse_date(text: &str, format: DateFormat) -> Option<NaiveDate> {
+    let text = text.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let parts: Vec<&str> = text.split('.').collect();
+    let (day, month, year) = match (format.has_day(), parts.len()) {
+        (true, 3) => (
+            parse_i64(parts[0]).ok()?,
+            parse_i64(parts[1]).ok()?,
+            parse_i64(parts[2]).ok()?,
+        ),
+        (false, 2) => (1, parse_i64(parts[0]).ok()?, parse_i64(parts[1]).ok()?),
+        _ => return None,
+    };
+    if !(1..=12).contains(&month) || day < 1 {
+        return None;
+    }
+    let calendar_year = if format.has_full_year() {
+        year
+    } else {
+        2000 + year
+    };
+    let year_i = i32::try_from(calendar_year).ok()?;
+    let month_u = u32::try_from(month).ok()?;
+    let day_u = u32::try_from(day).ok()?;
+    NaiveDate::from_ymd_opt(year_i, month_u, day_u)
+}
+
 /// Приводит дату к выбранному формату. Пустая строка остаётся пустой.
 pub fn normalize_date(raw: &str, format: DateFormat) -> Result<String, DateProblem> {
     let raw = raw.trim();
@@ -297,5 +329,28 @@ mod tests {
             "03.2027"
         );
         assert!(normalize_date("не дата", DateFormat::MonthYear).is_err());
+    }
+
+    #[test]
+    fn parse_date_variants() {
+        assert_eq!(
+            parse_date("01.05.2026", DateFormat::DayMonthYear),
+            NaiveDate::from_ymd_opt(2026, 5, 1)
+        );
+        assert_eq!(
+            parse_date("01.05.26", DateFormat::DayMonthYearShort),
+            NaiveDate::from_ymd_opt(2026, 5, 1)
+        );
+        assert_eq!(
+            parse_date("05.2026", DateFormat::MonthYear),
+            NaiveDate::from_ymd_opt(2026, 5, 1)
+        );
+        assert_eq!(
+            parse_date("05.26", DateFormat::MonthYearShort),
+            NaiveDate::from_ymd_opt(2026, 5, 1)
+        );
+        assert_eq!(parse_date("", DateFormat::MonthYear), None);
+        assert_eq!(parse_date("13.2026", DateFormat::MonthYear), None);
+        assert_eq!(parse_date("не дата", DateFormat::MonthYear), None);
     }
 }

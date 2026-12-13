@@ -15,6 +15,10 @@ pub struct Settings {
     pub dpi: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skin: Option<String>,
+    #[serde(default)]
+    pub auto_theme: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recent_files: Vec<String>,
 }
 
 /// Значения, которые берём из общего конфига Python-версии.
@@ -142,6 +146,8 @@ mod tests {
             label_size: Some("15 × 15".to_string()),
             dpi: Some(400),
             skin: Some("aurora".to_string()),
+            auto_theme: true,
+            recent_files: vec![r"C:\Users\me\Downloads\codes.csv".to_string()],
         };
         settings.save(&path).expect("сохранение");
         assert_eq!(Settings::load(&path), settings);
@@ -206,6 +212,8 @@ mod tests {
             label_size: None,
             dpi: Some(300),
             skin: None,
+            auto_theme: false,
+            recent_files: Vec::new(),
         }
         .save(&rust)
         .expect("файл");

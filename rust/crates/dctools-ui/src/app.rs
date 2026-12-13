@@ -1,22 +1,26 @@
 //! Экраны приложения: этикетки DataMatrix и PDF → CSV.
 
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use dctools_core::{
-    DateFormat, Separator, describe_ais, normalize_date, parse_csv_codes, split_zint_compatible,
-    to_zint_data, validate_date_today, write_codes_csv,
+    DateFormat, Separator, describe_ais, normalize_date, parse_csv_codes, parse_date,
+    split_zint_compatible, validate_date_today, write_codes_csv, zint_data_for_label,
 };
-use dctools_labels::{CodePos, LabelItem, SheetOptions, Zint, generate_sheet_pdf};
+use dctools_labels::{
+    CodePos, LabelItem, PageCode, SheetOptions, Zint, generate_codes_pdf, generate_sheet_pdf,
+};
 use dctools_pdf::merge::merge_pdf_files;
 use dctools_pdf::recognize::{bind_pdfium, decode_pdf_codes};
 use eframe::egui;
+
+use chrono::Datelike;
 
 use crate::paths::{downloads_dir, pdfium_library, unique_path, zint_exe};
 use crate::settings::{Settings, settings_path, shared_config_path};
 use crate::theme::{self, Skin};
 
-const SIZES: &[&str] = &["30 × 20", "25 × 25", "20 × 20", "15 × 15"];
+const SIZES: &[&str] = &["15 × 15", "20 × 20", "25 × 25", "30 × 20"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
@@ -31,15 +35,29 @@ enum Tab {
 }
 
 /// Действие из верхнего меню — применяется после отрисовки панелей.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 enum MenuAction {
     OpenCsv,
     OpenOutputFolder,
     GoTo(Tab),
     SetSkin(Skin),
+    ToggleAutoTheme,
     ScannerConnect,
     ScannerStop,
     ClearScanned,
+    ScannerDiag,
+    MergeCsv,
+    PrintReport,
+    Dashboard,
+    WatchStart,
+    WatchStop,
+    ExportSettings,
+    ImportSettings,
+    OpenRecent(String),
+    ClearRecent,
+    Feedback,
+    FeedbackSuggestion,
+    CheckUpdates,
     About,
     Quit,
 }
@@ -68,6 +86,13 @@ struct LabelsState {
     show_batch: bool,
     prod_format: DateFormat,
     exp_format: DateFormat,
+    prod_date_error: String,
+    exp_date_error: String,
+    /// Залипающий алерт даты: держится, пока поле не начали исправлять.
+    date_alert_active: bool,
+    /// Пользователь менял формат даты в комбо: зелёное «Исправлено!»
+    /// показывается только после смены формата + корректной даты.
+    date_format_changed: bool,
     code_pos: CodePos,
     dm_cache: HashMap<String, egui::TextureHandle>,
 }
@@ -79,16 +104,16 @@ impl Default for LabelsState {
             codes: Vec::new(),
             source_name: String::new(),
             last_pdf: None,
-            size: "30 × 20".to_string(),
+            size: "15 × 15".to_string(),
             production_date: String::new(),
             expiry: String::new(),
             batch: String::new(),
             output_dir: downloads_dir(),
             show_code: true,
-            font_pt: 6.0,
-            font_date: 6.0,
-            font_expiry: 6.0,
-            font_batch: 6.0,
+            font_pt: 0.0,
+            font_date: 0.0,
+            font_expiry: 0.0,
+            font_batch: 0.0,
             bold_date: false,
             bold_expiry: false,
             bold_batch: false,
@@ -98,6 +123,10 @@ impl Default for LabelsState {
             show_batch: true,
             prod_format: DateFormat::MonthYear,
             exp_format: DateFormat::MonthYear,
+            prod_date_error: String::new(),
+            exp_date_error: String::new(),
+            date_alert_active: false,
+            date_format_changed: false,
             code_pos: CodePos::Center,
             dm_cache: HashMap::new(),
         }
@@ -140,7 +169,7 @@ impl Default for SingleState {
     fn default() -> Self {
         Self {
             code: String::new(),
-            size: "30 × 20".to_string(),
+            size: "15 × 15".to_string(),
             heading: String::new(),
             price: String::new(),
             production_date: String::new(),
@@ -156,7 +185,7 @@ impl Default for QuickState {
     fn default() -> Self {
         Self {
             text: String::new(),
-            size: "30 × 20".to_string(),
+            size: "15 × 15".to_string(),
             heading: String::new(),
             production_date: String::new(),
             expiry: String::new(),
@@ -200,6 +229,15 @@ struct PdfState {
     output_dir: PathBuf,
 }
 
+/// Фоновый автомониторинг папки: новые PDF → CSV.
+#[derive(Default)]
+struct WatchState {
+    folder: Option<PathBuf>,
+    stop: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    handle: Option<std::thread::JoinHandle<()>>,
+    receiver: Option<std::sync::mpsc::Receiver<String>>,
+}
+
 struct MergeState {
     files: Vec<PathBuf>,
     output_dir: PathBuf,
@@ -240,6 +278,16 @@ impl Default for PdfState {
     }
 }
 
+/// Данные отчёта о печати за день.
+struct PrintReportData {
+    day: String,
+    total_dm: usize,
+    total_auto: usize,
+    total_ean: usize,
+    grand: usize,
+    rows: Vec<(String, String)>,
+}
+
 pub struct DctoolsApp {
     tab: Tab,
     labels: LabelsState,
@@ -254,6 +302,20 @@ pub struct DctoolsApp {
     is_error: bool,
     skin: Skin,
     show_about: bool,
+    show_feedback: bool,
+    feedback_topic: String,
+    feedback_desc: String,
+    feedback_contact: String,
+    feedback_attachments: Vec<PathBuf>,
+    show_updates: bool,
+    show_print_report: bool,
+    print_report: Option<PrintReportData>,
+    auto_theme: bool,
+    last_auto_theme_check: std::time::Instant,
+    show_scanner_diag: bool,
+    scanner_diag_text: Option<String>,
+    watch: WatchState,
+    recent_files: Vec<String>,
 }
 
 impl DctoolsApp {
@@ -288,7 +350,7 @@ impl DctoolsApp {
         if let Some(dpi) = saved.dpi {
             pdf.dpi = dpi;
         }
-        Self {
+        let mut app = Self {
             tab: Tab::Labels,
             labels,
             single,
@@ -302,7 +364,25 @@ impl DctoolsApp {
             is_error: false,
             skin,
             show_about: false,
+            show_feedback: false,
+            feedback_topic: "Ошибка".to_string(),
+            feedback_desc: String::new(),
+            feedback_contact: String::new(),
+            feedback_attachments: Vec::new(),
+            show_updates: false,
+            show_print_report: false,
+            print_report: None,
+            auto_theme: saved.auto_theme,
+            last_auto_theme_check: std::time::Instant::now(),
+            show_scanner_diag: false,
+            scanner_diag_text: None,
+            watch: WatchState::default(),
+            recent_files: saved.recent_files,
+        };
+        if app.auto_theme {
+            app.apply_auto_theme(&cc.egui_ctx);
         }
+        app
     }
 
     fn current_settings(&self) -> Settings {
@@ -311,16 +391,120 @@ impl DctoolsApp {
             label_size: Some(self.labels.size.clone()),
             dpi: Some(self.pdf.dpi),
             skin: Some(self.skin.key().to_string()),
+            auto_theme: self.auto_theme,
+            recent_files: self.recent_files.clone(),
         }
+    }
+
+    /// Добавляет путь в начало списка недавних (без дублей), максимум 15.
+    fn add_recent_file(&mut self, path: &std::path::Path) {
+        let value = path.display().to_string();
+        if value.is_empty() {
+            return;
+        }
+        if let Some(pos) = self.recent_files.iter().position(|p| *p == value) {
+            self.recent_files.remove(pos);
+        }
+        self.recent_files.insert(0, value);
+        self.recent_files.truncate(15);
+        let _ = self.current_settings().save(&settings_path());
+    }
+
+    /// Открывает недавний файл: CSV подставляется во вкладку этикеток, остальное — открывается.
+    fn open_recent_file(&mut self, path: &str) {
+        let path = std::path::Path::new(path);
+        if !path.exists() {
+            self.set_status(format!("Файл не найден: {path:?}"), true);
+            self.recent_files
+                .retain(|p| *p != path.display().to_string());
+            let _ = self.current_settings().save(&settings_path());
+            return;
+        }
+        let path = path.to_path_buf();
+        if path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("csv") || ext.eq_ignore_ascii_case("txt"))
+        {
+            self.labels.csv = Some(path);
+            self.tab = Tab::Labels;
+            self.set_status("CSV загружен из недавних", false);
+        } else if let Err(err) = std::process::Command::new("explorer.exe")
+            .arg(path.display().to_string())
+            .spawn()
+        {
+            self.set_status(format!("Не удалось открыть: {err}"), true);
+        }
+    }
+
+    fn clear_recent_files(&mut self) {
+        self.recent_files.clear();
+        let _ = self.current_settings().save(&settings_path());
+        self.set_status("Список недавних файлов очищен", false);
+    }
+
+    /// Экспорт настроек в JSON-файл (как «Экспорт настроек…» в Python-версии).
+    fn export_settings(&mut self) {
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("JSON", &["json"])
+            .set_file_name("dc-tools-settings.json")
+            .save_file()
+        else {
+            return;
+        };
+        match self.current_settings().save(&path) {
+            Ok(()) => self.set_status(format!("Настройки сохранены: {}", path.display()), false),
+            Err(err) => {
+                self.set_status(format!("Не удалось экспортировать настройки: {err}"), true)
+            }
+        }
+    }
+
+    /// Импорт настроек из JSON-файла и применение к текущей сессии.
+    fn import_settings(&mut self, ctx: &egui::Context) {
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("JSON", &["json"])
+            .pick_file()
+        else {
+            return;
+        };
+        let settings = Settings::load(&path);
+        // Применяем импортированные значения к интерфейсу, где возможно.
+        if let Some(dir) = settings.output_dir.as_ref() {
+            let dir = PathBuf::from(dir);
+            self.labels.output_dir = dir.clone();
+            self.single.output_dir = dir.clone();
+            self.quick.output_dir = dir.clone();
+            self.converter.output_dir = dir.clone();
+            self.pdf.output_dir = dir.clone();
+            self.merge.output_dir = dir;
+        }
+        if let Some(size) = settings.label_size.as_ref() {
+            self.labels.size = size.clone();
+            self.single.size = size.clone();
+            self.quick.size = size.clone();
+        }
+        if let Some(dpi) = settings.dpi {
+            self.pdf.dpi = dpi;
+        }
+        if let Some(skin) = settings.skin.as_deref().map(Skin::from_key) {
+            self.skin = skin;
+            theme::apply(ctx, skin);
+        }
+        let _ = self.current_settings().save(&settings_path());
+        self.set_status(
+            format!("Настройки импортированы: {}", path.display()),
+            false,
+        );
     }
 
     fn set_status(&mut self, text: impl Into<String>, is_error: bool) {
         let text = text.into();
-        let now = chrono::Local::now().format("%H:%M:%S").to_string();
+        let now = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
         self.journal.push(format!("[{now}] {text}"));
         if self.journal.len() > 200 {
             self.journal.remove(0);
         }
+        append_event_log(&format!("[{now}] {text}"));
         self.status = text;
         self.is_error = is_error;
     }
@@ -379,6 +563,17 @@ impl DctoolsApp {
         if let Ok(value) = normalize_date(&self.labels.expiry, self.labels.exp_format) {
             self.labels.expiry = value;
         }
+        if !self.labels.production_date.trim().is_empty()
+            && !self.labels.expiry.trim().is_empty()
+            && let (Some(prod), Some(exp)) = (
+                parse_date(&self.labels.production_date, self.labels.prod_format),
+                parse_date(&self.labels.expiry, self.labels.exp_format),
+            )
+            && exp < prod
+        {
+            self.set_status("Годен до раньше, чем дата производства", true);
+            return;
+        }
 
         let Some(zint_path) = zint_exe() else {
             self.set_status("Не найден zint.exe — положите его рядом с программой", true);
@@ -406,7 +601,11 @@ impl DctoolsApp {
             bold_expiry: self.labels.bold_expiry,
             bold_batch: self.labels.bold_batch,
             bold_code: self.labels.bold_code,
-            code_pos: self.labels.code_pos,
+            code_pos: if is_square_size(&self.labels.size) {
+                CodePos::Center
+            } else {
+                self.labels.code_pos
+            },
             ..Default::default()
         };
 
@@ -452,45 +651,180 @@ impl DctoolsApp {
         }
     }
 
-    fn load_pdf_codes(&mut self, pdf: &Path) {
-        let Some(library) = pdfium_library() else {
+    /// Открывает диалог выбора любых файлов и извлекает DataMatrix-коды.
+    fn add_codes_files(&mut self) {
+        let paths = rfd::FileDialog::new()
+            .add_filter(
+                "CSV / PDF / изображения",
+                &["csv", "txt", "pdf", "png", "jpg", "jpeg", "bmp", "webp"],
+            )
+            .pick_files();
+        let Some(paths) = paths else {
+            return;
+        };
+        self.load_codes_from_paths(&paths);
+    }
+
+    /// Открывает диалог выбора папки и собирает из неё (рекурсивно) все
+    /// файлы с кодами: CSV/TXT, PDF и изображения. Как «Выбрать папку» в оригинале.
+    fn add_codes_folder(&mut self) {
+        let Some(folder) = rfd::FileDialog::new().pick_folder() else {
+            return;
+        };
+        let mut paths: Vec<PathBuf> = Vec::new();
+        let mut stack: Vec<PathBuf> = vec![folder.clone()];
+        while let Some(dir) = stack.pop() {
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else if let Some(ext) =
+                    path.extension().map(|e| e.to_string_lossy().to_lowercase())
+                {
+                    if matches!(
+                        ext.as_str(),
+                        "csv" | "txt" | "pdf" | "png" | "jpg" | "jpeg" | "bmp" | "webp"
+                    ) {
+                        paths.push(path);
+                    }
+                }
+            }
+        }
+        paths.sort();
+        paths.dedup();
+        if paths.is_empty() {
             self.set_status(
-                "Не найден pdfium.dll — положите его рядом с программой",
+                "В папке не найдено файлов с кодами (CSV/TXT/PDF/изображения)",
                 true,
             );
             return;
-        };
-        let pdfium = match bind_pdfium(&library) {
-            Ok(pdfium) => pdfium,
-            Err(err) => {
-                self.set_status(format!("Ошибка pdfium: {err}"), true);
-                return;
+        }
+        self.load_codes_from_paths(&paths);
+        // Показываем в источнике путь к папке, а не к файлам.
+        self.labels.source_name = format!("{}\n(папка)", folder.display());
+    }
+
+    /// Загружает коды из списка файлов: CSV/TXT читаются построчно, PDF и
+    /// изображения распознаются через rxing. Коды из всех файлов объединяются.
+    fn load_codes_from_paths(&mut self, paths: &[PathBuf]) {
+        let mut codes: Vec<String> = Vec::new();
+        let mut skipped: usize = 0;
+        let mut with_codes = 0usize;
+        let mut csv_count = 0usize;
+        let mut pdf_count = 0usize;
+        let mut img_count = 0usize;
+        for path in paths {
+            let ext = path
+                .extension()
+                .map(|ext| ext.to_string_lossy().to_lowercase())
+                .unwrap_or_default();
+            match ext.as_str() {
+                "csv" | "txt" => {
+                    csv_count += 1;
+                    if let Ok(text) = std::fs::read_to_string(path) {
+                        let (found, bad) = split_zint_compatible(parse_csv_codes(&text));
+                        codes.extend(found);
+                        skipped += bad.len();
+                        if !codes.is_empty() {
+                            with_codes += 1;
+                        }
+                    }
+                }
+                "pdf" => {
+                    pdf_count += 1;
+                    if let Some(library) = pdfium_library()
+                        && let Ok(pdfium) = bind_pdfium(&library)
+                        && let Ok(pages) = decode_pdf_codes(pdfium, path, 300)
+                    {
+                        let found: Vec<String> =
+                            pages.into_iter().flat_map(|page| page.codes).collect();
+                        if !found.is_empty() {
+                            codes.extend(found);
+                            with_codes += 1;
+                        }
+                    }
+                }
+                _ => {
+                    img_count += 1;
+                    if let Ok(image) = image::open(path)
+                        && let Ok(found) = rxing::helpers::detect_multiple_in_image(image)
+                    {
+                        let mut page_codes: Vec<String> = found
+                            .into_iter()
+                            .filter(|item| {
+                                item.getBarcodeFormat() == &rxing::BarcodeFormat::DATA_MATRIX
+                            })
+                            .map(|item| item.getText().to_string())
+                            .filter(|text| !text.is_empty())
+                            .collect();
+                        page_codes.dedup();
+                        if !page_codes.is_empty() {
+                            codes.extend(page_codes);
+                            with_codes += 1;
+                        }
+                    }
+                }
             }
-        };
-        let pages = match decode_pdf_codes(&pdfium, pdf, 300) {
-            Ok(pages) => pages,
-            Err(err) => {
-                self.set_status(format!("Ошибка чтения PDF: {err}"), true);
-                return;
-            }
-        };
-        let codes: Vec<String> = pages.into_iter().flat_map(|page| page.codes).collect();
+        }
+        codes.dedup();
         if codes.is_empty() {
-            self.set_status("DataMatrix в PDF не найдены", true);
+            self.set_status("DataMatrix коды не найдены в выбранных файлах", true);
             return;
         }
+        let total = codes.len();
+        let reported = if paths.len() > 1 {
+            format!(" из {} файлов", with_codes)
+        } else {
+            String::new()
+        };
         self.labels.codes = codes;
         self.labels.dm_cache.clear();
-        self.labels.csv = Some(pdf.to_path_buf());
-        self.labels.source_name = format!(
-            "PDF: {}",
-            pdf.file_name()
-                .map(|name| name.to_string_lossy().to_string())
-                .unwrap_or_else(|| pdf.display().to_string())
-        );
+        let kind = {
+            let mut kinds = Vec::new();
+            if csv_count > 0 {
+                kinds.push(format!("CSV×{csv_count}"));
+            }
+            if pdf_count > 0 {
+                kinds.push(format!("PDF×{pdf_count}"));
+            }
+            if img_count > 0 {
+                kinds.push(format!("изобр.×{img_count}"));
+            }
+            kinds.join(", ")
+        };
+        let summary = if paths.len() == 1 {
+            format!("{kind}, {total} кодов")
+        } else {
+            format!("{} файлов ({kind}), всего {total} кодов", paths.len())
+        };
+        self.labels.source_name = if paths.len() == 1 {
+            format!("{}\n{summary}", paths[0].display())
+        } else {
+            // Если все файлы лежат в одной папке — показать её и имена файлов.
+            let all_same_dir = paths.iter().all(|p| p.parent() == paths[0].parent());
+            if all_same_dir && let Some(dir) = paths[0].parent() {
+                let names: Vec<String> = paths
+                    .iter()
+                    .filter_map(|p| p.file_name())
+                    .map(|n| n.to_string_lossy().to_string())
+                    .collect();
+                format!("{}\n{}\n{summary}", dir.display(), names.join(", "))
+            } else {
+                let listed: Vec<String> = paths.iter().map(|p| p.display().to_string()).collect();
+                format!("{}\n{summary}", listed.join("\n"))
+            }
+        };
+        let skip_note = if skipped > 0 {
+            format!(", не-ASCII строк пропущено: {skipped}")
+        } else {
+            String::new()
+        };
         self.set_status(
-            format!("Из PDF загружено кодов: {}", self.labels.codes.len()),
-            false,
+            format!("Загружено кодов: {total}{reported}{skip_note}"),
+            skipped > 0,
         );
     }
 
@@ -500,10 +834,11 @@ impl DctoolsApp {
         code: &str,
         size: &str,
     ) -> Option<egui::TextureHandle> {
-        if let Some(texture) = self.labels.dm_cache.get(code) {
+        let cache_key = format!("{size}\u{1}{code}");
+        if let Some(texture) = self.labels.dm_cache.get(&cache_key) {
             return Some(texture.clone());
         }
-        let (width_mm, _) = parse_label_size(size);
+        let (width_mm, height_mm) = parse_label_size(size);
         let zint_path = zint_exe()?;
         let temp = std::env::temp_dir().join(format!(
             "dctools-preview-{}-{}.png",
@@ -511,28 +846,23 @@ impl DctoolsApp {
             self.labels.dm_cache.len()
         ));
         let zint = Zint::new(zint_path);
-        zint.render_datamatrix(
-            &to_zint_data(code),
-            &temp,
-            dctools_labels::dm_scale_for(width_mm),
-        )
-        .ok()?;
+        let data = zint_data_for_label(code, width_mm, height_mm).ok()?;
+        zint.render_datamatrix(&data, &temp, dctools_labels::dm_scale_for(width_mm))
+            .ok()?;
         let image = image::open(&temp).ok()?.to_rgba8();
         let pixels = egui::ColorImage::from_rgba_unmultiplied(
             [image.width() as usize, image.height() as usize],
             image.as_raw(),
         );
         let texture = ctx.load_texture("dm-preview", pixels, egui::TextureOptions::LINEAR);
-        self.labels
-            .dm_cache
-            .insert(code.to_string(), texture.clone());
+        self.labels.dm_cache.insert(cache_key, texture.clone());
         Some(texture)
     }
 
     fn check_codes(&mut self) {
         let codes = if self.labels.codes.is_empty() {
             let Some(csv) = self.labels.csv.clone() else {
-                self.set_status("Загрузите CSV или PDF с кодами", true);
+                self.set_status("Загрузите файл с кодами", true);
                 return;
             };
             let text = match std::fs::read_to_string(&csv) {
@@ -572,19 +902,19 @@ impl DctoolsApp {
 
     fn batch_report(&mut self) {
         if self.labels.codes.is_empty() {
-            self.set_status("Сначала загрузите файл с кодами (CSV или PDF)", true);
+            self.set_status("Сначала загрузите файл с кодами", true);
             return;
         }
         let mut lines = vec![
             "Отчёт о партии".to_string(),
-            format!(
-                "Файл CSV: {}",
-                self.labels
-                    .csv
-                    .as_ref()
-                    .map(|path| path.display().to_string())
-                    .unwrap_or_default()
-            ),
+            format!("Источник: {}", {
+                let name = self.labels.source_name.clone();
+                if name.is_empty() {
+                    "не выбран".to_string()
+                } else {
+                    name
+                }
+            }),
             format!("Кодов: {}", self.labels.codes.len()),
             format!("Размер этикетки: {}", self.labels.size),
             format!("Дата производства: {}", self.labels.production_date),
@@ -802,37 +1132,37 @@ impl DctoolsApp {
             return;
         };
         let zint = Zint::new(zint_path);
-        let label = match dctools_labels::LabelSize::parse(&self.quick.size) {
-            Ok(size) => size,
-            Err(err) => {
-                self.set_status(format!("Неверный размер этикетки: {err}"), true);
-                return;
-            }
-        };
-        let options = SheetOptions {
-            label_w_mm: label.width_mm,
-            label_h_mm: label.height_mm,
-            scale: dctools_labels::dm_scale_for(label.width_mm),
-            show_code: self.quick.show_code,
-            ..Default::default()
-        };
-        let items: Vec<LabelItem> = codes
+        let mut base: Vec<String> = Vec::new();
+        if let Some(heading) = non_empty(&self.quick.heading) {
+            base.push(heading);
+        }
+        if let Some(date) = non_empty(&self.quick.production_date) {
+            base.push(format!("Дата производства: {date}"));
+        }
+        if let Some(expiry) = non_empty(&self.quick.expiry) {
+            base.push(format!("Годен до: {expiry}"));
+        }
+        if let Some(batch) = non_empty(&self.quick.batch) {
+            base.push(format!("Партия: {batch}"));
+        }
+        let pages: Vec<PageCode> = codes
             .iter()
-            .map(|code| LabelItem {
-                code: code.clone(),
-                heading: non_empty(&self.quick.heading),
-                price: None,
-                production_date: non_empty(&self.quick.production_date),
-                expiry: non_empty(&self.quick.expiry),
-                batch: non_empty(&self.quick.batch),
+            .map(|code| {
+                let mut lines = base.clone();
+                if self.quick.show_code {
+                    lines.push(code.replace('\u{1d}', "/"));
+                }
+                PageCode {
+                    code: code.clone(),
+                    lines,
+                }
             })
             .collect();
         let target = unique_path(&self.quick.output_dir.join("этикетки.pdf"));
-        match generate_sheet_pdf(&zint, &items, &target, &options) {
+        match generate_codes_pdf(&zint, &pages, &target) {
             Ok(pages) => self.set_status(
                 format!(
-                    "Готово: {} этикеток на {} стр. — {}",
-                    items.len(),
+                    "Готово: {} стр., по одному коду на лист — {}",
                     pages,
                     target.display()
                 ),
@@ -861,7 +1191,7 @@ impl DctoolsApp {
                 return;
             }
         };
-        let pages = match decode_pdf_codes(&pdfium, &pdf, self.pdf.dpi) {
+        let pages = match decode_pdf_codes(pdfium, &pdf, self.pdf.dpi) {
             Ok(pages) => pages,
             Err(err) => {
                 self.set_status(format!("Ошибка чтения PDF: {err}"), true);
@@ -923,7 +1253,7 @@ impl DctoolsApp {
                 .output_dir
                 .join(format!("{stem}.{}", pair.output_extension())),
         );
-        match dctools_convert::convert(pair, &input, &target, pdfium.as_ref()) {
+        match dctools_convert::convert(pair, &input, &target, pdfium) {
             Ok(()) => self.set_status(format!("Готово: {}", target.display()), false),
             Err(err) => self.set_status(format!("Ошибка конвертации: {err}"), true),
         }
@@ -949,7 +1279,7 @@ impl DctoolsApp {
             }
         };
         let target = unique_path(&self.merge.output_dir.join("объединение.pdf"));
-        match merge_pdf_files(&pdfium, &self.merge.files, &target, true) {
+        match merge_pdf_files(pdfium, &self.merge.files, &target, true) {
             Ok(result) => match result.path {
                 Some(path) => self.set_status(
                     format!("Готово: {} стр. — {}", result.pages, path.display()),
@@ -960,6 +1290,388 @@ impl DctoolsApp {
             Err(err) => self.set_status(format!("Ошибка объединения: {err}"), true),
         }
     }
+
+    /// Слияние нескольких CSV/TXT в один, убирая дубликаты кодов (как в Python-версии).
+    fn merge_csv_dialog(&mut self) {
+        let Some(files) = rfd::FileDialog::new()
+            .add_filter("CSV или TXT", &["csv", "txt"])
+            .pick_files()
+        else {
+            return;
+        };
+        if files.is_empty() {
+            return;
+        }
+        let Some(out) = rfd::FileDialog::new()
+            .add_filter("CSV", &["csv"])
+            .set_file_name("объединённые_коды.csv")
+            .save_file()
+        else {
+            return;
+        };
+
+        let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mut lines_out: Vec<String> = Vec::new();
+        let mut total = 0usize;
+        let mut dup = 0usize;
+        for file in &files {
+            let text = match std::fs::read_to_string(file) {
+                Ok(text) => text,
+                Err(err) => {
+                    self.set_status(
+                        format!("Не удалось прочитать {}: {err}", file.display()),
+                        true,
+                    );
+                    return;
+                }
+            };
+            for raw in text.lines() {
+                let cell = raw.trim();
+                if cell.is_empty() {
+                    continue;
+                }
+                total += 1;
+                if seen.contains(cell) {
+                    dup += 1;
+                    continue;
+                }
+                seen.insert(cell.to_string());
+                lines_out.push(cell.to_string());
+            }
+        }
+        let added = lines_out.len();
+        let mut content = lines_out.join("\r\n");
+        if !lines_out.is_empty() {
+            content.push_str("\r\n");
+        }
+        if let Err(err) = std::fs::write(&out, content) {
+            self.set_status(format!("Не удалось сохранить: {err}"), true);
+            return;
+        }
+        self.set_status(
+            format!(
+                "Слияние CSV: {} файлов, всего строк {total}, уникальных {added}, дублей удалено {dup}",
+                files.len()
+            ),
+            false,
+        );
+    }
+
+    /// Применяет тему по текущему времени суток: ночь (21:00–07:00) — тёмная,
+    /// день — светлая.
+    fn apply_auto_theme(&mut self, ctx: &egui::Context) {
+        use chrono::Timelike;
+        let hour = chrono::Local::now().hour();
+        let night = !(7..21).contains(&hour);
+        let target = if night {
+            Skin::Sapphire
+        } else {
+            Skin::SapphireLight
+        };
+        if self.skin != target {
+            self.skin = target;
+            theme::apply(ctx, target);
+        }
+    }
+
+    /// Считает отчёт о печати за сегодня по файловому журналу.
+    fn open_print_report(&mut self) {
+        let day = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let lines = log_lines_for_day(&day);
+        if lines.is_empty() {
+            self.print_report = None;
+            self.show_print_report = true;
+            return;
+        }
+        let mut total_dm = 0usize;
+        let mut total_auto = 0usize;
+        let mut total_ean = 0usize;
+        for (_stamp, text) in &lines {
+            if let Some(rest) = text.strip_prefix("Отправлено на печать: ") {
+                let _ = rest;
+                total_dm += 1;
+            } else if text.starts_with("[Авто] Напечатано") {
+                total_auto += 1;
+            } else if text.contains("Готово: этикетка —") {
+                total_ean += 1;
+            }
+        }
+        let grand = total_dm + total_auto + total_ean;
+        self.print_report = Some(PrintReportData {
+            day: day.clone(),
+            total_dm,
+            total_auto,
+            total_ean,
+            grand,
+            rows: lines,
+        });
+        self.show_print_report = true;
+    }
+
+    /// Строит Excel-дашборд по партии: уникальные коды и статистика GTIN.
+    fn dashboard_dialog(&mut self) {
+        let Some(files) = rfd::FileDialog::new()
+            .add_filter("CSV или TXT", &["csv", "txt"])
+            .pick_files()
+        else {
+            return;
+        };
+        if files.is_empty() {
+            return;
+        }
+        let Some(out) = rfd::FileDialog::new()
+            .add_filter("Excel", &["xlsx"])
+            .set_file_name("дашборд_партии.xlsx")
+            .save_file()
+        else {
+            return;
+        };
+
+        let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mut codes: Vec<String> = Vec::new();
+        for file in &files {
+            let text = match std::fs::read_to_string(file) {
+                Ok(text) => text,
+                Err(err) => {
+                    self.set_status(
+                        format!("Не удалось прочитать {}: {err}", file.display()),
+                        true,
+                    );
+                    return;
+                }
+            };
+            for raw in text.lines() {
+                let code = raw.trim();
+                if code.is_empty() {
+                    continue;
+                }
+                if seen.insert(code.to_string()) {
+                    codes.push(code.to_string());
+                }
+            }
+        }
+
+        let mut gtin_counts: std::collections::HashMap<String, usize> =
+            std::collections::HashMap::new();
+        let mut gtin_total = 0usize;
+        for code in &codes {
+            let Some(rest) = code.strip_prefix("01") else {
+                continue;
+            };
+            let gtin = if rest.len() >= 14 { &rest[..14] } else { rest };
+            *gtin_counts.entry(gtin.to_string()).or_insert(0) += 1;
+            gtin_total += 1;
+        }
+        let mut gtin_ranked: Vec<(String, usize)> = gtin_counts.into_iter().collect();
+        gtin_ranked.sort_by_key(|a| std::cmp::Reverse(a.1));
+
+        let stats = vec![
+            vec!["Дашборд партии".to_string(), String::new()],
+            vec![String::new(), String::new()],
+            vec![
+                "Всего уникальных кодов".to_string(),
+                codes.len().to_string(),
+            ],
+            vec!["Всего строк в файлах".to_string(), gtin_total.to_string()],
+            vec!["Количество GTIN".to_string(), gtin_ranked.len().to_string()],
+        ];
+
+        let mut by_gtin = vec![vec![
+            "GTIN (01)".to_string(),
+            "Кол-во".to_string(),
+            "Доля".to_string(),
+        ]];
+        let total = gtin_ranked.iter().map(|(_, n)| n).sum::<usize>().max(1);
+        for (gtin, count) in &gtin_ranked {
+            by_gtin.push(vec![
+                gtin.clone(),
+                count.to_string(),
+                format!("{:.2}", *count as f64 / total as f64 * 100.0),
+            ]);
+        }
+
+        let mut codes_rows = vec![vec!["№".to_string(), "Код маркировки".to_string()]];
+        for (index, code) in codes.iter().enumerate() {
+            codes_rows.push(vec![(index + 1).to_string(), code.clone()]);
+        }
+
+        let sheets = vec![
+            ("Статистика".to_string(), stats),
+            ("По GTIN".to_string(), by_gtin),
+            ("Коды".to_string(), codes_rows),
+        ];
+        match dctools_convert::write_sheets(&sheets) {
+            Ok(bytes) => match std::fs::write(&out, bytes) {
+                Ok(()) => self.set_status(
+                    format!(
+                        "Excel-дашборд: уникальных кодов {} из {} файлов → {}",
+                        codes.len(),
+                        files.len(),
+                        out.display()
+                    ),
+                    false,
+                ),
+                Err(err) => self.set_status(format!("Не удалось сохранить: {err}"), true),
+            },
+            Err(err) => self.set_status(format!("Не удалось собрать XLSX: {err}"), true),
+        }
+    }
+
+    /// Запускает автомониторинг папки: новые PDF конвертируются в CSV.
+    fn start_watch_dialog(&mut self) {
+        if let Some(handle) = &self.watch.handle
+            && !handle.is_finished()
+        {
+            self.set_status("Автомониторинг уже запущен — сначала остановите его", true);
+            return;
+        }
+        self.watch.handle = None;
+        self.watch.receiver = None;
+        self.watch.stop = None;
+
+        let Some(folder) = rfd::FileDialog::new().pick_folder() else {
+            return;
+        };
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (sender, receiver) = std::sync::mpsc::channel::<String>();
+        let handle = spawn_folder_watcher(folder.clone(), stop.clone(), sender);
+        self.watch.folder = Some(folder.clone());
+        self.watch.stop = Some(stop);
+        self.watch.handle = Some(handle);
+        self.watch.receiver = Some(receiver);
+        self.set_status(
+            format!(
+                "Автомониторинг запущен: {} (новые PDF → CSV)",
+                folder.display()
+            ),
+            false,
+        );
+    }
+
+    /// Останавливает автомониторинг папки.
+    fn stop_watch(&mut self) {
+        if self.watch.handle.is_none() {
+            self.set_status("Автомониторинг не запущен", true);
+            return;
+        }
+        if let Some(stop) = self.watch.stop.take() {
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        self.watch.handle = None;
+        self.watch.receiver = None;
+        self.watch.folder = None;
+        self.set_status("Автомониторинг остановлен", false);
+    }
+
+    /// Показывает события фонового мониторинга в журнале.
+    fn poll_watch(&mut self) {
+        let messages: Vec<String> = self
+            .watch
+            .receiver
+            .as_ref()
+            .map(|receiver| receiver.try_iter().collect())
+            .unwrap_or_default();
+        for message in messages {
+            self.set_status(message, false);
+        }
+    }
+}
+
+/// Рекурсивно собирает PDF-файлы в папке.
+fn collect_pdfs(dir: &std::path::Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(current) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&current) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
+            {
+                out.push(path);
+            }
+        }
+    }
+    out
+}
+
+/// Фоновый обход папки: новые PDF конвертируются в CSV рядом с файлом.
+fn spawn_folder_watcher(
+    folder: PathBuf,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    sender: std::sync::mpsc::Sender<String>,
+) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        use std::sync::atomic::Ordering;
+        let Some(library) = pdfium_library() else {
+            let _ = sender.send("[Авто] Не найден pdfium.dll — мониторинг остановлен".to_string());
+            return;
+        };
+        let pdfium = match bind_pdfium(&library) {
+            Ok(pdfium) => pdfium,
+            Err(err) => {
+                let _ = sender.send(format!("[Авто] Ошибка pdfium: {err}"));
+                return;
+            }
+        };
+        let mut seen: std::collections::HashSet<(PathBuf, std::time::SystemTime)> =
+            std::collections::HashSet::new();
+        while !stop.load(Ordering::Relaxed) {
+            for path in collect_pdfs(&folder) {
+                if stop.load(Ordering::Relaxed) {
+                    break;
+                }
+                let modified = std::fs::metadata(&path)
+                    .and_then(|meta| meta.modified())
+                    .unwrap_or(std::time::UNIX_EPOCH);
+                if !seen.insert((path.clone(), modified)) {
+                    continue;
+                }
+                // даём файлу дописаться
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                let out = path.with_extension("csv");
+                match decode_pdf_codes(pdfium, &path, 300) {
+                    Ok(pages) => {
+                        let codes: Vec<String> =
+                            pages.into_iter().flat_map(|page| page.codes).collect();
+                        if codes.is_empty() {
+                            let _ = sender
+                                .send(format!("[Авто] {}: DataMatrix не найдены", path.display()));
+                            continue;
+                        }
+                        match write_codes_csv(&out, &codes, Separator::Raw) {
+                            Ok(count) => {
+                                let _ = sender.send(format!(
+                                    "[Авто] PDF → CSV: {count} кодов — {}",
+                                    out.display()
+                                ));
+                            }
+                            Err(err) => {
+                                let _ = sender
+                                    .send(format!("[Авто] Ошибка записи {}: {err}", out.display()));
+                            }
+                        }
+                    }
+                    Err(err) => {
+                        let _ = sender.send(format!("[Авто] Ошибка {}: {err}", path.display()));
+                    }
+                }
+            }
+            // пауза 3 секунды, но просыпаемся при остановке
+            for _ in 0..30 {
+                if stop.load(Ordering::Relaxed) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+        }
+    })
 }
 
 impl eframe::App for DctoolsApp {
@@ -969,6 +1681,14 @@ impl eframe::App for DctoolsApp {
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_scanner(ctx);
+        self.poll_watch();
+        if self.auto_theme && self.last_auto_theme_check.elapsed().as_secs() >= 15 * 60 {
+            self.apply_auto_theme(ctx);
+            self.last_auto_theme_check = std::time::Instant::now();
+        }
+        if self.auto_theme {
+            ctx.request_repaint_after(std::time::Duration::from_secs(60));
+        }
         let palette = self.skin.palette();
 
         let mut action: Option<MenuAction> = None;
@@ -992,6 +1712,39 @@ impl eframe::App for DctoolsApp {
                             ui.close_menu();
                         }
                         ui.separator();
+                        if ui.button("Экспорт настроек…").clicked() {
+                            action = Some(MenuAction::ExportSettings);
+                            ui.close_menu();
+                        }
+                        if ui.button("Импорт настроек…").clicked() {
+                            action = Some(MenuAction::ImportSettings);
+                            ui.close_menu();
+                        }
+                        ui.separator();
+                        ui.menu_button("Недавние файлы", |ui| {
+                            let existing: Vec<String> = self
+                                .recent_files
+                                .iter()
+                                .filter(|p| std::path::Path::new(p).exists())
+                                .cloned()
+                                .collect();
+                            if existing.is_empty() {
+                                ui.add_enabled(false, egui::Button::new("(пусто)"));
+                            } else {
+                                for path in existing.iter().take(10) {
+                                    if ui.button(path).clicked() {
+                                        action = Some(MenuAction::OpenRecent(path.clone()));
+                                        ui.close_menu();
+                                    }
+                                }
+                                ui.separator();
+                                if ui.button("Очистить список").clicked() {
+                                    action = Some(MenuAction::ClearRecent);
+                                    ui.close_menu();
+                                }
+                            }
+                        });
+                        ui.separator();
                         if ui.button("Выход").clicked() {
                             action = Some(MenuAction::Quit);
                             ui.close_menu();
@@ -1012,6 +1765,30 @@ impl eframe::App for DctoolsApp {
                                 ui.close_menu();
                             }
                         }
+                        ui.separator();
+                        if ui.button("Слияние CSV (дедупликация)…").clicked() {
+                            action = Some(MenuAction::MergeCsv);
+                            ui.close_menu();
+                        }
+                        ui.separator();
+                        if ui.button("Отчёт о печати за день…").clicked() {
+                            action = Some(MenuAction::PrintReport);
+                            ui.close_menu();
+                        }
+                        if ui.button("Excel-дашборд по партии…").clicked() {
+                            action = Some(MenuAction::Dashboard);
+                            ui.close_menu();
+                        }
+                        ui.separator();
+                        if ui.button("Автомониторинг папки…").clicked() {
+                            action = Some(MenuAction::WatchStart);
+                            ui.close_menu();
+                        }
+                        if ui.button("Остановить автомониторинг").clicked()
+                        {
+                            action = Some(MenuAction::WatchStop);
+                            ui.close_menu();
+                        }
                     });
                     ui.menu_button("Вид", |ui| {
                         for skin in Skin::ALL {
@@ -1022,6 +1799,14 @@ impl eframe::App for DctoolsApp {
                                 action = Some(MenuAction::SetSkin(skin));
                                 ui.close_menu();
                             }
+                        }
+                        ui.separator();
+                        if ui
+                            .selectable_label(self.auto_theme, "Авто-тема (по времени суток)")
+                            .clicked()
+                        {
+                            action = Some(MenuAction::ToggleAutoTheme);
+                            ui.close_menu();
                         }
                     });
                     ui.menu_button("Сканер", |ui| {
@@ -1041,8 +1826,27 @@ impl eframe::App for DctoolsApp {
                             action = Some(MenuAction::ClearScanned);
                             ui.close_menu();
                         }
+                        ui.separator();
+                        if ui.button("Журнал диагностики…").clicked() {
+                            action = Some(MenuAction::ScannerDiag);
+                            ui.close_menu();
+                        }
                     });
                     ui.menu_button("Справка", |ui| {
+                        if ui.button("Сообщить об ошибке…").clicked() {
+                            action = Some(MenuAction::Feedback);
+                            ui.close_menu();
+                        }
+                        if ui.button("Предложить улучшение…").clicked() {
+                            action = Some(MenuAction::FeedbackSuggestion);
+                            ui.close_menu();
+                        }
+                        ui.separator();
+                        if ui.button("Проверить обновления…").clicked() {
+                            action = Some(MenuAction::CheckUpdates);
+                            ui.close_menu();
+                        }
+                        ui.separator();
                         if ui.button("О программе").clicked() {
                             action = Some(MenuAction::About);
                             ui.close_menu();
@@ -1165,12 +1969,16 @@ impl eframe::App for DctoolsApp {
                     });
             });
 
+        // Глобальный алерт ПОВЕРХ всех панелей: неверная дата / исправлено.
+        self.draw_date_alert_overlay(ctx, &palette);
+
         match action {
             Some(MenuAction::OpenCsv) => {
                 if let Some(path) = rfd::FileDialog::new()
                     .add_filter("CSV", &["csv", "txt"])
                     .pick_file()
                 {
+                    self.add_recent_file(&path);
                     self.labels.csv = Some(path);
                     self.tab = Tab::Labels;
                 }
@@ -1179,12 +1987,43 @@ impl eframe::App for DctoolsApp {
             Some(MenuAction::GoTo(tab)) => self.tab = tab,
             Some(MenuAction::SetSkin(skin)) => {
                 self.skin = skin;
+                self.auto_theme = false;
                 theme::apply(ctx, skin);
+                let _ = self.current_settings().save(&settings_path());
+            }
+            Some(MenuAction::ToggleAutoTheme) => {
+                self.auto_theme = !self.auto_theme;
+                if self.auto_theme {
+                    self.apply_auto_theme(ctx);
+                }
+                self.last_auto_theme_check = std::time::Instant::now();
                 let _ = self.current_settings().save(&settings_path());
             }
             Some(MenuAction::ScannerConnect) => self.scanner_connect(),
             Some(MenuAction::ScannerStop) => self.scanner_disconnect(),
             Some(MenuAction::ClearScanned) => self.scanner.codes.clear(),
+            Some(MenuAction::ScannerDiag) => {
+                self.scanner_diag_text = Some(dctools_scan::collect_diagnostic());
+                self.show_scanner_diag = true;
+            }
+            Some(MenuAction::MergeCsv) => self.merge_csv_dialog(),
+            Some(MenuAction::PrintReport) => self.open_print_report(),
+            Some(MenuAction::Dashboard) => self.dashboard_dialog(),
+            Some(MenuAction::WatchStart) => self.start_watch_dialog(),
+            Some(MenuAction::WatchStop) => self.stop_watch(),
+            Some(MenuAction::ExportSettings) => self.export_settings(),
+            Some(MenuAction::ImportSettings) => self.import_settings(ctx),
+            Some(MenuAction::OpenRecent(path)) => self.open_recent_file(&path),
+            Some(MenuAction::ClearRecent) => self.clear_recent_files(),
+            Some(MenuAction::Feedback) | Some(MenuAction::FeedbackSuggestion) => {
+                self.feedback_topic = if matches!(action, Some(MenuAction::FeedbackSuggestion)) {
+                    "Предложение".to_string()
+                } else {
+                    "Ошибка".to_string()
+                };
+                self.show_feedback = true;
+            }
+            Some(MenuAction::CheckUpdates) => self.show_updates = true,
             Some(MenuAction::About) => self.show_about = true,
             Some(MenuAction::Quit) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             None => {}
@@ -1210,10 +2049,479 @@ impl eframe::App for DctoolsApp {
                     );
                 });
         }
+
+        if self.show_feedback {
+            let mut open_flag = self.show_feedback;
+            egui::Window::new(if self.feedback_topic == "Предложение" {
+                "Предложить улучшение"
+            } else {
+                "Сообщить об ошибке"
+            })
+            .open(&mut open_flag)
+            .collapsible(false)
+            .resizable(false)
+            .default_width(560.0)
+            .show(ctx, |ui| {
+                ui.label("Тема:");
+                egui::ComboBox::from_id_salt("feedback_topic")
+                    .selected_text(&self.feedback_topic)
+                    .show_ui(ui, |ui| {
+                        for topic in ["Ошибка", "Предложение", "Вопрос"] {
+                            ui.selectable_value(&mut self.feedback_topic, topic.to_string(), topic);
+                        }
+                    });
+                ui.add_space(6.0);
+                ui.label("Описание:");
+                ui.add(
+                    egui::TextEdit::multiline(&mut self.feedback_desc)
+                        .desired_rows(6)
+                        .desired_width(f32::INFINITY)
+                        .hint_text("Опишите проблему или предложение…"),
+                );
+                ui.add_space(6.0);
+                ui.label("Связаться со мной (необязательно):");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.feedback_contact)
+                        .hint_text("Имя, телефон или почта"),
+                );
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Прикрепить файл…").clicked()
+                        && let Some(path) = rfd::FileDialog::new().pick_file()
+                        && !self.feedback_attachments.contains(&path)
+                    {
+                        self.feedback_attachments.push(path);
+                    }
+                    if !self.feedback_attachments.is_empty()
+                        && ui.button("Убрать последний").clicked()
+                    {
+                        self.feedback_attachments.pop();
+                    }
+                });
+                if !self.feedback_attachments.is_empty() {
+                    ui.label(
+                        egui::RichText::new(
+                            self.feedback_attachments
+                                .iter()
+                                .map(|p| p.display().to_string())
+                                .collect::<Vec<_>>()
+                                .join("\n"),
+                        )
+                        .small()
+                        .color(palette.muted),
+                    );
+                }
+                ui.add_space(8.0);
+                let problems = dctools_feedback::validate_attachments(&self.feedback_attachments);
+                if !problems.is_empty() {
+                    ui.label(
+                        egui::RichText::new(problems.join("\n"))
+                            .color(palette.danger)
+                            .small(),
+                    );
+                }
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(
+                            !self.feedback_desc.trim().is_empty() && problems.is_empty(),
+                            egui::Button::new("Отправить"),
+                        )
+                        .clicked()
+                    {
+                        let report = dctools_feedback::build_report(
+                            &self.feedback_topic,
+                            &self.feedback_desc,
+                            &self.feedback_contact,
+                            crate::APP_VERSION,
+                        );
+                        // Токен и получатель берутся из окружения/файлов рядом с exe.
+                        let token = std::env::var("DCTOOLS_FEEDBACK_TOKEN")
+                            .ok()
+                            .filter(|s| !s.trim().is_empty())
+                            .or_else(|| {
+                                std::fs::read_to_string(feedback_token_path())
+                                    .ok()
+                                    .map(|s| s.trim().to_string())
+                                    .filter(|s| !s.is_empty())
+                            });
+                        let user_id = std::env::var("DCTOOLS_FEEDBACK_USER_ID")
+                            .ok()
+                            .filter(|s| !s.trim().is_empty())
+                            .or_else(|| {
+                                std::fs::read_to_string(feedback_user_id_path())
+                                    .ok()
+                                    .map(|s| s.trim().to_string())
+                                    .filter(|s| !s.is_empty())
+                            });
+                        match (token, user_id) {
+                            (Some(token), Some(user_id)) => {
+                                let client = dctools_feedback::MaxClient::new(&token, &user_id);
+                                match client.and_then(|client| {
+                                    client.send_feedback(
+                                        &report,
+                                        &self.feedback_attachments,
+                                        |_progress| {},
+                                    )
+                                }) {
+                                    Ok(sent) => {
+                                        self.set_status(
+                                            format!("Отчёт отправлен в MAX ({sent} сообщений)"),
+                                            false,
+                                        );
+                                        self.show_feedback = false;
+                                        self.feedback_desc.clear();
+                                        self.feedback_contact.clear();
+                                        self.feedback_attachments.clear();
+                                    }
+                                    Err(err) => {
+                                        self.set_status(format!("Не удалось отправить: {err}"), true);
+                                    }
+                                }
+                            }
+                            _ => {
+                                self.set_status(
+                                    "Отправка не настроена: задайте DCTOOLS_FEEDBACK_TOKEN и DCTOOLS_FEEDBACK_USER_ID",
+                                    true,
+                                );
+                            }
+                        }
+                    }
+                    if ui.button("Отмена").clicked() {
+                        self.show_feedback = false;
+                        self.feedback_desc.clear();
+                        self.feedback_contact.clear();
+                        self.feedback_attachments.clear();
+                    }
+                });
+            });
+            self.show_feedback = open_flag;
+        }
+
+        if self.show_updates {
+            check_updates_window(&mut self.show_updates, ctx, &palette);
+        }
+
+        if self.show_print_report {
+            let report = self.print_report.as_ref();
+            print_report_window(&mut self.show_print_report, ctx, &palette, report);
+        }
+
+        if self.show_scanner_diag {
+            let text = self.scanner_diag_text.as_deref();
+            scanner_diag_window(&mut self.show_scanner_diag, ctx, &palette, text);
+        }
     }
 }
 
+/// Путь к файлу с токеном бота MAX рядом с exe/в рабочей папке.
+fn feedback_token_path() -> PathBuf {
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join("feedback_token.txt")))
+        .unwrap_or_else(|| PathBuf::from("feedback_token.txt"))
+}
+
+fn feedback_user_id_path() -> PathBuf {
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join("feedback_user_id.txt")))
+        .unwrap_or_else(|| PathBuf::from("feedback_user_id.txt"))
+}
+
+/// Окно «Проверить обновления» — читает update.json и показывает результат.
+fn check_updates_window(open: &mut bool, ctx: &egui::Context, palette: &theme::Palette) {
+    egui::Window::new("Проверить обновления")
+        .open(open)
+        .collapsible(false)
+        .resizable(false)
+        .show(ctx, |ui| {
+            let current = crate::APP_VERSION;
+            match crate::update_check() {
+                Ok(Some(version)) => {
+                    ui.label(format!("Доступна новая версия: {version}"));
+                    ui.add_space(6.0);
+                    ui.label(
+                        egui::RichText::new("Откройте страницу релизов и скачайте установщик.")
+                            .small()
+                            .color(palette.muted),
+                    );
+                }
+                Ok(None) => {
+                    ui.label(format!("Установлена последняя версия: {current}"));
+                }
+                Err(err) => {
+                    ui.label(
+                        egui::RichText::new(format!("Не удалось проверить: {err}"))
+                            .color(palette.danger),
+                    );
+                }
+            }
+        });
+}
+
+/// Путь к файлу журнала событий рядом с настройками: `%APPDATA%\DCTools\DCTools_log.txt`.
+fn log_file_path() -> PathBuf {
+    let base = std::env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    base.join("DCTools").join("DCTools_log.txt")
+}
+
+/// Дописывает строку события в файловый журнал (если возможно).
+fn append_event_log(line: &str) {
+    let path = log_file_path();
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    use std::io::Write;
+    let mut fh = match std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        Ok(fh) => fh,
+        Err(_) => return,
+    };
+    let _ = writeln!(fh, "{line}");
+}
+
+/// Записи журнала за выбранный день (`YYYY-MM-DD`): (время, текст).
+fn log_lines_for_day(prefix: &str) -> Vec<(String, String)> {
+    let Ok(text) = std::fs::read_to_string(log_file_path()) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for raw in text.lines() {
+        let Some(rest) = raw.strip_prefix('[') else {
+            continue;
+        };
+        let Some(end) = rest.find(']') else {
+            continue;
+        };
+        let stamp = &rest[..end];
+        if !stamp.starts_with(prefix) {
+            continue;
+        }
+        out.push((stamp.to_string(), rest[end + 1..].trim().to_string()));
+    }
+    out
+}
+
+/// Окно «Отчёт о печати за день»: суммарная сводка + экспорт CSV/XLSX.
+fn print_report_window(
+    open: &mut bool,
+    ctx: &egui::Context,
+    palette: &theme::Palette,
+    report: Option<&PrintReportData>,
+) {
+    let mut open_flag = *open;
+    let mut close_after_save = false;
+    egui::Window::new("Отчёт о печати за день")
+        .open(&mut open_flag)
+        .collapsible(false)
+        .resizable(true)
+        .default_width(560.0)
+        .show(ctx, |ui| {
+            let Some(report) = report else {
+                ui.label("Файл журнала ещё не создан или за сегодня нет записей.");
+                return;
+            };
+            ui.label(egui::RichText::new(format!("Отчёт о печати за {}", report.day)).strong());
+            ui.add_space(6.0);
+            ui.monospace(format!(
+                "Этикетки DataMatrix (ручная печать): {} шт.",
+                report.total_dm
+            ));
+            ui.monospace(format!(
+                "Этикетки DataMatrix (авто из папки): {} шт.",
+                report.total_auto
+            ));
+            ui.monospace(format!(
+                "Этикетки EAN-13 («Этикетка»): {} шт.",
+                report.total_ean
+            ));
+            ui.monospace(format!("ИТОГО напечатано этикеток: {} шт.", report.grand));
+            ui.add_space(4.0);
+            ui.label(
+                egui::RichText::new(format!("Строк в журнале: {}", report.rows.len()))
+                    .small()
+                    .color(palette.muted),
+            );
+            ui.add_space(10.0);
+            if ui.button("Сохранить CSV…").clicked() {
+                if let Some(path) = rfd::FileDialog::new()
+                    .set_file_name(format!("отчёт_печать_{}.csv", report.day))
+                    .add_filter("CSV", &["csv"])
+                    .save_file()
+                {
+                    let mut content = "Время;Событие\n".to_string();
+                    content.push_str(&format!(
+                        "{};ИТОГО этикеток: {}\n",
+                        report.day, report.grand
+                    ));
+                    for (stamp, text) in &report.rows {
+                        content.push_str(&format!("{stamp};{text}\n"));
+                    }
+                    let _ = std::fs::write(&path, content);
+                    close_after_save = true;
+                }
+            }
+            if ui.button("Сохранить XLSX…").clicked() {
+                if let Some(path) = rfd::FileDialog::new()
+                    .set_file_name(format!("отчёт_печать_{}.xlsx", report.day))
+                    .add_filter("Excel", &["xlsx"])
+                    .save_file()
+                {
+                    let mut table = vec![
+                        vec![format!("Отчёт о печати за {}", report.day), String::new()],
+                        vec![String::new(), String::new()],
+                        vec![
+                            "Этикетки DataMatrix (ручная печать)".to_string(),
+                            report.total_dm.to_string(),
+                        ],
+                        vec![
+                            "Этикетки DataMatrix (авто из папки)".to_string(),
+                            report.total_auto.to_string(),
+                        ],
+                        vec!["Этикетки EAN-13".to_string(), report.total_ean.to_string()],
+                        vec!["ИТОГО этикеток".to_string(), report.grand.to_string()],
+                        vec![String::new(), String::new()],
+                        vec!["Время".to_string(), "Событие".to_string()],
+                    ];
+                    for (stamp, text) in &report.rows {
+                        table.push(vec![stamp.clone(), text.clone()]);
+                    }
+                    match dctools_convert::write_rows(&table) {
+                        Ok(bytes) => {
+                            let _ = std::fs::write(&path, bytes);
+                            close_after_save = true;
+                        }
+                        Err(err) => {
+                            ui.colored_label(
+                                palette.danger,
+                                format!("Не удалось сохранить XLSX: {err}"),
+                            );
+                        }
+                    }
+                }
+            }
+        });
+    if close_after_save {
+        open_flag = false;
+    }
+    *open = open_flag;
+}
+
+/// Окно «Журнал диагностики сканера»: текст отчёта, копирование и сохранение.
+fn scanner_diag_window(
+    open: &mut bool,
+    ctx: &egui::Context,
+    palette: &theme::Palette,
+    text: Option<&str>,
+) {
+    let mut open_flag = *open;
+    let mut close_after_save = false;
+    egui::Window::new("Журнал диагностики сканера")
+        .open(&mut open_flag)
+        .collapsible(false)
+        .resizable(true)
+        .default_width(700.0)
+        .show(ctx, |ui| {
+            let Some(text) = text else {
+                ui.label("Отчёт ещё не собран.");
+                return;
+            };
+            ui.horizontal(|ui| {
+                if ui.button("Копировать").clicked() {
+                    ui.ctx().copy_text(text.to_string());
+                }
+                if ui.button("Сохранить…").clicked()
+                    && let Some(path) = rfd::FileDialog::new()
+                        .set_file_name("журнал_диагностики_сканера.txt")
+                        .add_filter("Текст", &["txt"])
+                        .save_file()
+                    && std::fs::write(&path, text).is_ok()
+                {
+                    close_after_save = true;
+                }
+                ui.label(
+                    egui::RichText::new(format!("Символов: {}", text.chars().count()))
+                        .small()
+                        .color(palette.muted),
+                );
+            });
+            ui.separator();
+            egui::ScrollArea::vertical()
+                .max_height(460.0)
+                .show(ui, |ui| {
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(text).small().monospace())
+                            .selectable(true),
+                    );
+                });
+        });
+    if close_after_save {
+        open_flag = false;
+    }
+    *open = open_flag;
+}
+
 impl DctoolsApp {
+    /// Глобальный алерт ПОВЕРХ всех панелей: красный при ошибке даты,
+    /// зелёный «Исправлено!» — пока пользователь не начал править поле.
+    fn draw_date_alert_overlay(&self, ctx: &egui::Context, palette: &theme::Palette) {
+        let err = if !self.labels.prod_date_error.is_empty() {
+            Some(format!(
+                "Дата производства: {}",
+                self.labels.prod_date_error
+            ))
+        } else if !self.labels.exp_date_error.is_empty() {
+            Some(format!("Годен до: {}", self.labels.exp_date_error))
+        } else {
+            None
+        };
+        if let Some(msg) = err {
+            let color = palette.danger;
+            let fill = color.gamma_multiply(0.16);
+            self.paint_date_alert(ctx, &msg, color, fill);
+        } else if self.labels.date_alert_active && self.labels.date_format_changed {
+            let color = palette.success;
+            let fill = color.gamma_multiply(0.16);
+            self.paint_date_alert(ctx, "Исправлено!", color, fill);
+        }
+    }
+
+    fn paint_date_alert(
+        &self,
+        ctx: &egui::Context,
+        msg: &str,
+        color: egui::Color32,
+        fill: egui::Color32,
+    ) {
+        egui::Area::new(egui::Id::new("date_alert_overlay"))
+            .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 40.0))
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                egui::Frame::new()
+                    .fill(fill)
+                    .stroke(egui::Stroke::new(1.0_f32, color))
+                    .corner_radius(egui::CornerRadius::same(10))
+                    .inner_margin(egui::Margin::symmetric(16, 10))
+                    .show(ui, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(egui::RichText::new("⚠").size(16.0).color(color));
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "{msg} — введите правильную дату или измените формат"
+                                ))
+                                .color(color)
+                                .strong(),
+                            );
+                        });
+                    });
+            });
+    }
+
     fn output_dir(&self) -> &PathBuf {
         match self.tab {
             Tab::Labels => &self.labels.output_dir,
@@ -1322,52 +2630,71 @@ impl DctoolsApp {
 
         ui.vertical(|ui| {
             ui.set_max_width(form_width);
-            let field_w = (form_width - 460.0).clamp(140.0, 560.0);
-            ui.horizontal(|ui| {
-                ui.label("Источник кодов:");
-                if ui.button("CSV…").clicked()
-                    && let Some(path) = rfd::FileDialog::new()
-                        .add_filter("CSV", &["csv", "txt"])
-                        .pick_file()
-                {
-                    let (codes, skipped) = std::fs::read_to_string(&path)
-                        .map(|text| split_zint_compatible(parse_csv_codes(&text)))
-                        .unwrap_or_default();
-                    self.labels.codes = codes;
-                    self.labels.dm_cache.clear();
-                    if !skipped.is_empty() {
-                        self.set_status(
-                            format!(
-                                "Пропущено {} строк(и) с не-ASCII символами — zint их не принимает",
-                                skipped.len()
-                            ),
-                            true,
-                        );
-                    }
-                    self.labels.csv = Some(path.clone());
-                    self.labels.source_name = format!(
-                        "CSV: {}",
-                        path.file_name()
-                            .map(|name| name.to_string_lossy().to_string())
-                            .unwrap_or_else(|| path.display().to_string())
+            // Строка источника: полный путь к файлу/папке + сводка по типам и числу кодов.
+            let source_lines: Vec<String> = self
+                .labels
+                .source_name
+                .lines()
+                .map(|s| s.to_string())
+                .collect();
+            if source_lines.is_empty() {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(egui::RichText::new("Источник:").strong().color(palette.text));
+                    ui.label(
+                        egui::RichText::new("файл не выбран — выберите CSV, PDF или изображения")
+                            .italics()
+                            .color(palette.muted),
+                    );
+                });
+            } else if source_lines.len() == 1 {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(egui::RichText::new("Источник:").strong().color(palette.text));
+                    ui.label(
+                        egui::RichText::new(source_lines[0].clone())
+                            .color(palette.success)
+                            .monospace(),
+                    );
+                });
+            } else {
+                let (head, tail) = source_lines.split_at(source_lines.len() - 1);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(egui::RichText::new("Источник:").strong().color(palette.text));
+                    ui.label(
+                        egui::RichText::new(head.join(" | "))
+                            .color(palette.text)
+                            .monospace(),
+                    );
+                });
+                // Сводка — отдельной строкой, чтобы не обрывалась у края.
+                if let Some(summary) = tail.first() {
+                    ui.label(
+                        egui::RichText::new(summary.clone())
+                            .color(palette.success)
+                            .monospace(),
                     );
                 }
-                if ui.button("PDF…").clicked()
-                    && let Some(path) = rfd::FileDialog::new()
-                        .add_filter("PDF", &["pdf"])
-                        .pick_file()
+            }
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                if ui
+                    .button("Выбрать файлы…")
+                    .on_hover_text(
+                        "CSV/TXT, PDF или изображения (PNG/JPG/BMP/WebP) — отовсюду распознаются DataMatrix",
+                    )
+                    .clicked()
                 {
-                    self.load_pdf_codes(&path);
+                    self.add_codes_files();
                 }
-                ui.label({
-                    let name = self.labels.source_name.clone();
-                    if name.is_empty() {
-                        "файл не выбран".to_string()
-                    } else {
-                        name
-                    }
-                });
+                if ui
+                    .button("Выбрать папку…")
+                    .on_hover_text("Рекурсивно собрать все CSV/TXT/PDF и изображения из папки")
+                    .clicked()
+                {
+                    self.add_codes_folder();
+                }
             });
+            ui.add_space(4.0);
+            ui.add_space(2.0);
 
             ui.add_space(6.0);
             ui.horizontal(|ui| {
@@ -1380,8 +2707,18 @@ impl DctoolsApp {
                         }
                     });
             });
+            let (label_w, label_h) = parse_label_size(&self.labels.size);
+            if label_w.min(label_h) < dctools_core::FULL_CODE_MIN_SIDE_MM {
+                ui.label(
+                    egui::RichText::new(
+                        "Меньше 20×20 мм печатается только укороченный код «Честного знака» (AI 93): полный код туда не помещается, а из полного укороченный не получается.",
+                    )
+                    .small(),
+                );
+            }
 
             ui.add_space(6.0);
+            let date_w = date_field_width(ui);
             egui::Grid::new("label_fields")
                 .num_columns(5)
                 .spacing([12.0, 6.0])
@@ -1389,43 +2726,78 @@ impl DctoolsApp {
                     ui.label("Дата производства:");
                     ui.horizontal(|ui| {
                         let format = self.labels.prod_format;
-                        date_field(
+                        let err = date_field(
                             ui,
                             &mut self.labels.production_date,
-                            (field_w - 120.0).max(80.0),
+                            date_w,
                             format,
+                            false,
+                            &mut self.labels.date_alert_active,
+                            &mut self.labels.date_format_changed,
+                            None,
                         );
-                        date_format_combo(ui, &mut self.labels.prod_format, "prod_fmt");
+                        self.labels.prod_date_error = err.unwrap_or_default();
+                        date_format_combo(
+                            ui,
+                            &mut self.labels.prod_format,
+                            &mut self.labels.date_format_changed,
+                            "prod_fmt",
+                        );
                     });
                     ui.checkbox(&mut self.labels.show_date, "Показ.");
                     ui.checkbox(&mut self.labels.bold_date, "Жирн.");
-                    font_size(ui, &mut self.labels.font_date);
+                    font_size_combo(ui, &mut self.labels.font_date, "font_date");
                     ui.end_row();
                     ui.label("Годен до:");
                     ui.horizontal(|ui| {
                         let format = self.labels.exp_format;
-                        date_field(
+                        let extra = if !self.labels.production_date.trim().is_empty()
+                            && !self.labels.expiry.trim().is_empty()
+                            && let (Some(prod), Some(exp)) = (
+                                parse_date(
+                                    &self.labels.production_date,
+                                    self.labels.prod_format,
+                                ),
+                                parse_date(&self.labels.expiry, self.labels.exp_format),
+                            )
+                            && exp < prod
+                        {
+                            Some("Годен до раньше даты производства")
+                        } else {
+                            None
+                        };
+                        let err = date_field(
                             ui,
                             &mut self.labels.expiry,
-                            (field_w - 120.0).max(80.0),
+                            date_w,
                             format,
+                            true,
+                            &mut self.labels.date_alert_active,
+                            &mut self.labels.date_format_changed,
+                            extra,
                         );
-                        date_format_combo(ui, &mut self.labels.exp_format, "exp_fmt");
+                        self.labels.exp_date_error = err.unwrap_or_default();
+                        date_format_combo(
+                            ui,
+                            &mut self.labels.exp_format,
+                            &mut self.labels.date_format_changed,
+                            "exp_fmt",
+                        );
                     });
                     ui.checkbox(&mut self.labels.show_expiry, "Показ.");
                     ui.checkbox(&mut self.labels.bold_expiry, "Жирн.");
-                    font_size(ui, &mut self.labels.font_expiry);
+                    font_size_combo(ui, &mut self.labels.font_expiry, "font_expiry");
                     ui.end_row();
                     ui.label("Партия:");
-                    text_field(ui, &mut self.labels.batch, field_w);
+                    text_field(ui, &mut self.labels.batch, date_w);
                     ui.checkbox(&mut self.labels.show_batch, "Показ.");
                     ui.checkbox(&mut self.labels.bold_batch, "Жирн.");
-                    font_size(ui, &mut self.labels.font_batch);
+                    font_size_combo(ui, &mut self.labels.font_batch, "font_batch");
                     ui.end_row();
                 });
             ui.horizontal(|ui| {
                 ui.label("Код, пт:");
-                font_size(ui, &mut self.labels.font_pt);
+                font_size_combo(ui, &mut self.labels.font_pt, "font_code");
                 ui.checkbox(&mut self.labels.bold_code, "Код жирным");
             });
             ui.checkbox(&mut self.labels.show_code, "Печатать код под меткой");
@@ -1443,13 +2815,25 @@ impl DctoolsApp {
 
             ui.add_space(12.0);
             ui.horizontal_wrapped(|ui| {
-                if ui.button("Сгенерировать PDF").clicked() {
+                if ui
+                    .button("Сгенерировать PDF")
+                    .on_hover_text("Создать PDF-лист этикеток из загруженных кодов")
+                    .clicked()
+                {
                     self.generate_labels();
                 }
-                if ui.button("Проверить коды").clicked() {
+                if ui
+                    .button("Проверить коды")
+                    .on_hover_text("Сколько кодов загружено, есть ли повторы, какая длина")
+                    .clicked()
+                {
                     self.check_codes();
                 }
-                if ui.button("Отчёт о партии").clicked() {
+                if ui
+                    .button("Отчёт о партии")
+                    .on_hover_text("Сохранить текстовый отчёт: параметры этикетки и статистику")
+                    .clicked()
+                {
                     self.batch_report();
                 }
             });
@@ -1473,22 +2857,27 @@ impl DctoolsApp {
         ui.add_space(18.0);
         ui.vertical(|ui| {
             ui.horizontal(|ui| {
+                // На квадратной этикетке сбоку для текста нет места —
+                // DataMatrix там только сверху по центру.
+                let square = is_square_size(&self.labels.size);
+                if square {
+                    self.labels.code_pos = CodePos::Center;
+                }
                 ui.label("Код на этикетке:");
-                egui::ComboBox::from_id_salt("code_pos")
-                    .selected_text(match self.labels.code_pos {
-                        CodePos::Center => "по центру",
-                        CodePos::Left => "слева",
-                        CodePos::Right => "справа",
-                    })
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(
-                            &mut self.labels.code_pos,
-                            CodePos::Center,
-                            "по центру",
-                        );
-                        ui.selectable_value(&mut self.labels.code_pos, CodePos::Left, "слева");
-                        ui.selectable_value(&mut self.labels.code_pos, CodePos::Right, "справа");
-                    });
+                // Не выпадающий список, а видимые варианты: без прокрутки
+                // и без «прыгающего» меню у нижнего края окна.
+                ui.selectable_value(&mut self.labels.code_pos, CodePos::Center, "по центру");
+                if !square {
+                    ui.selectable_value(&mut self.labels.code_pos, CodePos::Left, "слева");
+                    ui.selectable_value(&mut self.labels.code_pos, CodePos::Right, "справа");
+                }
+                if square {
+                    ui.label(
+                        egui::RichText::new("на квадратной этикетке — только по центру")
+                            .small()
+                            .color(palette.muted),
+                    );
+                }
                 ui.add_space(16.0);
                 ui.label(
                     egui::RichText::new(format!("Кодов в файле: {}", self.labels.codes.len()))
@@ -1563,16 +2952,12 @@ impl DctoolsApp {
             );
 
             ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                ui.label("Размер, мм:");
-                egui::ComboBox::from_id_salt("quick_size")
-                    .selected_text(self.quick.size.clone())
-                    .show_ui(ui, |ui| {
-                        for size in SIZES {
-                            ui.selectable_value(&mut self.quick.size, (*size).to_string(), *size);
-                        }
-                    });
-            });
+            ui.label(
+                egui::RichText::new(
+                    "Каждый код печатается на отдельном листе A4 и занимает его целиком.",
+                )
+                .small(),
+            );
 
             ui.add_space(6.0);
             egui::Grid::new("quick_fields")
@@ -1812,6 +3197,10 @@ impl DctoolsApp {
             if ui.button("Очистить").clicked() {
                 self.scanner.codes.clear();
             }
+            if ui.button("Журнал диагностики…").clicked() {
+                self.scanner_diag_text = Some(dctools_scan::collect_diagnostic());
+                self.show_scanner_diag = true;
+            }
         });
     }
 
@@ -1893,41 +3282,261 @@ impl DctoolsApp {
     }
 }
 
-fn date_field(ui: &mut egui::Ui, text: &mut String, width: f32, format: DateFormat) {
-    let response = ui.add_sized([width, 22.0], egui::TextEdit::singleline(text));
+/// Ширина поля ровно под 10 символов даты (`00.00.0000`).
+fn date_field_width(ui: &egui::Ui) -> f32 {
+    let font_id = egui::TextStyle::Body.resolve(ui.style());
+    let text_width = ui.fonts(|fonts| {
+        fonts
+            .layout_no_wrap(
+                "00.00.0000".to_string(),
+                font_id,
+                egui::Color32::PLACEHOLDER,
+            )
+            .size()
+            .x
+    });
+    (text_width + 16.0).ceil()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn date_field(
+    ui: &mut egui::Ui,
+    text: &mut String,
+    width: f32,
+    format: DateFormat,
+    allow_future: bool,
+    alert_active: &mut bool,
+    format_changed: &mut bool,
+    extra_error: Option<&str>,
+) -> Option<String> {
+    let before = text.clone();
+    let output = egui::TextEdit::singleline(text)
+        .cursor_at_end(true)
+        .desired_width(width)
+        .clip_text(true)
+        .min_size(egui::vec2(width, 22.0))
+        .show(ui);
+    let response = output.response.clone();
     if response.changed() {
-        let (mask, mask_len) = match format {
-            DateFormat::DayMonthYear => ([2, 4], 2usize),
-            DateFormat::DayMonthYearShort => ([2, 4], 2usize),
-            DateFormat::MonthYear => ([2, 0], 1usize),
-            DateFormat::MonthYearShort => ([2, 0], 1usize),
-        };
-        let digits: String = text.chars().filter(|c| c.is_ascii_digit()).collect();
-        let mut formatted = String::new();
-        for (index, ch) in digits.chars().enumerate() {
-            if mask[..mask_len].contains(&index) {
-                formatted.push('.');
-            }
-            formatted.push(ch);
+        // Пользователь снова правит поле: зелёное «Исправлено!» актуально
+        // только сразу после смены формата, поэтому сбрасываем признак.
+        *format_changed = false;
+        // Если поле уже валидно (было зелёное «Исправлено!»), убираем алерт.
+        if *alert_active && normalize_date(text, format).is_ok() {
+            *alert_active = false;
         }
-        let max_len = mask_len + mask[mask_len - 1];
-        if formatted.chars().count() > max_len {
-            formatted.truncate(max_len);
-            while formatted.ends_with('.') {
-                formatted.pop();
-            }
+        // При удалении не дописываем точку заново: иначе её нельзя стереть.
+        let deleting = text.chars().count() < before.chars().count();
+        let mut masked = apply_date_mask(text, format);
+        if !deleting && let Some(with_dot) = append_segment_dot(&masked, format) {
+            masked = with_dot;
         }
-        *text = formatted;
+        if masked != *text {
+            *text = masked;
+            // После перезаписи текста маской egui сохранил состояние со старым
+            // курсором: вернуть курсор в конец нового текста.
+            let id = response.id;
+            let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+            use egui::text::{CCursor, CCursorRange};
+            let end = CCursor::new(text.chars().count());
+            state.cursor.set_char_range(Some(CCursorRange::one(end)));
+            egui::TextEdit::store_state(ui.ctx(), id, state);
+        }
     }
-    if response.lost_focus()
-        && !text.trim().is_empty()
-        && let Ok(value) = normalize_date(text, format)
+    if response.lost_focus() && !text.trim().is_empty() {
+        if let Ok(value) = normalize_date(text, format) {
+            *text = value;
+        } else {
+            // Без системного окна: залипающий умный алерт поверх всех форм.
+            let hint = date_error_hint(text, format, allow_future);
+            *alert_active = true;
+            return Some(hint);
+        }
+    }
+    // Live-проверка: показываем подсказку только когда дата дописана до конца
+    // маски (введены все цифры для выбранного формата), иначе это мешает вводу.
+    let error_hint = if date_is_complete(text, format) {
+        date_error_hint(text, format, allow_future)
+    } else {
+        String::new()
+    };
+    let extra_hint = extra_error.unwrap_or("").to_string();
+    // Объединяем: сначала неверная дата, затем «годен до раньше производства».
+    let combined = if !error_hint.is_empty() {
+        Some(error_hint)
+    } else if !extra_hint.is_empty() {
+        Some(extra_hint)
+    } else {
+        None
+    };
+    if let Some(hint) = combined {
+        *alert_active = true;
+        return Some(hint);
+    }
+    None
+}
+
+/// Дата считается «дописанной», когда введено нужное число цифр формата
+/// (4 для ММ.ГГ, 6 для ММ.ГГГГ / ДД.ММ.ГГ, 8 для ДД.ММ.ГГГГ).
+fn date_is_complete(raw: &str, format: DateFormat) -> bool {
+    let digits = raw.chars().filter(|c| c.is_ascii_digit()).count();
+    let needed = match format {
+        DateFormat::MonthYear | DateFormat::DayMonthYearShort => 6,
+        DateFormat::MonthYearShort => 4,
+        DateFormat::DayMonthYear => 8,
+    };
+    digits >= needed
+}
+
+/// Умный разбор ошибки даты: конкретная причина + конкретная подсказка.
+fn date_error_hint(raw: &str, format: DateFormat, allow_future: bool) -> String {
+    let format_label = format.label();
+    let raw = raw.trim();
+    let digits: Vec<char> = raw.chars().filter(|c| c.is_ascii_digit()).collect();
+    let parts: Vec<&str> = raw.split('.').collect();
+    let day = |s: &str| s.trim().parse::<i64>().ok();
+    let month = |s: &str| s.trim().parse::<i64>().ok();
+    let year = |s: &str| s.trim().parse::<i64>().ok();
+
+    // 1. Вводится день при формате «ММ.ГГГГ» — предлагаем формат с днём.
+    if !format.has_day() && parts.len() >= 3 {
+        return format!(
+            "Вы вводите день, но выбран формат {format_label}. Переключите формат на «ДД.ММ.ГГГГ», чтобы указать день"
+        );
+    }
+    // 2. Вводится только месяц.год при формате «ДД.ММ.ГГГГ» — предлагаем без дня.
+    if format.has_day() && parts.len() == 2 {
+        return format!(
+            "Вы вводите без дня, но выбран формат {format_label}. Переключите формат на «ММ.ГГГГ», или введите день.месяц.год"
+        );
+    }
+    // 3. Не хватает цифр — незаконченный ввод, не ругаемся.
+    let need = match format {
+        DateFormat::MonthYear | DateFormat::DayMonthYearShort => 6,
+        DateFormat::MonthYearShort => 4,
+        DateFormat::DayMonthYear => 8,
+    };
+    if digits.len() < need {
+        return format!(
+            "Дата не дописана: нужно {need} цифр в формате {format_label}, сейчас {}",
+            digits.len()
+        );
+    }
+    // 4. Месяц вне 1..12.
+    let month_val = match (parts.len(), format.has_day()) {
+        (2, false) => month(parts[0]),
+        (3, _) => month(parts[1]),
+        _ => None,
+    };
+    if let Some(m) = month_val
+        && !(1..=12).contains(&m)
     {
-        *text = value;
+        return format!("Месяца {m} не существует — введите месяц от 01 до 12");
+    }
+    // 5. День: нулевой/большой для месяца.
+    if format.has_day() && parts.len() == 3 {
+        let d = day(parts[0]);
+        let m = month(parts[1]);
+        if let (Some(d), Some(_)) = (d, m)
+            && !(1..=31).contains(&d)
+        {
+            return format!("Дня {d} не существует — введите день от 01 до 31");
+        }
+        // Точная проверка дней в месяце (31.02 — нет).
+        if let (Some(d), Some(_)) = (d, m)
+            && let Some(compact) = parse_date(raw, format)
+        {
+            let max_day = days_in_month(compact.year(), compact.month());
+            if d > max_day {
+                return format!(
+                    "В месяце {:02} только {max_day} дн. — указан день {d}",
+                    compact.month()
+                );
+            }
+        }
+    }
+    // 6. Год: двузначный vs полный, слишком старый, будущий.
+    if let Some(y) = match (parts.len(), format.has_day()) {
+        (2, false) => year(parts[1]),
+        (3, _) => year(parts[2]),
+        _ => None,
+    } {
+        if !format.has_full_year() && !(0..=99).contains(&y) {
+            return format!(
+                "Год {y} больше 99 — в формате {format_label} год из двух цифр (напр. 26). Либо переключите формат на «ДД.ММ.ГГГГ»"
+            );
+        }
+        if format.has_full_year() && y < 1900 {
+            return format!(
+                "Года {y} не существует — введите год от 1900. Если имели в виду короткий год, переключите формат на «ММ.ГГ»"
+            );
+        }
+        if format.has_full_year() && y > 2100 {
+            return format!("Год {y} выглядит нереалистичным — проверьте год (например 2026)");
+        }
+    }
+    // 7. Будущее для даты производства.
+    match validate_date_today(raw, format, allow_future) {
+        Err(dctools_core::DateProblem::FutureDay) => {
+            "Дата производства не может быть позже сегодняшнего дня".to_string()
+        }
+        Err(dctools_core::DateProblem::FutureMonth) => {
+            "Дата производства не может быть позже текущего месяца".to_string()
+        }
+        Err(_) => format!("Такой даты нет ({format_label}) — проверьте день, месяц и год"),
+        Ok(()) => String::new(),
     }
 }
 
-fn date_format_combo(ui: &mut egui::Ui, format: &mut DateFormat, id: &str) {
+/// Применяет маску ввода даты: оставляет только цифры (не больше, чем в формате),
+/// подставляет точки и ограничивает длину числом цифр формата + число точек.
+fn apply_date_mask(raw: &str, format: DateFormat) -> String {
+    let (mask, mask_len) = match format {
+        DateFormat::DayMonthYear => ([2, 4], 2usize),
+        DateFormat::DayMonthYearShort => ([2, 4], 2usize),
+        DateFormat::MonthYear => ([2, 0], 1usize),
+        DateFormat::MonthYearShort => ([2, 0], 1usize),
+    };
+    let max_digits = match format {
+        DateFormat::DayMonthYear => 8,
+        DateFormat::DayMonthYearShort => 6,
+        DateFormat::MonthYear => 6,
+        DateFormat::MonthYearShort => 4,
+    };
+    let digits: String = raw
+        .chars()
+        .filter(|c| c.is_ascii_digit())
+        .take(max_digits)
+        .collect();
+    let mut formatted = String::new();
+    for (index, ch) in digits.chars().enumerate() {
+        if mask[..mask_len].contains(&index) {
+            formatted.push('.');
+        }
+        formatted.push(ch);
+    }
+    formatted
+}
+
+/// Точка сразу после завершённого сегмента: «03» → «03.», «03.05» → «03.05.».
+/// Не срабатывает, когда дата уже дописана целиком.
+fn append_segment_dot(masked: &str, format: DateFormat) -> Option<String> {
+    let digits = masked.chars().filter(|c| c.is_ascii_digit()).count();
+    let (boundaries, max_digits): (&[usize], usize) = match format {
+        DateFormat::DayMonthYear => (&[2, 4], 8),
+        DateFormat::DayMonthYearShort => (&[2, 4], 6),
+        DateFormat::MonthYear => (&[2], 6),
+        DateFormat::MonthYearShort => (&[2], 4),
+    };
+    if digits < max_digits && boundaries.contains(&digits) && !masked.ends_with('.') {
+        Some(format!("{masked}."))
+    } else {
+        None
+    }
+}
+
+fn date_format_combo(ui: &mut egui::Ui, format: &mut DateFormat, changed: &mut bool, id: &str) {
+    let before = *format;
     egui::ComboBox::from_id_salt(id)
         .selected_text(format.label())
         .width(108.0)
@@ -1941,21 +3550,49 @@ fn date_format_combo(ui: &mut egui::Ui, format: &mut DateFormat, id: &str) {
                 ui.selectable_value(format, option, option.label());
             }
         });
+    if *format != before {
+        *changed = true;
+    }
 }
 
-fn font_size(ui: &mut egui::Ui, value: &mut f32) {
-    ui.add(
-        egui::DragValue::new(value)
-            .range(3.0..=24.0)
-            .speed(0.1)
-            .fixed_decimals(1),
-    );
-    // DragValue по умолчанию включает курсор-«стрелки влево-вправо»; возвращаем обычный.
-    ui.output_mut(|out| out.cursor_icon = egui::CursorIcon::Default);
+fn days_in_month(year: i32, month: u32) -> i64 {
+    let (y, m) = if month == 12 {
+        (year + 1, 1)
+    } else {
+        (year, month + 1)
+    };
+    let first_next = chrono::NaiveDate::from_ymd_opt(y, m, 1)
+        .unwrap_or_else(|| chrono::NaiveDate::from_ymd_opt(year, month, 28).expect("дата"));
+    let last = first_next.pred_opt().unwrap_or(first_next);
+    last.day() as i64
+}
+
+/// Высота шрифта: «авто» (0.0 — подбирается по ширине этикетки и длине
+/// строки) либо фиксированные 5/6/7 пт.
+fn font_size_combo(ui: &mut egui::Ui, value: &mut f32, id: &str) {
+    let selected = if *value <= 0.0 {
+        "авто".to_string()
+    } else {
+        format!("{:.1}", *value)
+    };
+    egui::ComboBox::from_id_salt(id)
+        .selected_text(selected)
+        .width(88.0)
+        .show_ui(ui, |ui| {
+            ui.selectable_value(value, 0.0, "авто");
+            for pt in [5.0_f32, 6.0, 7.0] {
+                ui.selectable_value(value, pt, format!("{pt:.1}"));
+            }
+        });
 }
 
 fn text_field(ui: &mut egui::Ui, text: &mut String, width: f32) {
-    ui.add_sized([width, 22.0], egui::TextEdit::singleline(text));
+    ui.add(
+        egui::TextEdit::singleline(text)
+            .desired_width(width)
+            .clip_text(true)
+            .min_size(egui::vec2(width, 22.0)),
+    );
 }
 
 fn non_empty(text: &str) -> Option<String> {
@@ -1984,6 +3621,10 @@ struct PreviewData {
     font_expiry: f32,
     font_batch: f32,
     font_code: f32,
+    bold_date: bool,
+    bold_expiry: bool,
+    bold_batch: bool,
+    bold_code: bool,
 }
 
 fn parse_label_size(size: &str) -> (f32, f32) {
@@ -1997,13 +3638,48 @@ fn parse_label_size(size: &str) -> (f32, f32) {
     }
 }
 
-fn clip_text(text: &str, max_chars: f32) -> String {
-    let limit = max_chars.max(4.0) as usize;
-    let mut out: String = text.chars().take(limit).collect();
-    if text.chars().count() > limit {
-        out.push('…');
+/// Квадратная ли этикетка: для неё боковая раскладка не имеет смысла —
+/// на 15×15 рядом с DataMatrix текст не помещается.
+fn is_square_size(size: &str) -> bool {
+    let (w, h) = parse_label_size(size);
+    (w - h).abs() < 0.01
+}
+
+/// Переносит текст по словам под ширину строки (в символах), чтобы в
+/// предпросмотре ничего не обрезалось многоточием.
+fn wrap_preview(text: &str, max_chars: usize) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    let mut current = String::new();
+    for word in text.split_whitespace() {
+        let candidate = if current.is_empty() {
+            word.chars().count()
+        } else {
+            current.chars().count() + 1 + word.chars().count()
+        };
+        if candidate <= max_chars {
+            if !current.is_empty() {
+                current.push(' ');
+            }
+            current.push_str(word);
+        } else {
+            if !current.is_empty() {
+                lines.push(std::mem::take(&mut current));
+            }
+            current.push_str(word);
+            while current.chars().count() > max_chars {
+                let head: String = current.chars().take(max_chars).collect();
+                current = current.chars().skip(max_chars).collect();
+                lines.push(head);
+            }
+        }
     }
-    out
+    if !current.is_empty() {
+        lines.push(current);
+    }
+    if lines.is_empty() {
+        lines.push(String::new());
+    }
+    lines
 }
 
 fn label_preview(
@@ -2056,34 +3732,51 @@ fn label_preview(
         rows.push((
             format!("Дата производства: {}", data.date.trim()),
             data.font_date,
-            false,
+            data.bold_date,
         ));
     }
     if !data.expiry.trim().is_empty() {
         rows.push((
             format!("Годен до: {}", data.expiry.trim()),
             data.font_expiry,
-            false,
+            data.bold_expiry,
         ));
     }
     if !data.batch.trim().is_empty() {
         rows.push((
             format!("Партия: {}", data.batch.trim()),
             data.font_batch,
-            false,
+            data.bold_batch,
         ));
     }
 
-    let dm_size = (inner.width() * 0.34).min(inner.height() * 0.42).max(28.0);
-    let dm_x = match data.code_pos {
+    // Раскладка как в оригинале: по центру — DM сверху, строки по центру
+    // под ним; слева/справа — DM сбоку по центру высоты, текст в соседней
+    // колонке с отступом 6 pt.
+    // На квадратной этикетке боковая раскладка не имеет смысла.
+    let code_pos = if is_square_size(&data.size) {
+        CodePos::Center
+    } else {
+        data.code_pos
+    };
+    let side = matches!(code_pos, CodePos::Left | CodePos::Right);
+    let gap = 6.0 * 0.3528 * px_per_mm;
+    let dm_size = if side {
+        (inner.width() * 0.52).min(inner.height() * 0.9).max(24.0)
+    } else {
+        (inner.width() * 0.42).min(inner.height() * 0.45).max(24.0)
+    };
+    let dm_x = match code_pos {
         CodePos::Left => inner.left(),
         CodePos::Right => inner.right() - dm_size,
         CodePos::Center => inner.left() + (inner.width() - dm_size) / 2.0,
     };
-    let dm_rect = egui::Rect::from_min_size(
-        egui::pos2(dm_x, inner.bottom() - dm_size),
-        egui::vec2(dm_size, dm_size),
-    );
+    let dm_y = if side {
+        inner.center().y - dm_size / 2.0
+    } else {
+        inner.top()
+    };
+    let dm_rect = egui::Rect::from_min_size(egui::pos2(dm_x, dm_y), egui::vec2(dm_size, dm_size));
     let cell = dm_size / 8.0;
     if let Some(texture) = dm {
         ui.painter().image(
@@ -2110,35 +3803,92 @@ fn label_preview(
         }
     }
 
-    let painter = ui.painter();
-    let text_right = dm_rect.left() - 6.0;
-    let mut y = inner.top();
+    // Текстовый столбец: по центру — вся ширина, сбоку — рядом с DM.
+    let (text_x, text_w) = match code_pos {
+        CodePos::Center => (inner.left(), inner.width()),
+        CodePos::Left => (
+            inner.left() + dm_size + gap,
+            (inner.width() - dm_size - gap).max(8.0),
+        ),
+        CodePos::Right => (inner.left(), (inner.width() - dm_size - gap).max(8.0)),
+    };
+    let text_w_mm = text_w / px_per_mm;
+    let col_center = text_x + text_w / 2.0;
+
+    // Строки собираем заранее: нужна высота блока для вертикального
+    // центрирования в боковой раскладке.
+    let mut lines: Vec<(String, f32, bool, bool)> = Vec::new();
     for (row, pt, bold) in rows {
+        let pt = if pt <= 0.0 {
+            dctools_labels::auto_font_pt(text_w_mm, row.chars().count())
+        } else {
+            pt
+        };
         let px = to_px(pt);
-        if y + px > inner.bottom() {
-            break;
+        let max_chars = (text_w / (px * 0.55)).floor().max(4.0) as usize;
+        for line in wrap_preview(&row, max_chars) {
+            lines.push((line, px, bold, false));
         }
-        let clipped = clip_text(&row, (text_right - inner.left()) / (px * 0.55));
-        painter.text(
-            egui::pos2(inner.left(), y),
-            egui::Align2::LEFT_TOP,
-            clipped,
-            egui::FontId::proportional(px),
-            if bold { ink } else { ink.gamma_multiply(0.9) },
-        );
-        y += px * 1.25;
     }
     if data.show_code
         && let Some(code) = data.code.as_deref()
     {
         let short: String = code.replace('\u{1d}', "/").chars().take(34).collect();
+        let code_pt = if data.font_code <= 0.0 {
+            dctools_labels::auto_font_pt(text_w_mm, short.chars().count())
+        } else {
+            data.font_code
+        };
+        let px = to_px(code_pt);
+        let max_chars = (text_w / (px * 0.6)).floor().max(4.0) as usize;
+        for line in wrap_preview(&short, max_chars) {
+            lines.push((line, px, data.bold_code, true));
+        }
+    }
+
+    let total_h: f32 = lines.iter().map(|(_, px, _, _)| px * 1.25).sum();
+    let mut y = if side {
+        (inner.center().y - total_h / 2.0).max(inner.top())
+    } else {
+        dm_rect.bottom() + 4.0
+    };
+    let painter = ui.painter();
+    for (line, px, bold, mono) in lines {
+        if y + px > inner.bottom() {
+            break;
+        }
+        let font = if mono {
+            egui::FontId::monospace(px)
+        } else {
+            egui::FontId::proportional(px)
+        };
+        let char_w = if mono { 0.6 } else { 0.55 };
+        let line_w = line.chars().count() as f32 * px * char_w;
+        let x = if side {
+            (col_center - line_w / 2.0).max(text_x)
+        } else {
+            (inner.center().x - line_w / 2.0).max(inner.left())
+        };
+        let color = if bold { ink } else { ink.gamma_multiply(0.9) };
         painter.text(
-            egui::pos2(inner.left(), inner.bottom()),
-            egui::Align2::LEFT_BOTTOM,
-            short,
-            egui::FontId::monospace(to_px(data.font_code)),
-            ink,
+            egui::pos2(x, y),
+            egui::Align2::LEFT_TOP,
+            &line,
+            font.clone(),
+            color,
         );
+        if bold {
+            // В egui нет отдельного жирного начертания — дублируем
+            // со сдвигом на доли пикселя.
+            painter.text(
+                egui::pos2(x + 0.7, y),
+                egui::Align2::LEFT_TOP,
+                &line,
+                font,
+                color,
+            );
+        }
+        y += px * 1.25;
     }
 }
 
@@ -2172,6 +3922,10 @@ impl LabelsState {
             font_expiry: self.font_expiry,
             font_batch: self.font_batch,
             font_code: self.font_pt,
+            bold_date: self.bold_date,
+            bold_expiry: self.bold_expiry,
+            bold_batch: self.bold_batch,
+            bold_code: self.bold_code,
         }
     }
 }
@@ -2192,12 +3946,16 @@ impl SingleState {
             },
             show_code: self.show_code,
             code_pos: CodePos::Center,
-            font_heading: 6.0,
-            font_price: 6.0,
-            font_date: 6.0,
-            font_expiry: 6.0,
-            font_batch: 6.0,
-            font_code: 6.0,
+            font_heading: 0.0,
+            font_price: 0.0,
+            font_date: 0.0,
+            font_expiry: 0.0,
+            font_batch: 0.0,
+            font_code: 0.0,
+            bold_date: false,
+            bold_expiry: false,
+            bold_batch: false,
+            bold_code: false,
         }
     }
 }
@@ -2219,12 +3977,16 @@ impl QuickState {
                 .map(str::to_string),
             show_code: self.show_code,
             code_pos: CodePos::Center,
-            font_heading: 6.0,
-            font_price: 6.0,
-            font_date: 6.0,
-            font_expiry: 6.0,
-            font_batch: 6.0,
-            font_code: 6.0,
+            font_heading: 0.0,
+            font_price: 0.0,
+            font_date: 0.0,
+            font_expiry: 0.0,
+            font_batch: 0.0,
+            font_code: 0.0,
+            bold_date: false,
+            bold_expiry: false,
+            bold_batch: false,
+            bold_code: false,
         }
     }
 }
@@ -2407,5 +4169,160 @@ mod tests {
         assert_eq!(parsed.expiry, template.expiry);
         assert_eq!(parsed.batch, template.batch);
         assert!(parsed.show_code);
+    }
+
+    #[test]
+    fn date_mask_inserts_dots_and_limits_length() {
+        assert_eq!(apply_date_mask("", DateFormat::MonthYear), "");
+        assert_eq!(apply_date_mask("1", DateFormat::MonthYear), "1");
+        assert_eq!(apply_date_mask("10", DateFormat::MonthYear), "10");
+        assert_eq!(apply_date_mask("102026", DateFormat::MonthYear), "10.2026");
+        assert_eq!(apply_date_mask("1020267", DateFormat::MonthYear), "10.2026");
+        assert_eq!(apply_date_mask("1252026", DateFormat::MonthYear), "12.5202");
+        assert_eq!(
+            apply_date_mask("01212026", DateFormat::DayMonthYear),
+            "01.21.2026"
+        );
+        assert_eq!(
+            apply_date_mask("0121202689", DateFormat::DayMonthYear),
+            "01.21.2026"
+        );
+        assert_eq!(apply_date_mask("1026", DateFormat::MonthYearShort), "10.26");
+        assert_eq!(
+            apply_date_mask("012126", DateFormat::DayMonthYearShort),
+            "01.21.26"
+        );
+        assert_eq!(
+            apply_date_mask("0121267", DateFormat::DayMonthYearShort),
+            "01.21.26"
+        );
+    }
+
+    #[test]
+    fn segment_dot_appears_right_after_complete_part() {
+        assert_eq!(
+            append_segment_dot("03", DateFormat::DayMonthYear).as_deref(),
+            Some("03.")
+        );
+        assert_eq!(
+            append_segment_dot("03.05", DateFormat::DayMonthYear).as_deref(),
+            Some("03.05.")
+        );
+        assert_eq!(
+            append_segment_dot("03.05.2026", DateFormat::DayMonthYear),
+            None
+        );
+        assert_eq!(append_segment_dot("03.0", DateFormat::DayMonthYear), None);
+        assert_eq!(
+            append_segment_dot("10", DateFormat::MonthYear).as_deref(),
+            Some("10.")
+        );
+        assert_eq!(append_segment_dot("10.2026", DateFormat::MonthYear), None);
+        assert_eq!(
+            append_segment_dot("01.05", DateFormat::DayMonthYearShort).as_deref(),
+            Some("01.05.")
+        );
+    }
+
+    #[test]
+    fn date_is_complete_checks_full_input() {
+        assert!(!date_is_complete("", DateFormat::MonthYear));
+        assert!(!date_is_complete("01.05", DateFormat::MonthYear));
+        assert!(!date_is_complete("01.05.2", DateFormat::MonthYear));
+        assert!(date_is_complete("01.05.2026", DateFormat::MonthYear));
+        assert!(date_is_complete("01.05.2026", DateFormat::DayMonthYear));
+        assert!(!date_is_complete("01.05.20", DateFormat::DayMonthYear));
+        assert!(date_is_complete("01.05.20", DateFormat::DayMonthYearShort));
+        assert!(date_is_complete("05.26", DateFormat::MonthYearShort));
+        assert!(!date_is_complete("05.2", DateFormat::MonthYearShort));
+    }
+
+    #[test]
+    fn date_field_types_full_date_sequentially() {
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 200.0));
+        let mut text = String::new();
+        let mut field_rect = egui::Rect::NOTHING;
+
+        let draw = |input: egui::RawInput, text: &mut String, field_rect: &mut egui::Rect| {
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let before = ui.next_widget_position();
+                    let mut alert_active = false;
+                    let mut format_changed = false;
+                    date_field(
+                        ui,
+                        text,
+                        200.0,
+                        DateFormat::DayMonthYear,
+                        true,
+                        &mut alert_active,
+                        &mut format_changed,
+                        None,
+                    );
+                    let after = ui.cursor().min;
+                    *field_rect = egui::Rect::from_min_max(before, after);
+                });
+            });
+        };
+
+        draw(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            &mut text,
+            &mut field_rect,
+        );
+
+        // Кликаем по полю, чтобы оно получило фокус
+        let centre = field_rect.center();
+        draw(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                events: vec![
+                    egui::Event::PointerMoved(centre),
+                    egui::Event::PointerButton {
+                        pos: centre,
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: egui::Modifiers::default(),
+                    },
+                    egui::Event::PointerButton {
+                        pos: centre,
+                        button: egui::PointerButton::Primary,
+                        pressed: false,
+                        modifiers: egui::Modifiers::default(),
+                    },
+                ],
+                ..Default::default()
+            },
+            &mut text,
+            &mut field_rect,
+        );
+
+        // По одному символу, как печатает пользователь: 0 1 0 5 2 0 2 6
+        for ch in ['0', '1', '0', '5', '2', '0', '2', '6'] {
+            draw(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    events: vec![egui::Event::Text(ch.to_string())],
+                    ..Default::default()
+                },
+                &mut text,
+                &mut field_rect,
+            );
+            // egui применяет сохранённое состояние курсора со следующего кадра
+            draw(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                },
+                &mut text,
+                &mut field_rect,
+            );
+        }
+
+        assert_eq!(text, "01.05.2026");
     }
 }

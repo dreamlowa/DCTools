@@ -873,6 +873,7 @@ dependencies = [
 name = "dctools-scan"
 version = "2.0.0"
 dependencies = [
+ "chrono",
  "serialport",
  "thiserror 2.0.21",
 ]
@@ -884,15 +885,19 @@ dependencies = [
  "chrono",
  "dctools-convert",
  "dctools-core",
+ "dctools-feedback",
  "dctools-labels",
  "dctools-pdf",
  "dctools-scan",
+ "dctools-update",
  "eframe",
  "egui_extras",
  "image 0.25.8",
  "rfd",
+ "rxing",
  "serde",
  "serde_json",
+ "ureq",
 ]
 
 [[package]]

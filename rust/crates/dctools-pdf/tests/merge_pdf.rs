@@ -67,7 +67,7 @@ fn merges_pages_with_rotation_and_bookmark() {
     let target = std::env::temp_dir().join("dctools-merge-result.pdf");
     let _ = std::fs::remove_file(&target);
 
-    let result = merge_pdf_pages(&pdfium, &items, &target, true).expect("merge завершается");
+    let result = merge_pdf_pages(pdfium, &items, &target, true).expect("merge завершается");
     assert_eq!(
         result.pages, 3,
         "должно быть 3 страницы, проблемы: {:?}",
@@ -80,7 +80,7 @@ fn merges_pages_with_rotation_and_bookmark() {
         "файл записан по запрошенному пути (его не было)"
     );
 
-    let pages = decode_pdf_codes(&pdfium, &path, 300).expect("результат читается");
+    let pages = decode_pdf_codes(pdfium, &path, 300).expect("результат читается");
     let total: usize = pages.iter().map(|p| p.codes.len()).sum();
     assert_eq!(
         total, 3,
@@ -93,11 +93,11 @@ fn merges_pages_with_rotation_and_bookmark() {
     let whole = std::env::temp_dir().join("dctools-merge-whole.pdf");
     let _ = std::fs::remove_file(&whole);
     let whole_result =
-        dctools_pdf::merge::merge_pdf_files(&pdfium, &[a.clone(), b.clone()], &whole, true)
+        dctools_pdf::merge::merge_pdf_files(pdfium, &[a.clone(), b.clone()], &whole, true)
             .expect("объединение файлов");
     assert_eq!(whole_result.pages, 4, "две по две страницы");
     let whole_path = whole_result.path.expect("файл сохранён");
-    let pages = decode_pdf_codes(&pdfium, &whole_path, 300).expect("читается");
+    let pages = decode_pdf_codes(pdfium, &whole_path, 300).expect("читается");
     assert_eq!(pages.iter().map(|p| p.codes.len()).sum::<usize>(), 4);
     let _ = std::fs::remove_file(&whole_path);
 }
@@ -119,7 +119,7 @@ fn merge_picks_unique_name_when_target_exists() {
         page_index: 0,
         rotation: 0,
     }];
-    let result = merge_pdf_pages(&pdfium, &items, &target, false).expect("merge завершается");
+    let result = merge_pdf_pages(pdfium, &items, &target, false).expect("merge завершается");
     let path = result.path.expect("результат сохранён");
     assert_ne!(path, target, "существующий файл не перезаписан");
     assert!(path.exists());

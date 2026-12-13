@@ -225,6 +225,60 @@ pub fn zint_from_short(short_code: &str) -> String {
     format!("[01]{gtin}[21]{serial}[91]{key91}")
 }
 
+/// Минимальная сторона этикетки, на которой помещается полный код (с AI 92).
+pub const FULL_CODE_MIN_SIDE_MM: f32 = 20.0;
+
+/// Почему код нельзя напечатать на этикетке выбранного размера.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LabelCodeError {
+    /// Полный код (с AI 92) не помещается на этикетке меньше 20×20 мм.
+    ///
+    /// Укороченный код из полного не получается: у «Честного знака»
+    /// стандартная структура `01+21+91+92`, укороченная — `01+21+93`,
+    /// и код проверки 93 выдаётся системой отдельно.
+    FullCodeOnSmallLabel,
+}
+
+impl std::fmt::Display for LabelCodeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::FullCodeOnSmallLabel => f.write_str(
+                "полный код (AI 92) не помещается на этикетке меньше 20×20 мм, \
+                 а укороченный из него не получается — нужен код «Честного знака» \
+                 с AI 93 (укороченный шаблон)",
+            ),
+        }
+    }
+}
+
+impl std::error::Error for LabelCodeError {}
+
+/// Данные для Zint с учётом размера этикетки.
+///
+/// На этикетке меньше 20×20 мм полный код с AI 92 не помещается: печатать
+/// можно только уже укороченный код (с AI 93). Если пришёл полный код —
+/// возвращается ошибка: вырезать 92 нельзя, такой код невалиден.
+pub fn zint_data_for_label(
+    full_code: &str,
+    width_mm: f32,
+    height_mm: f32,
+) -> Result<String, LabelCodeError> {
+    if width_mm.min(height_mm) >= FULL_CODE_MIN_SIDE_MM {
+        return Ok(to_zint_data(full_code));
+    }
+    let Some(parts) = split_ais(full_code) else {
+        return Ok(to_zint_data(full_code));
+    };
+    // Укороченный код ЧЗ — с AI 93; он печатается как есть.
+    if parts.iter().any(|(ai, _)| ai == "93") {
+        return Ok(to_zint_data(full_code));
+    }
+    if parts.iter().any(|(ai, _)| ai == "92") {
+        return Err(LabelCodeError::FullCodeOnSmallLabel);
+    }
+    Ok(to_zint_data(full_code))
+}
+
 #[test]
 fn describe_ais_readable() {
     let code = format!("0108803348035718{GS}21ABC123{GS}91KEY{GS}92SIG");
@@ -293,6 +347,31 @@ mod tests {
         assert_eq!(
             zint_from_short(&short),
             format!("[01]{GTIN}[21]ABC123[91]KEY")
+        );
+    }
+
+    #[test]
+    fn small_label_rejects_full_code() {
+        assert_eq!(
+            zint_data_for_label(&full_code(), 15.0, 15.0),
+            Err(LabelCodeError::FullCodeOnSmallLabel)
+        );
+    }
+
+    #[test]
+    fn full_code_kept_from_20_mm() {
+        for (w, h) in [(20.0, 20.0), (25.0, 25.0), (30.0, 20.0)] {
+            let data = zint_data_for_label(&full_code(), w, h).expect("полный код");
+            assert!(data.contains("[92]SIG"), "{w}×{h}: {data}");
+        }
+    }
+
+    #[test]
+    fn small_label_keeps_short_code_with_93() {
+        let code = format!("01{GTIN}21ABC{GS}93XYZ");
+        assert_eq!(
+            zint_data_for_label(&code, 15.0, 15.0),
+            Ok(format!("[01]{GTIN}[21]ABC[93]XYZ"))
         );
     }
 }
