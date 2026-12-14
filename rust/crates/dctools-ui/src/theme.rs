@@ -241,7 +241,13 @@ pub fn apply(ctx: &egui::Context, skin: Skin) {
     ]
     .into();
 
-    ctx.set_style(style);
+    ctx.set_theme(if p.dark {
+        egui::ThemePreference::Dark
+    } else {
+        egui::ThemePreference::Light
+    });
+    ctx.set_style_of(egui::Theme::Dark, style.clone());
+    ctx.set_style_of(egui::Theme::Light, style);
 }
 
 /// Segoe UI, если он есть в системе (как в Python-версии), иначе штатные шрифты egui.
@@ -305,4 +311,24 @@ pub fn logo(size: f32) -> egui::Image<'static> {
             .into(),
     })
     .fit_to_exact_size(egui::vec2(size, size))
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn applies_style_to_both_theme_slots() {
+        let ctx = egui::Context::default();
+        for skin in Skin::ALL {
+            apply(&ctx, skin);
+            let palette = skin.palette();
+            for theme in [egui::Theme::Dark, egui::Theme::Light] {
+                let style = ctx.style_of(theme);
+                assert_eq!(style.visuals.panel_fill, palette.bg);
+                assert_eq!(style.visuals.override_text_color, Some(palette.text));
+            }
+        }
+    }
 }

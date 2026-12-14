@@ -1,5 +1,5 @@
 {
-  "version": "2.0.1",
-  "url": "https://github.com/dreamlowa/DCTools/releases/download/v2.0.1-rust/dctools-rust_setup.exe",
-  "notes": "Проверка обновлений Rust-версии, установка в один клик и кнопка «Скачать установщик» без перехода на GitHub."
+  "version": "2.0.2",
+  "url": "https://github.com/dreamlowa/DCTools/releases/download/v2.0.2-rust/dctools-rust_setup.exe",
+  "notes": "Исправлены артефакты оформления при запуске: тема теперь применяется сразу к светлой и тёмной схеме, независимо от темы Windows. Скины переключаются без «пёстрых» полей и подписей."
 }
