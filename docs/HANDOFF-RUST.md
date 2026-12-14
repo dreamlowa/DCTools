@@ -134,3 +134,24 @@ rust\pack.ps1
   eframe тянет 0.25.10 и ломает сборку.
 - pdfium инициализируется в процессе один раз: два теста с `bind_pdfium`
   в одном бинарнике падают со `AlreadyInitialized` — сценарии объединять.
+
+## 8. Обновление Rust-версии
+
+- Манифест — `update-rust.json` в корне **ветки `rust`**:
+  `https://raw.githubusercontent.com/dreamlowa/DCTools/rust/update-rust.json`.
+  Поля: `version`, `url` (прямая ссылка на `dctools-rust_setup.exe`), `notes`.
+  После слияния в `main` URL надо переключить на `main`.
+- В приложении: «Справка → Проверить обновления…» (проверка при открытии),
+  кнопки «Скачать и установить» (тихая установка, приложение закрывается) и
+  «Скачать установщик в «Загрузки»»; «Справка → Скачать установщик…» делает
+  то же без окна проверки.
+- Для отладки манифест можно подменить переменной
+  `DCTOOLS_UPDATE_MANIFEST=<url>` (например, локальный `http.server`).
+- Установщик: `installer-rust.iss` + `rust\pack.ps1 -BuildInstaller`,
+  Inno Setup 6 ищется в `%LOCALAPPDATA%\Programs\Inno` и стандартных путях;
+  результат — `output\dctools-rust_setup.exe`.
+- Выпуск: поднять версию в `rust/Cargo.toml` и `installer-rust.iss`, собрать
+  `pack.ps1 -BuildInstaller`, тег `vX.Y.Z-rust` **на коммите ветки `rust`**
+  (gh по умолчанию ставит тег на `main` — создавать тег вручную), релиз с
+  `DCTools-rust.exe`, `dctools-rust_setup.exe`, `DCTools-rust-X.Y.Z.zip`.
+
