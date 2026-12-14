@@ -43,7 +43,7 @@ from ui.registry import refresh_uninstall_entry
 from ui.settings import Settings
 from ui.theme import (THEME_ALIASES, THEME_LABELS, THEME_ORDER,
                       palette, stylesheet)
-from ui.updates import UpdateManager, open_release_page
+from ui.updates import RustInstaller, UpdateManager, open_release_page
 from version import APP_VERSION
 
 NAV_SHORT = {
@@ -187,6 +187,7 @@ class MainWindow(QMainWindow):
         self._apply_theme()
         self._build_menu()
         self._updates = UpdateManager(self, self)
+        self._rust_installer = RustInstaller(self, self)
         QTimer.singleShot(1500, lambda: self._updates.check(False))
         refresh_uninstall_entry()
         try:
@@ -449,6 +450,9 @@ class MainWindow(QMainWindow):
         help_menu.addAction(act)
         act = QAction("Проверить обновления", self)
         act.triggered.connect(lambda: self._updates.check(True))
+        help_menu.addAction(act)
+        act = QAction("Скачать DCTools Rust…", self)
+        act.triggered.connect(lambda: self._rust_installer.start())
         help_menu.addAction(act)
         act = QAction("Страница загрузки", self)
         act.triggered.connect(open_release_page)

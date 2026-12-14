@@ -136,3 +136,134 @@ class UpdateManager(QObject):
 
 def open_release_page() -> None:
     QDesktopServices.openUrl(QUrl(RELEASE_PAGE_URL))
+
+
+def _unique_download(path: Path) -> Path:
+    """Не перезаписывает уже скачанный установщик: « (2)», « (3)»…"""
+    if not path.exists():
+        return path
+    stem, suffix = path.stem, path.suffix
+    n = 2
+    while True:
+        candidate = path.with_name(f"{stem} ({n}){suffix}")
+        if not candidate.exists():
+            return candidate
+        n += 1
+
+
+class RustInstaller(QObject):
+    """Справка → «Скачать DCTools Rust…»: установщик Rust-версии.
+
+    Читает update-rust.json в фоне, показывает версию и примечания,
+    скачивает установщик в «Загрузки» и предлагает запустить.
+    Python-версия при этом остаётся установленной."""
+
+    def __init__(self, window, parent=None) -> None:
+        super().__init__(parent)
+        self._window = window
+        self._threads: list[FnThread] = []
+        self._busy = False
+
+    def start(self) -> None:
+        if self._busy or os.environ.get("DCTOOLS_TEST"):
+            return
+        from rust_release import fetch_rust_release
+
+        self._busy = True
+        log_event("Rust-версия: проверка манифеста…")
+        thread = FnThread(lambda _t: fetch_rust_release(), self)
+        thread.done.connect(self._on_manifest)
+        thread.failed.connect(self._on_manifest_failed)
+        self._threads = [t for t in self._threads if t.isRunning()]
+        self._threads.append(thread)
+        thread.start()
+
+    def _on_manifest_failed(self, message: str) -> None:
+        self._busy = False
+        QMessageBox.warning(
+            self._window, "DCTools Rust",
+            f"Не удалось проверить Rust-версию:\n{message}")
+
+    def _on_manifest(self, info: dict) -> None:
+        version = str(info.get("version") or "").strip()
+        notes = str(info.get("notes") or "").strip()
+        message = (
+            f"Доступна Rust-версия DCTools {version}."
+            if version
+            else "Доступна Rust-версия DCTools."
+        )
+        if notes:
+            message += f"\n\nЧто нового:\n{notes}"
+        message += ("\n\nСкачать установщик в папку «Загрузки»?\n"
+                    "Python-версия останется установленной.")
+        answer = QMessageBox.question(
+            self._window, "Скачать DCTools Rust", message,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.Yes,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            self._busy = False
+            return
+        self._download(info)
+
+    def _download(self, info: dict) -> None:
+        url = str(info.get("url") or "").strip()
+        if not url:
+            self._busy = False
+            QMessageBox.warning(self._window, "DCTools Rust",
+                                "В манифесте нет ссылки на установщик.")
+            return
+        downloads = Path.home() / "Downloads"
+        if not downloads.is_dir():
+            downloads = Path.home()
+        dest = _unique_download(downloads / "dctools-rust_setup.exe")
+
+        dialog = QProgressDialog(
+            "Скачивание установщика DCTools Rust…", "Отмена", 0, 100,
+            self._window)
+        dialog.setWindowTitle("DCTools Rust")
+        dialog.setWindowModality(
+            __import__("PySide6.QtCore", fromlist=["Qt"]).Qt.WindowModality
+            .WindowModal)
+        dialog.setMinimumDuration(0)
+        dialog.setValue(0)
+
+        def work(thread: FnThread):
+            ok = download_file(url, dest, progress=thread.report)
+            if not ok:
+                raise RuntimeError("не удалось скачать установщик")
+            return str(dest)
+
+        thread = FnThread(work, self)
+        thread.progress.connect(
+            lambda done, total: dialog.setValue(
+                int(done * 100 / total) if total else 0))
+        thread.done.connect(lambda path: self._finished(path, dialog))
+        thread.failed.connect(lambda message: self._failed(message, dialog))
+        dialog.canceled.connect(thread.requestInterruption)
+        self._threads = [t for t in self._threads if t.isRunning()]
+        self._threads.append(thread)
+        thread.start()
+
+    def _failed(self, message: str, dialog: QProgressDialog) -> None:
+        self._busy = False
+        dialog.close()
+        log_event(f"Установщик Rust: ошибка загрузки — {message}", "error")
+        QMessageBox.warning(
+            self._window, "DCTools Rust",
+            f"Не удалось скачать установщик:\n{message}")
+
+    def _finished(self, path: str, dialog: QProgressDialog) -> None:
+        self._busy = False
+        dialog.close()
+        log_event(f"Установщик Rust скачан: {path}", "ok")
+        answer = QMessageBox.question(
+            self._window, "DCTools Rust",
+            f"Установщик сохранён:\n{path}\n\nЗапустить установку сейчас?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.Yes,
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+        else:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(path).parent)))

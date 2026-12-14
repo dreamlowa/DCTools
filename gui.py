@@ -999,6 +999,10 @@ class ConverterGui:
             label="Скачать установщик…",
             command=self._download_installer,
         )
+        help_menu.add_command(
+            label="Скачать DCTools Rust…",
+            command=self._download_rust_installer,
+        )
         help_menu.add_command(label="О программе", command=self._show_about)
         menubar.add_cascade(label="Справка", menu=help_menu)
         menubar.add_command(label="MAX", command=self._open_max)
@@ -1098,25 +1102,44 @@ class ConverterGui:
             "v1.0.0 — первая версия: PDF → CSV, этикетки с DataMatrix.\n"
         )
 
-    def _download_installer(self) -> None:
+    def _download_installer(
+        self,
+        url: str | None = None,
+        *,
+        default_name: str = "dctools_setup.exe",
+        window_title: str = "Скачать установщик DC Tools",
+        subtitle: str = "Последняя версия с GitHub",
+        initial_dir: str | None = None,
+        destination: str | Path | None = None,
+    ) -> None:
         """Пункт «Справка → Скачать установщик…»: реально скачивает
         dctools_setup.exe из последнего релиза GitHub на диск, без браузера.
 
         Ссылка ведёт на ассет dctools_setup.exe в последнем релизе, поэтому
         всегда отдаёт актуальную версию установщика. После загрузки предлагает
-        открыть папку или запустить установщик."""
+        открыть папку или запустить установщик. Параметрами пользуется пункт
+        «Скачать DCTools Rust…» — тот же диалог для установщика Rust-версии."""
         from updater import download_file
-        url = ("https://github.com/dreamlowa/DCTools/releases/latest/download/"
-               "dctools_setup.exe")
+        if not url:
+            url = ("https://github.com/dreamlowa/DCTools/releases/latest/download/"
+                   "dctools_setup.exe")
         # спрашиваем, куда сохранить
-        default_dir = self.last_dir or self.last_output_dir or str(Path.home())
-        dest = filedialog.asksaveasfilename(
-            title="Скачать установщик DC Tools",
-            initialdir=default_dir if os.path.isdir(default_dir) else str(Path.home()),
-            initialfile="dctools_setup.exe",
-            defaultextension=".exe",
-            filetypes=(("Установщик", "*.exe"), ("All files", "*.*")),
+        default_dir = (
+            initial_dir
+            or self.last_dir
+            or self.last_output_dir
+            or str(Path.home())
         )
+        if destination is not None:
+            dest = str(destination)
+        else:
+            dest = filedialog.asksaveasfilename(
+                title=window_title,
+                initialdir=default_dir if os.path.isdir(default_dir) else str(Path.home()),
+                initialfile=default_name,
+                defaultextension=".exe",
+                filetypes=(("Установщик", "*.exe"), ("All files", "*.*")),
+            )
         if not dest:
             return
         try:
@@ -1127,15 +1150,15 @@ class ConverterGui:
 
         dlg = tk.Toplevel(self.root)
         self._add_dialog_logo(dlg)
-        dlg.title("Скачать установщик")
+        dlg.title(window_title)
         dlg.transient(self.root)
         dlg.resizable(False, False)
         dlg.protocol("WM_DELETE_WINDOW", lambda: None)
         body = ttk.Frame(dlg, padding=18)
         body.pack(fill="both", expand=True)
-        ttk.Label(body, text="Скачивается установщик DC Tools",
+        ttk.Label(body, text=window_title,
                   font=("Segoe UI", 11, "bold")).pack(anchor="w")
-        ttk.Label(body, text="Последняя версия с GitHub",
+        ttk.Label(body, text=subtitle,
                   foreground="#5a5a5a").pack(anchor="w", pady=(2, 0))
         bar = ttk.Progressbar(body, mode="determinate", maximum=100, length=460)
         bar.pack(fill="x", pady=(14, 6))
@@ -1170,14 +1193,14 @@ class ConverterGui:
             if not ok or not dest_path.is_file():
                 self._log_op("Скачивание установщика не удалось", "error")
                 messagebox.showerror(
-                    "Скачать установщик",
+                    window_title,
                     "Не удалось скачать установщик. Проверьте подключение "
                     "к интернету и попробуйте ещё раз.")
                 return
             size_mb = dest_path.stat().st_size / 1048576
             self._log_op(f"Установщик скачан: {dest_path} ({size_mb:.1f} МБ)")
             choice = _centered_message(
-                self.root, "question", "Скачать установщик",
+                self.root, "question", window_title,
                 f"Установщик скачан:\n{dest_path}\n\n"
                 f"Размер: {size_mb:.1f} МБ\n\nЧто сделать дальше?",
                 [("Открыть папку", "folder"), ("Запустить установку", "run"),
@@ -1195,6 +1218,51 @@ class ConverterGui:
                 pass
 
         threading.Thread(target=work, daemon=True).start()
+
+    def _download_rust_installer(self) -> None:
+        """Справка → «Скачать DCTools Rust…»: читает update-rust.json
+        в фоне и предлагает скачать установщик Rust-версии."""
+        from rust_release import fetch_rust_release
+
+        def work() -> None:
+            info = fetch_rust_release()
+            try:
+                self.root.after(0, lambda: self._ask_rust_installer(info))
+            except Exception:
+                pass
+
+        self._log_op("Проверка Rust-версии…")
+        threading.Thread(target=work, daemon=True).start()
+
+    def _ask_rust_installer(self, info: dict) -> None:
+        """Диалог перед скачиванием установщика Rust-версии."""
+        version = str(info.get("version") or "").strip()
+        notes = str(info.get("notes") or "").strip()
+        text = (
+            f"Доступна Rust-версия DCTools {version}."
+            if version
+            else "Доступна Rust-версия DCTools."
+        )
+        if notes:
+            text += f"\n\n{notes}"
+        text += (
+            "\n\nСкачать установщик в папку «Загрузки»?\n"
+            "Python-версия останется установленной — Rust ставится отдельно."
+        )
+        if not messagebox.askyesno("Скачать DCTools Rust", text):
+            return
+        downloads = Path.home() / "Downloads"
+        if not downloads.is_dir():
+            downloads = Path.home()
+        dest, _renamed = self._et_unique_path(downloads / "dctools-rust_setup.exe")
+        self._download_installer(
+            info.get("url") or None,
+            default_name=dest.name,
+            window_title="Скачать DCTools Rust",
+            subtitle=f"Версия {version}" if version else "Rust-версия",
+            initial_dir=str(downloads),
+            destination=dest,
+        )
 
     def _open_in_explorer(self, path: str) -> None:
         """Открывает папку в Проводнике."""

@@ -1,5 +1,5 @@
 {
-  "version": "1.9.95",
-  "url": "https://github.com/dreamlowa/DCTools/releases/download/v1.9.95/DCTools.exe",
-  "notes": "Добавлены размеры этикеток 20×20 и 15×15 (вкладка «Этикетки DataMatrix»)."
+  "version": "1.91.00",
+  "url": "https://github.com/dreamlowa/DCTools/releases/download/v1.91.00/DCTools.exe",
+  "notes": "Пункт «Справка → Скачать DCTools Rust…»: читает update-rust.json, скачивает установщик Rust-версии в «Загрузки» и предлагает его запустить. Python-версия продолжает нумерацию 1.91.00."
 }
