@@ -84,7 +84,7 @@ def _pid_alive(pid: int) -> bool:
 
 
 def wait_for_app_exit(exe_path: Path, pid: int | None = None,
-                      timeout: float = 30.0) -> bool:
+                      timeout: float = 180.0) -> bool:
     """Ждёт завершения приложения.
 
     Если известен pid — проверяет именно его (быстро и без внешних программ).

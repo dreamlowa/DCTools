@@ -55,11 +55,16 @@ def is_newer(latest: str, current: str) -> bool:
     return parse_version(latest) > parse_version(current)
 
 
+def manifest_url() -> str:
+    """Адрес манифеста; переменная окружения нужна для проверки обновления."""
+    return os.environ.get("DCTOOLS_UPDATE_MANIFEST") or UPDATE_MANIFEST_URL
+
+
 def fetch_manifest(timeout: int = 15) -> dict | None:
     """Скачивает манифест обновлений с GitHub. Возвращает dict или None."""
     try:
         req = urllib.request.Request(
-            UPDATE_MANIFEST_URL, headers={"User-Agent": "dctools-updater"}
+            manifest_url(), headers={"User-Agent": "dctools-updater"}
         )
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             data = json.loads(resp.read().decode("utf-8-sig"))

@@ -1,7 +1,7 @@
 VSVersionInfo(
   ffi=FixedFileInfo(
-  filevers=(1, 91, 0, 0),
-  prodvers=(1, 91, 0, 0),
+  filevers=(1, 91, 1, 0),
+  prodvers=(1, 91, 1, 0),
     mask=0x3f,
     flags=0x0,
     OS=0x40004,
@@ -18,7 +18,7 @@ StringStruct('FileDescription', 'DC Tools'),
 StringStruct('InternalName', 'DCTools'),
 StringStruct('OriginalFilename', 'DCTools.exe'),
 StringStruct('ProductName', 'DC Tools'),
-         StringStruct('ProductVersion', '1.91.00')])
+         StringStruct('ProductVersion', '1.91.01')])
     ]),
     VarFileInfo([VarStruct('Translation', [1033, 1200])])
   ]

@@ -105,5 +105,26 @@ class WaitForAppExitTests(unittest.TestCase):
         self.assertFalse(_pid_alive(999_999))
 
 
+class ManifestUrlTests(unittest.TestCase):
+    def test_env_override_is_used(self) -> None:
+        with patch.dict(os.environ,
+                        {"DCTOOLS_UPDATE_MANIFEST": "http://127.0.0.1:1/m.json"}):
+            self.assertEqual(updater.manifest_url(),
+                             "http://127.0.0.1:1/m.json")
+
+    def test_default_manifest_without_env(self) -> None:
+        os.environ.pop("DCTOOLS_UPDATE_MANIFEST", None)
+        self.assertEqual(updater.manifest_url(), updater.UPDATE_MANIFEST_URL)
+
+
+class HelperTimeoutTests(unittest.TestCase):
+    def test_app_exit_wait_is_long_enough(self) -> None:
+        import inspect
+
+        default = inspect.signature(
+            wait_for_app_exit).parameters["timeout"].default
+        self.assertGreaterEqual(default, 120.0)
+
+
 if __name__ == "__main__":
     unittest.main()

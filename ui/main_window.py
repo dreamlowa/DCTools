@@ -43,7 +43,8 @@ from ui.registry import refresh_uninstall_entry
 from ui.settings import Settings
 from ui.theme import (THEME_ALIASES, THEME_LABELS, THEME_ORDER,
                       palette, stylesheet)
-from ui.updates import RustInstaller, UpdateManager, open_release_page
+from ui.updates import (RustInstaller, UpdateManager, open_release_page,
+                        show_update_result)
 from version import APP_VERSION
 
 NAV_SHORT = {
@@ -189,6 +190,7 @@ class MainWindow(QMainWindow):
         self._updates = UpdateManager(self, self)
         self._rust_installer = RustInstaller(self, self)
         QTimer.singleShot(1500, lambda: self._updates.check(False))
+        QTimer.singleShot(2500, lambda: show_update_result(self))
         refresh_uninstall_entry()
         try:
             import updater

@@ -1,5 +1,5 @@
 {
-  "version": "1.91.00",
-  "url": "https://github.com/dreamlowa/DCTools/releases/download/v1.91.00/DCTools.exe",
-  "notes": "Пункт «Справка → Скачать DCTools Rust…»: читает update-rust.json, скачивает установщик Rust-версии в «Загрузки» и предлагает его запустить. Python-версия продолжает нумерацию 1.91.00."
+  "version": "1.91.01",
+  "url": "https://github.com/dreamlowa/DCTools/releases/download/v1.91.01/DCTools.exe",
+  "notes": "Исправлено автообновление: программа больше не ждёт нажатия «OK» перед закрытием, helper ждёт завершения до 3 минут, а причина неудачи показывается при следующем запуске."
 }

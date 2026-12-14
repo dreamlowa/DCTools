@@ -116,10 +116,10 @@ class UpdateManager(QObject):
             self._offer_manual(error)
             return
         log_event("Обновление: установщик запущен, программа перезапустится", "ok")
-        QMessageBox.information(
-            self._window, "Обновление",
-            "Обновление скачано. Программа закроется и перезапустится "
-            "в новой версии.")
+        # Никаких модальных окон: helper ждёт завершения процесса ограниченное
+        # время. Раньше QMessageBox.information висел до нажатия «OK», helper
+        # не дожидался и отменял обновление, а программа оставалась старой.
+        self._window.close()
         QApplication.quit()
 
     def _offer_manual(self, error: str) -> None:
@@ -136,6 +136,24 @@ class UpdateManager(QObject):
 
 def open_release_page() -> None:
     QDesktopServices.openUrl(QUrl(RELEASE_PAGE_URL))
+
+
+def show_update_result(window) -> None:
+    """Показывает причину неудавшегося обновления, оставленную helper-ом.
+
+    Файл результата пишется в %TEMP%\\dctools_update_result.txt; успешное
+    обновление («ok») не показываем, а ошибку — один раз, затем удаляем."""
+    path = Path(tempfile.gettempdir()) / "dctools_update_result.txt"
+    try:
+        text = path.read_text(encoding="utf-8").strip()
+        path.unlink(missing_ok=True)
+    except Exception:
+        return
+    if not text or text == "ok":
+        return
+    QMessageBox.warning(
+        window, "Обновление",
+        f"Обновление не установлено: {text}")
 
 
 def _unique_download(path: Path) -> Path:
