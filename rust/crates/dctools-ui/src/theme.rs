@@ -313,7 +313,6 @@ pub fn logo(size: f32) -> egui::Image<'static> {
     .fit_to_exact_size(egui::vec2(size, size))
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
