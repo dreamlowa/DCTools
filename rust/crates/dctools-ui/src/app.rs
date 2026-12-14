@@ -58,6 +58,7 @@ enum MenuAction {
     Feedback,
     FeedbackSuggestion,
     CheckUpdates,
+    DownloadInstaller,
     About,
     Quit,
 }
@@ -288,6 +289,49 @@ struct PrintReportData {
     rows: Vec<(String, String)>,
 }
 
+/// Фаза работы с обновлением.
+enum UpdatePhase {
+    Idle,
+    Checking,
+    Available(crate::update::Available),
+    UpToDate,
+    Downloading {
+        received: u64,
+        total: u64,
+        install: bool,
+    },
+    Ready {
+        path: PathBuf,
+    },
+    Error(String),
+}
+
+/// Состояние окна «Проверить обновления».
+struct UpdatesState {
+    open: bool,
+    want_installer: bool,
+    phase: UpdatePhase,
+    receiver: Option<std::sync::mpsc::Receiver<crate::update::Message>>,
+}
+
+impl Default for UpdatesState {
+    fn default() -> Self {
+        Self {
+            open: false,
+            want_installer: false,
+            phase: UpdatePhase::Idle,
+            receiver: None,
+        }
+    }
+}
+
+/// Действия из окна обновления.
+enum UpdateAction {
+    Download { install: bool },
+    Recheck,
+    OpenFolder(PathBuf),
+}
+
 pub struct DctoolsApp {
     tab: Tab,
     labels: LabelsState,
@@ -307,7 +351,7 @@ pub struct DctoolsApp {
     feedback_desc: String,
     feedback_contact: String,
     feedback_attachments: Vec<PathBuf>,
-    show_updates: bool,
+    updates: UpdatesState,
     show_print_report: bool,
     print_report: Option<PrintReportData>,
     auto_theme: bool,
@@ -369,7 +413,7 @@ impl DctoolsApp {
             feedback_desc: String::new(),
             feedback_contact: String::new(),
             feedback_attachments: Vec::new(),
-            show_updates: false,
+            updates: UpdatesState::default(),
             show_print_report: false,
             print_report: None,
             auto_theme: saved.auto_theme,
@@ -1682,6 +1726,7 @@ impl eframe::App for DctoolsApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_scanner(ctx);
         self.poll_watch();
+        self.poll_updates(ctx);
         if self.auto_theme && self.last_auto_theme_check.elapsed().as_secs() >= 15 * 60 {
             self.apply_auto_theme(ctx);
             self.last_auto_theme_check = std::time::Instant::now();
@@ -1844,6 +1889,10 @@ impl eframe::App for DctoolsApp {
                         ui.separator();
                         if ui.button("Проверить обновления…").clicked() {
                             action = Some(MenuAction::CheckUpdates);
+                            ui.close_menu();
+                        }
+                        if ui.button("Скачать установщик…").clicked() {
+                            action = Some(MenuAction::DownloadInstaller);
                             ui.close_menu();
                         }
                         ui.separator();
@@ -2023,7 +2072,8 @@ impl eframe::App for DctoolsApp {
                 };
                 self.show_feedback = true;
             }
-            Some(MenuAction::CheckUpdates) => self.show_updates = true,
+            Some(MenuAction::CheckUpdates) => self.open_updates(false),
+            Some(MenuAction::DownloadInstaller) => self.open_updates(true),
             Some(MenuAction::About) => self.show_about = true,
             Some(MenuAction::Quit) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             None => {}
@@ -2197,8 +2247,8 @@ impl eframe::App for DctoolsApp {
             self.show_feedback = open_flag;
         }
 
-        if self.show_updates {
-            check_updates_window(&mut self.show_updates, ctx, &palette);
+        if self.updates.open {
+            self.updates_window(ctx, &palette);
         }
 
         if self.show_print_report {
@@ -2228,35 +2278,211 @@ fn feedback_user_id_path() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("feedback_user_id.txt"))
 }
 
-/// Окно «Проверить обновления» — читает update.json и показывает результат.
-fn check_updates_window(open: &mut bool, ctx: &egui::Context, palette: &theme::Palette) {
-    egui::Window::new("Проверить обновления")
-        .open(open)
-        .collapsible(false)
-        .resizable(false)
-        .show(ctx, |ui| {
-            let current = crate::APP_VERSION;
-            match crate::update_check() {
-                Ok(Some(version)) => {
-                    ui.label(format!("Доступна новая версия: {version}"));
-                    ui.add_space(6.0);
+impl DctoolsApp {
+    fn open_updates(&mut self, want_installer: bool) {
+        self.updates.open = true;
+        self.updates.want_installer = want_installer;
+        if matches!(
+            self.updates.phase,
+            UpdatePhase::Idle | UpdatePhase::Error(_)
+        ) {
+            self.start_update_check();
+        }
+    }
+
+    fn start_update_check(&mut self) {
+        self.updates.phase = UpdatePhase::Checking;
+        self.updates.receiver = Some(crate::update::start_check());
+    }
+
+    fn start_update_download(&mut self, url: &str, install: bool) {
+        self.updates.phase = UpdatePhase::Downloading {
+            received: 0,
+            total: 0,
+            install,
+        };
+        self.updates.receiver = Some(crate::update::start_download(url.to_string(), install));
+    }
+
+    fn poll_updates(&mut self, ctx: &egui::Context) {
+        let Some(receiver) = self.updates.receiver.take() else {
+            return;
+        };
+        let mut keep = true;
+        loop {
+            match receiver.try_recv() {
+                Ok(message) => self.handle_update_message(message, ctx),
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    keep = false;
+                    break;
+                }
+            }
+        }
+        if keep {
+            self.updates.receiver = Some(receiver);
+            ctx.request_repaint_after(std::time::Duration::from_millis(150));
+        }
+    }
+
+    fn handle_update_message(&mut self, message: crate::update::Message, ctx: &egui::Context) {
+        use crate::update::Message;
+        match message {
+            Message::Checked(Ok(Some(available))) => {
+                self.updates.phase = UpdatePhase::Available(available.clone());
+                if self.updates.want_installer {
+                    self.updates.want_installer = false;
+                    self.start_update_download(&available.url, false);
+                }
+            }
+            Message::Checked(Ok(None)) => self.updates.phase = UpdatePhase::UpToDate,
+            Message::Checked(Err(err)) => self.updates.phase = UpdatePhase::Error(err),
+            Message::Progress { received, total } => {
+                if let UpdatePhase::Downloading {
+                    received: current,
+                    total: current_total,
+                    ..
+                } = &mut self.updates.phase
+                {
+                    *current = received;
+                    if total > 0 {
+                        *current_total = total;
+                    }
+                }
+            }
+            Message::Downloaded { path, install } => {
+                if install {
+                    match crate::update::run_installer(&path) {
+                        Ok(()) => {
+                            self.set_status(
+                                "Установщик запущен — приложение закроется для обновления",
+                                false,
+                            );
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        }
+                        Err(err) => {
+                            self.updates.phase = UpdatePhase::Error(format!(
+                                "Не удалось запустить установщик: {err}"
+                            ));
+                        }
+                    }
+                } else {
+                    self.set_status(format!("Установщик сохранён: {}", path.display()), false);
+                    self.updates.phase = UpdatePhase::Ready { path };
+                }
+            }
+            Message::Failed(err) => self.updates.phase = UpdatePhase::Error(err),
+        }
+    }
+
+    fn updates_window(&mut self, ctx: &egui::Context, palette: &theme::Palette) {
+        let mut open = self.updates.open;
+        let mut action: Option<UpdateAction> = None;
+        egui::Window::new("Обновление DCTools")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .show(ctx, |ui| match &self.updates.phase {
+                UpdatePhase::Idle | UpdatePhase::Checking => {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label("Проверяю обновления…");
+                    });
+                }
+                UpdatePhase::Available(available) => {
+                    ui.label(format!("Доступна версия {}.", available.version));
+                    if !available.notes.is_empty() {
+                        ui.label(
+                            egui::RichText::new(&available.notes)
+                                .small()
+                                .color(palette.muted),
+                        );
+                    }
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if ui.button("Скачать и установить").clicked() {
+                            action = Some(UpdateAction::Download { install: true });
+                        }
+                        if ui.button("Скачать установщик в «Загрузки»").clicked()
+                        {
+                            action = Some(UpdateAction::Download { install: false });
+                        }
+                    });
+                }
+                UpdatePhase::UpToDate => {
+                    ui.label(format!(
+                        "Установлена последняя версия: {}.",
+                        crate::APP_VERSION
+                    ));
+                    if ui.button("Проверить снова").clicked() {
+                        action = Some(UpdateAction::Recheck);
+                    }
+                }
+                UpdatePhase::Downloading {
+                    received,
+                    total,
+                    install,
+                } => {
+                    let fraction = if *total > 0 {
+                        *received as f32 / *total as f32
+                    } else {
+                        0.0
+                    };
+                    ui.label(if *install {
+                        "Скачиваю обновление…"
+                    } else {
+                        "Скачиваю установщик…"
+                    });
+                    ui.add(egui::ProgressBar::new(fraction).show_percentage());
+                    if *total > 0 {
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "{:.1} из {:.1} МБ",
+                                *received as f64 / 1_048_576.0,
+                                *total as f64 / 1_048_576.0
+                            ))
+                            .small()
+                            .color(palette.muted),
+                        );
+                    }
+                }
+                UpdatePhase::Ready { path } => {
+                    ui.label("Установщик сохранён.");
                     ui.label(
-                        egui::RichText::new("Откройте страницу релизов и скачайте установщик.")
+                        egui::RichText::new(path.display().to_string())
                             .small()
                             .color(palette.muted),
                     );
+                    if ui.button("Показать в папке").clicked() {
+                        action = Some(UpdateAction::OpenFolder(path.clone()));
+                    }
                 }
-                Ok(None) => {
-                    ui.label(format!("Установлена последняя версия: {current}"));
-                }
-                Err(err) => {
+                UpdatePhase::Error(err) => {
                     ui.label(
-                        egui::RichText::new(format!("Не удалось проверить: {err}"))
-                            .color(palette.danger),
+                        egui::RichText::new(format!("Не удалось: {err}")).color(palette.danger),
                     );
+                    if ui.button("Повторить").clicked() {
+                        action = Some(UpdateAction::Recheck);
+                    }
+                }
+            });
+        self.updates.open = open;
+        match action {
+            Some(UpdateAction::Download { install }) => {
+                if let UpdatePhase::Available(available) = &self.updates.phase {
+                    let url = available.url.clone();
+                    self.start_update_download(&url, install);
                 }
             }
-        });
+            Some(UpdateAction::Recheck) => self.start_update_check(),
+            Some(UpdateAction::OpenFolder(path)) => {
+                let _ = std::process::Command::new("explorer")
+                    .arg(format!("/select,{}", path.display()))
+                    .spawn();
+            }
+            None => {}
+        }
+    }
 }
 
 /// Путь к файлу журнала событий рядом с настройками: `%APPDATA%\DCTools\DCTools_log.txt`.
