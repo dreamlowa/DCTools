@@ -26,8 +26,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "tools"))
 
 import max_bridge  # noqa: E402
+try:
+    import max_deliver  # noqa: E402
+except Exception:  # noqa: BLE001 - на не-Windows доставка просто недоступна
+    max_deliver = None  # type: ignore[assignment]
 from feedback import (  # noqa: E402
     MAX_API,
     FeedbackError,
@@ -109,6 +114,17 @@ def poll_once(token: str, owner: str, state_path: Path, ack: bool) -> int:
                         f"✅ Задание принято (#{task['id']}): {short}")
                 except FeedbackError as exc:
                     log(f"не удалось ответить: {exc}")
+        if max_deliver is not None:
+            for task in queued:
+                try:
+                    delivered = bool(max_deliver.deliver(f"[MAX] {task['text']}"))
+                except Exception as exc:  # noqa: BLE001
+                    delivered = False
+                    log(f"ошибка доставки в MultiTool: {exc}")
+                log(
+                    "доставлено в MultiTool" if delivered
+                    else "окно MultiTool не найдено — задание ждёт в inbox"
+                )
     if new_marker and new_marker != marker:
         state["marker"] = new_marker
         max_bridge.save_state(state_path, state)
