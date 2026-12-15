@@ -47,10 +47,6 @@ enum MenuAction {
     GoTo(Tab),
     SetSkin(Skin),
     ToggleAutoTheme,
-    ScannerConnect,
-    ScannerStop,
-    ClearScanned,
-    ScannerDiag,
     MergeCsv,
     PrintReport,
     Dashboard,
@@ -72,6 +68,8 @@ struct LabelsState {
     csv: Option<PathBuf>,
     codes: Vec<String>,
     source_name: String,
+    source_files: Vec<PathBuf>,
+    source_folder: Option<PathBuf>,
     last_pdf: Option<PathBuf>,
     size: String,
     production_date: String,
@@ -109,6 +107,8 @@ impl Default for LabelsState {
             csv: None,
             codes: Vec::new(),
             source_name: String::new(),
+            source_files: Vec::new(),
+            source_folder: None,
             last_pdf: None,
             size: "15 × 15".to_string(),
             production_date: String::new(),
@@ -337,6 +337,14 @@ enum UpdateAction {
     OpenFolder(PathBuf),
 }
 
+/// Действия из модалки просмотра файлов источника.
+enum SourceFilesAction {
+    AddFiles,
+    AddFolder,
+    Clear,
+    Close,
+}
+
 /// Сообщения фоновой загрузки кодов из файлов и папок.
 enum LoadMessage {
     Progress {
@@ -421,6 +429,7 @@ pub struct DctoolsApp {
     scanner_diag_text: Option<String>,
     watch: WatchState,
     recent_files: Vec<String>,
+    show_source_files: bool,
     progress: Option<ProgressModal>,
     load_job: Option<Receiver<LoadMessage>>,
     merge_job: Option<Receiver<MergeMessage>>,
@@ -486,6 +495,7 @@ impl DctoolsApp {
             scanner_diag_text: None,
             watch: WatchState::default(),
             recent_files: saved.recent_files,
+            show_source_files: false,
             progress: None,
             load_job: None,
             merge_job: None,
@@ -855,6 +865,90 @@ impl DctoolsApp {
         self.start_load_codes(paths, Some(folder));
     }
 
+    /// Добавляет ещё файлы к уже выбранному источнику (без сброса списка).
+    fn add_more_files(&mut self) {
+        if self.operation_busy() {
+            self.set_status("Дождитесь завершения текущей операции", true);
+            return;
+        }
+        let paths = rfd::FileDialog::new()
+            .add_filter(
+                "CSV / PDF / изображения",
+                &["csv", "txt", "pdf", "png", "jpg", "jpeg", "bmp", "webp"],
+            )
+            .pick_files();
+        let Some(new_paths) = paths else {
+            return;
+        };
+        let mut paths = self.labels.source_files.clone();
+        for path in new_paths {
+            if !paths.contains(&path) {
+                paths.push(path);
+            }
+        }
+        if paths.is_empty() {
+            return;
+        }
+        self.start_load_codes(paths, self.labels.source_folder.clone());
+    }
+
+    /// Добавляет ещё папку к уже выбранному источнику.
+    fn add_more_folder(&mut self) {
+        if self.operation_busy() {
+            self.set_status("Дождитесь завершения текущей операции", true);
+            return;
+        }
+        let Some(folder) = rfd::FileDialog::new().pick_folder() else {
+            return;
+        };
+        let mut new_paths: Vec<PathBuf> = Vec::new();
+        let mut stack: Vec<PathBuf> = vec![folder.clone()];
+        while let Some(dir) = stack.pop() {
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else if let Some(ext) =
+                    path.extension().map(|e| e.to_string_lossy().to_lowercase())
+                {
+                    if matches!(
+                        ext.as_str(),
+                        "csv" | "txt" | "pdf" | "png" | "jpg" | "jpeg" | "bmp" | "webp"
+                    ) {
+                        new_paths.push(path);
+                    }
+                }
+            }
+        }
+        new_paths.sort();
+        let mut paths = self.labels.source_files.clone();
+        for path in new_paths {
+            if !paths.contains(&path) {
+                paths.push(path);
+            }
+        }
+        if paths.is_empty() {
+            self.set_status(
+                "В папке не найдено файлов с кодами (CSV/TXT/PDF/изображения)",
+                true,
+            );
+            return;
+        }
+        self.start_load_codes(paths, self.labels.source_folder.clone());
+    }
+
+    /// Полностью очищает выбранный источник.
+    fn clear_source(&mut self) {
+        self.labels.codes.clear();
+        self.labels.source_files.clear();
+        self.labels.source_folder = None;
+        self.labels.source_name.clear();
+        self.labels.dm_cache.clear();
+    }
+
     /// Запускает фоновую загрузку кодов из списка файлов с модальным окном
     /// прогресса, паузой и отменой.
     fn start_load_codes(&mut self, paths: Vec<PathBuf>, folder_hint: Option<PathBuf>) {
@@ -949,6 +1043,9 @@ impl DctoolsApp {
                 self.labels.source_name = format!("{}\n{summary}", listed.join("\n"));
             }
         }
+        self.labels.source_files = result.paths.clone();
+        self.labels.source_folder = result.folder_hint.clone();
+        self.labels.csv = result.paths.first().cloned();
     }
 
     fn poll_load(&mut self, ctx: &egui::Context) {
@@ -2106,10 +2203,20 @@ impl eframe::App for DctoolsApp {
                     });
                     ui.menu_button("Вид", |ui| {
                         for skin in Skin::ALL {
-                            if ui
-                                .selectable_label(self.skin == skin, skin.title())
-                                .clicked()
-                            {
+                            let active = self.skin == skin;
+                            let icon_color = palette.text;
+                            let icon = theme::icon(skin.icon(), icon_color, 15.0);
+                            let label = skin.title();
+                            let clicked = if let Some(icon) = icon {
+                                ui.horizontal(|ui| {
+                                    ui.add(icon);
+                                    ui.selectable_label(active, label).clicked()
+                                })
+                                .inner
+                            } else {
+                                ui.selectable_label(active, label).clicked()
+                            };
+                            if clicked {
                                 action = Some(MenuAction::SetSkin(skin));
                                 ui.close_menu();
                             }
@@ -2123,29 +2230,8 @@ impl eframe::App for DctoolsApp {
                             ui.close_menu();
                         }
                     });
-                    ui.menu_button("Сканер", |ui| {
-                        if ui.button("Настройки и проверка…").clicked() {
-                            action = Some(MenuAction::GoTo(Tab::Scanner));
-                            ui.close_menu();
-                        }
-                        if ui.button("Подключить").clicked() {
-                            action = Some(MenuAction::ScannerConnect);
-                            ui.close_menu();
-                        }
-                        if ui.button("Остановить").clicked() {
-                            action = Some(MenuAction::ScannerStop);
-                            ui.close_menu();
-                        }
-                        if ui.button("Очистить коды").clicked() {
-                            action = Some(MenuAction::ClearScanned);
-                            ui.close_menu();
-                        }
-                        ui.separator();
-                        if ui.button("Журнал диагностики…").clicked() {
-                            action = Some(MenuAction::ScannerDiag);
-                            ui.close_menu();
-                        }
-                    });
+                    ui.add_enabled(false, egui::Button::new("Сканер"))
+                        .on_hover_text("Сканер — в разработке");
                     ui.menu_button("Справка", |ui| {
                         if ui.button("Сообщить об ошибке…").clicked() {
                             action = Some(MenuAction::Feedback);
@@ -2187,14 +2273,41 @@ impl eframe::App for DctoolsApp {
                             .color(palette.muted),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let button = match theme::icon(self.skin.icon(), palette.text, 17.0) {
-                            Some(image) => egui::Button::image(image).frame(false),
-                            None => egui::Button::new("◐"),
+                        let size = egui::vec2(34.0, 34.0);
+                        let (rect, _) = ui.allocate_exact_size(size, egui::Sense::click());
+                        let hovered = ui.rect_contains_pointer(rect);
+                        if hovered {
+                            ui.painter().rect_filled(
+                                rect,
+                                egui::CornerRadius::same(9),
+                                palette.card_alt,
+                            );
+                        }
+                        let icon_color = if hovered {
+                            palette.accent
+                        } else {
+                            palette.text
                         };
-                        let response = ui
-                            .add_sized([34.0, 34.0], button)
-                            .on_hover_text(format!("Сменить скин: {}", self.skin.title()));
-                        if response.clicked() {
+                        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(rect), |ui| {
+                            ui.centered_and_justified(|ui| {
+                                if let Some(image) = theme::icon(self.skin.icon(), icon_color, 17.0)
+                                {
+                                    ui.add(image);
+                                } else {
+                                    ui.label(egui::RichText::new("◐").size(16.0).color(icon_color));
+                                }
+                            });
+                        });
+                        let response =
+                            ui.interact(rect, ui.id().with("skin_button"), egui::Sense::click());
+                        let clicked = response.clicked();
+                        if hovered {
+                            response
+                                .clone()
+                                .on_hover_cursor(egui::CursorIcon::PointingHand);
+                        }
+                        response.on_hover_text(format!("Сменить скин: {}", self.skin.title()));
+                        if clicked {
                             self.skin = self.skin.next();
                             theme::apply(ctx, self.skin);
                             let _ = self.current_settings().save(&settings_path());
@@ -2317,13 +2430,6 @@ impl eframe::App for DctoolsApp {
                 self.last_auto_theme_check = std::time::Instant::now();
                 let _ = self.current_settings().save(&settings_path());
             }
-            Some(MenuAction::ScannerConnect) => self.scanner_connect(),
-            Some(MenuAction::ScannerStop) => self.scanner_disconnect(),
-            Some(MenuAction::ClearScanned) => self.scanner.codes.clear(),
-            Some(MenuAction::ScannerDiag) => {
-                self.scanner_diag_text = Some(dctools_scan::collect_diagnostic());
-                self.show_scanner_diag = true;
-            }
             Some(MenuAction::MergeCsv) => self.merge_csv_dialog(),
             Some(MenuAction::PrintReport) => self.open_print_report(),
             Some(MenuAction::Dashboard) => self.dashboard_dialog(),
@@ -2346,6 +2452,10 @@ impl eframe::App for DctoolsApp {
             Some(MenuAction::About) => self.show_about = true,
             Some(MenuAction::Quit) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             None => {}
+        }
+
+        if self.show_source_files {
+            self.source_files_window(ctx, &palette);
         }
 
         if self.show_about {
@@ -3538,54 +3648,19 @@ impl DctoolsApp {
 
         ui.vertical(|ui| {
             ui.set_max_width(form_width);
-            // Строка источника: полный путь к файлу/папке + сводка по типам и числу кодов.
-            let source_lines: Vec<String> = self
-                .labels
-                .source_name
-                .lines()
-                .map(|s| s.to_string())
-                .collect();
+            // Строка источника: «Источник:» + кликабельное поле, справа от
+            // поля — кнопка «Выбрать…». Кнопка закреплена и не прыгает,
+            // а клик по полю открывает просмотр файлов.
             let mut pick_source: u8 = 0;
-            if source_lines.is_empty() {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(egui::RichText::new("Источник:").strong().color(palette.text));
-                    ui.label(
-                        egui::RichText::new("файл не выбран — выберите CSV, PDF или изображения")
-                            .italics()
-                            .color(palette.muted),
-                    );
-                    choose_source_button(ui, &mut pick_source);
-                });
-            } else if source_lines.len() == 1 {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(egui::RichText::new("Источник:").strong().color(palette.text));
-                    ui.label(
-                        egui::RichText::new(source_lines[0].clone())
-                            .color(palette.success)
-                            .monospace(),
-                    );
-                    choose_source_button(ui, &mut pick_source);
-                });
-            } else {
-                let (head, tail) = source_lines.split_at(source_lines.len() - 1);
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(egui::RichText::new("Источник:").strong().color(palette.text));
-                    ui.label(
-                        egui::RichText::new(head.join(" | "))
-                            .color(palette.text)
-                            .monospace(),
-                    );
-                    choose_source_button(ui, &mut pick_source);
-                });
-                // Сводка — отдельной строкой, чтобы не обрывалась у края.
-                if let Some(summary) = tail.first() {
-                    ui.label(
-                        egui::RichText::new(summary.clone())
-                            .color(palette.success)
-                            .monospace(),
-                    );
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new("Источник:").strong().color(palette.text));
+                let field_w = (ui.available_width() - 250.0).max(140.0);
+                let source_clicked = self.source_field_ui(ui, &palette, field_w);
+                choose_source_buttons(ui, &mut pick_source);
+                if source_clicked {
+                    self.show_source_files = true;
                 }
-            }
+            });
             if pick_source == 1 {
                 self.add_codes_files();
             } else if pick_source == 2 {
@@ -3968,6 +4043,7 @@ impl DctoolsApp {
     }
 
     fn merge_ui(&mut self, ui: &mut egui::Ui) {
+        let palette = self.skin.palette();
         ui.heading("Объединение PDF");
         ui.add_space(6.0);
 
@@ -3989,16 +4065,58 @@ impl DctoolsApp {
             ui.label("Файлы не добавлены — порядок в списке станет порядком страниц.");
         }
         let mut remove: Option<usize> = None;
+        let mut edit: Option<usize> = None;
         for (index, path) in self.merge.files.iter().enumerate() {
             ui.horizontal(|ui| {
                 ui.label(format!("{}. {}", index + 1, path.display()));
-                if ui.small_button("убрать").clicked() {
+                let pencil_btn = if let Some(pencil) = theme::icon("pencil", palette.text, 14.0) {
+                    ui.add(egui::Button::image(pencil).min_size(egui::vec2(30.0, 30.0)))
+                } else {
+                    ui.add(egui::Button::new("✎").min_size(egui::vec2(30.0, 30.0)))
+                };
+                let pencil_clicked = pencil_btn.clicked();
+                pencil_btn.clone().on_hover_text("Редактировать");
+                pencil_btn.on_hover_cursor(egui::CursorIcon::PointingHand);
+                if pencil_clicked {
+                    edit = Some(index);
+                }
+                let trash_icon = theme::icon("trash", palette.muted, 14.0);
+                let trash_btn = if let Some(trash) = trash_icon {
+                    ui.add(egui::Button::image(trash).min_size(egui::vec2(30.0, 30.0)))
+                } else {
+                    ui.add(egui::Button::new("🗑").min_size(egui::vec2(30.0, 30.0)))
+                };
+                let trash_clicked = trash_btn.clicked();
+                if trash_btn.hovered() {
+                    // Красная подложка кнопки удаления при наведении.
+                    let rect = trash_btn.rect;
+                    ui.painter().rect_filled(
+                        rect,
+                        egui::CornerRadius::same(6),
+                        palette.danger.gamma_multiply(0.16),
+                    );
+                    ui.painter().rect_stroke(
+                        rect,
+                        egui::CornerRadius::same(6),
+                        egui::Stroke::new(1.0_f32, palette.danger),
+                        egui::StrokeKind::Inside,
+                    );
+                }
+                trash_btn.clone().on_hover_text("Удалить");
+                trash_btn.on_hover_cursor(egui::CursorIcon::PointingHand);
+                if trash_clicked {
                     remove = Some(index);
                 }
             });
         }
         if let Some(index) = remove {
             self.merge.files.remove(index);
+        }
+        if let Some(index) = edit {
+            // TODO: редактирование строки — пока открыть файл в системе.
+            if let Some(path) = self.merge.files.get(index) {
+                let _ = std::process::Command::new("explorer").arg(path).spawn();
+            }
         }
 
         ui.add_space(8.0);
@@ -4182,19 +4300,228 @@ impl DctoolsApp {
 
 /// Одна кнопка выбора источника — «Выбрать…» с пунктами «Файлы…» и «Папка…».
 /// Нажатие выставляет `pick`: 1 — файлы, 2 — папка.
-fn choose_source_button(ui: &mut egui::Ui, pick: &mut u8) {
-    let menu = ui.menu_button("Выбрать…", |ui| {
-        if ui.button("Файлы…").clicked() {
-            *pick = 1;
-            ui.close_menu();
+fn choose_source_buttons(ui: &mut egui::Ui, pick: &mut u8) {
+    let file_btn = ui.button("Выбрать файл…");
+    if file_btn.clicked() {
+        *pick = 1;
+    }
+    let folder_btn = ui.button("Выбрать папку…");
+    if folder_btn.clicked() {
+        *pick = 2;
+    }
+    file_btn.on_hover_text("CSV/TXT, PDF или изображения (PNG/JPG/BMP/WebP)");
+    folder_btn.on_hover_text("Папка целиком: все CSV/TXT/PDF и изображения рекурсивно");
+}
+
+/// Крестик удаления строки со списком файлов. Обычный `small_button`
+/// почти не показывает hover, поэтому рисуем заметный кружок при наведении.
+fn remove_button(ui: &mut egui::Ui, palette: &theme::Palette) -> bool {
+    let size = egui::vec2(18.0, 18.0);
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::click());
+    let hovered = ui.rect_contains_pointer(rect);
+    if hovered {
+        ui.painter().rect_filled(
+            rect,
+            egui::CornerRadius::same(9),
+            palette.danger.gamma_multiply(0.18),
+        );
+    } else {
+        ui.painter().rect_stroke(
+            rect,
+            egui::CornerRadius::same(9),
+            egui::Stroke::new(1.0_f32, palette.border),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let color = if hovered {
+        palette.danger
+    } else {
+        palette.muted
+    };
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        "✕",
+        egui::FontId::proportional(12.0),
+        color,
+    );
+    let response = ui.interact(rect, ui.id().with("remove_x"), egui::Sense::click());
+    let clicked = response.clicked();
+    if hovered {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    }
+    clicked
+}
+
+/// Поле «Источник»: кликабельный фрейм с путями. Клик открывает просмотр
+/// файлов (модалка источника). Кнопка «Выбрать…» закреплена сверху отдельно.
+impl DctoolsApp {
+    fn source_field_ui(&mut self, ui: &mut egui::Ui, palette: &theme::Palette, width: f32) -> bool {
+        let height = 34.0;
+        let mut clicked = false;
+        let field_color = if self.labels.source_files.is_empty() {
+            palette.muted
+        } else {
+            palette.success
+        };
+        let text = if self.labels.source_files.is_empty() {
+            "файл не выбран — выберите CSV, PDF или изображения".to_string()
+        } else if self.labels.source_files.len() == 1 {
+            self.labels.source_files[0].display().to_string()
+        } else {
+            let dir = self
+                .labels
+                .source_files
+                .iter()
+                .find_map(|p| p.parent())
+                .map(|d| d.display().to_string())
+                .unwrap_or_default();
+            let first = self.labels.source_files[0]
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
+            if !dir.is_empty()
+                && self
+                    .labels
+                    .source_files
+                    .iter()
+                    .all(|p| p.parent().map(|d| d.display().to_string()) == Some(dir.clone()))
+            {
+                format!(
+                    "{dir} • {first} и ещё {} шт.",
+                    self.labels.source_files.len() - 1
+                )
+            } else {
+                format!("файлов: {}", self.labels.source_files.len())
+            }
+        };
+        let field_width = width.max(120.0);
+        egui::Frame::new()
+            .fill(palette.field)
+            .stroke(egui::Stroke::new(1.0_f32, palette.border))
+            .corner_radius(6)
+            .inner_margin(egui::Margin::symmetric(10, 6))
+            .show(ui, |ui| {
+                ui.set_min_width(field_width);
+                ui.set_max_width(field_width);
+                ui.set_min_height(height - 12.0);
+                ui.set_max_height(height - 12.0);
+                let response = ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(&text)
+                            .color(field_color)
+                            .monospace()
+                            .small(),
+                    )
+                    .truncate(),
+                );
+                if response.clicked() {
+                    clicked = true;
+                }
+                response.on_hover_text("Открыть список файлов");
+            });
+        clicked
+    }
+
+    /// Модалка просмотра выбранных файлов: список с удалением, кнопки
+    /// «Добавить файлы…», «Добавить папку…», «Очистить», «Закрыть».
+    fn source_files_window(&mut self, ctx: &egui::Context, palette: &theme::Palette) {
+        let mut open = self.show_source_files;
+        let mut action: Option<SourceFilesAction> = None;
+        crate::progress::show_modal(
+            ctx,
+            "modal_source_files",
+            "Источник — файлы",
+            Some(&mut open),
+            |ui| {
+                ui.horizontal(|ui| {
+                    if ui.button("Добавить файлы…").clicked() {
+                        action = Some(SourceFilesAction::AddFiles);
+                    }
+                    if ui.button("Добавить папку…").clicked() {
+                        action = Some(SourceFilesAction::AddFolder);
+                    }
+                    if !self.labels.source_files.is_empty() && ui.button("Очистить").clicked()
+                    {
+                        action = Some(SourceFilesAction::Clear);
+                    }
+                });
+                ui.add_space(6.0);
+                egui::Frame::new()
+                    .fill(palette.card_alt)
+                    .stroke(egui::Stroke::new(1.0_f32, palette.border))
+                    .corner_radius(6)
+                    .inner_margin(4)
+                    .show(ui, |ui| {
+                        ui.set_min_height(180.0);
+                        ui.set_max_height(200.0);
+                        egui::ScrollArea::vertical()
+                            .id_salt("source_files_scroll")
+                            .auto_shrink([false, false])
+                            .max_height(190.0)
+                            .show(ui, |ui| {
+                                if self.labels.source_files.is_empty() {
+                                    ui.label(
+                                        egui::RichText::new("Файлы не выбраны")
+                                            .small()
+                                            .color(palette.muted),
+                                    );
+                                } else {
+                                    let files = self.labels.source_files.clone();
+                                    let mut remove: Option<usize> = None;
+                                    for (index, path) in files.iter().enumerate() {
+                                        ui.horizontal(|ui| {
+                                            let name = path
+                                                .file_name()
+                                                .map(|n| n.to_string_lossy().to_string())
+                                                .unwrap_or_else(|| path.display().to_string());
+                                            ui.label(
+                                                egui::RichText::new(format!("{}.", index + 1))
+                                                    .small()
+                                                    .color(palette.muted),
+                                            );
+                                            ui.add(
+                                                egui::Label::new(
+                                                    egui::RichText::new(&name).small().monospace(),
+                                                )
+                                                .truncate(),
+                                            )
+                                            .on_hover_text(path.display().to_string());
+                                            if remove_button(ui, palette) {
+                                                remove = Some(index);
+                                            }
+                                        });
+                                    }
+                                    if let Some(index) = remove {
+                                        self.labels.source_files.remove(index);
+                                    }
+                                }
+                            });
+                    });
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new(format!("Файлов: {}", self.labels.source_files.len()))
+                            .small()
+                            .color(palette.muted),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("Закрыть").clicked() {
+                            action = Some(SourceFilesAction::Close);
+                        }
+                    });
+                });
+            },
+        );
+        self.show_source_files = open;
+        match action {
+            Some(SourceFilesAction::AddFiles) => self.add_more_files(),
+            Some(SourceFilesAction::AddFolder) => self.add_more_folder(),
+            Some(SourceFilesAction::Clear) => self.clear_source(),
+            Some(SourceFilesAction::Close) => self.show_source_files = false,
+            None => {}
         }
-        if ui.button("Папка…").clicked() {
-            *pick = 2;
-            ui.close_menu();
-        }
-    });
-    menu.response
-        .on_hover_text("CSV/TXT, PDF, изображения (PNG/JPG/BMP/WebP) или папка целиком");
+    }
 }
 
 /// Ширина поля ровно под 10 символов даты (`00.00.0000`).

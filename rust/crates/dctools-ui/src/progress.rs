@@ -26,6 +26,10 @@ fn modal_content_id(id: &'static str) -> egui::Id {
     egui::Id::new((id, "content_size"))
 }
 
+fn modal_used_id(id: &'static str) -> egui::Id {
+    egui::Id::new((id, "content_used"))
+}
+
 /// Размер содержимого модалки: 570×427 минус рамка и заголовок окна.
 ///
 /// egui 0.31 при `resizable(false)` берёт наружный размер окна из размера
@@ -62,9 +66,14 @@ pub fn show_modal<R>(
 ) -> Option<R> {
     let target = modal_logical_size(ctx);
     let size_id = modal_content_id(id);
+    let used_id = modal_used_id(id);
     let content = ctx
         .data(|data| data.get_temp::<egui::Vec2>(size_id))
         .unwrap_or_else(|| modal_content_size(ctx, title));
+    let used = ctx.data(|data| data.get_temp::<egui::Vec2>(used_id));
+    let top_pad = used
+        .map(|used| ((content.y - used.y).max(0.0) * 0.35).max(0.0))
+        .unwrap_or(0.0);
 
     let mut window = egui::Window::new(title.to_owned())
         .id(egui::Id::new(id))
@@ -77,7 +86,16 @@ pub fn show_modal<R>(
     }
     let response = window.show(ctx, |ui| {
         ui.set_min_size(content);
-        add_contents(ui)
+        let result = ui.vertical_centered(|ui| {
+            ui.add_space(top_pad);
+            ui.set_max_width(content.x - 24.0);
+            add_contents(ui)
+        });
+        let used_size = result.response.rect.size();
+        ctx.data_mut(|data| {
+            data.insert_temp(used_id, used_size);
+        });
+        result.inner
     });
     if let Some(inner) = &response {
         let actual = inner.response.rect.size();
@@ -380,11 +398,52 @@ impl ProgressModal {
     }
 
     fn draw_contents(&mut self, ui: &mut egui::Ui, palette: &Palette, size: egui::Vec2) {
-        ui.style_mut().spacing.item_spacing = egui::vec2(6.0, 2.0);
-        ui.style_mut().spacing.button_padding = egui::vec2(7.0, 2.0);
-        ui.style_mut().spacing.interact_size.y = 16.0;
+        ui.style_mut().spacing.item_spacing = egui::vec2(6.0, 4.0);
         ui.set_min_width(size.x - 14.0);
         ui.set_max_width(size.x - 14.0);
+        // Крестик закрытия в правом верхнем углу: во время операции — отмена,
+        // после завершения — закрыть окно.
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
+            let x_size = egui::vec2(26.0, 26.0);
+            let (rect, _) = ui.allocate_exact_size(x_size, egui::Sense::click());
+            let hovered = ui.rect_contains_pointer(rect);
+            if hovered {
+                ui.painter()
+                    .rect_filled(rect, egui::CornerRadius::same(7), palette.card_alt);
+            }
+            if let Some(image) = crate::theme::icon(
+                "x",
+                if hovered {
+                    palette.danger
+                } else {
+                    palette.muted
+                },
+                14.0,
+            ) {
+                ui.allocate_new_ui(egui::UiBuilder::new().max_rect(rect), |ui| {
+                    ui.centered_and_justified(|ui| {
+                        ui.add(image);
+                    });
+                });
+            }
+            let response =
+                ui.interact(rect, ui.id().with("progress_close_x"), egui::Sense::click());
+            let clicked = response.clicked();
+            response.clone().on_hover_text("Закрыть");
+            if hovered {
+                response
+                    .clone()
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+            }
+            if clicked {
+                if self.finished {
+                    self.visible = false;
+                    self.close_requested = true;
+                } else {
+                    self.request_cancel();
+                }
+            }
+        });
         let elapsed = self.elapsed();
         let remaining = self.remaining();
         let speed = self.speed();
@@ -531,27 +590,27 @@ impl ProgressModal {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             if self.finished {
-                if ui.small_button("Открыть журнал").clicked() {
+                if ui.button("Открыть журнал").clicked() {
                     self.open_journal_requested = true;
                     self.visible = false;
                 }
-                if ui.small_button("Закрыть").clicked() {
+                if ui.button("Закрыть").clicked() {
                     self.visible = false;
                     self.close_requested = true;
                 }
             } else if self.cancel_requested {
-                ui.add_enabled(false, egui::Button::new("Отмена…").small());
-                ui.add_enabled(false, egui::Button::new("Пауза").small());
+                ui.add_enabled(false, egui::Button::new("Отмена…"));
+                ui.add_enabled(false, egui::Button::new("Пауза"));
             } else {
                 let pause_label = if self.paused {
                     "Продолжить"
                 } else {
                     "Пауза"
                 };
-                if ui.small_button(pause_label).clicked() {
+                if ui.button(pause_label).clicked() {
                     self.toggle_pause();
                 }
-                if ui.small_button("Отмена").clicked() {
+                if ui.button("Отмена").clicked() {
                     self.request_cancel();
                 }
             }

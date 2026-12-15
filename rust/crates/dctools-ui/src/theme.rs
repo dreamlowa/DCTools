@@ -277,11 +277,13 @@ fn svg_source(name: &str) -> Option<&'static str> {
         "file-spreadsheet" => include_str!("../../../../ui/assets/lucide/file-spreadsheet.svg"),
         "files" => include_str!("../../../../ui/assets/lucide/files.svg"),
         "moon" => include_str!("../../../../ui/assets/lucide/moon.svg"),
+        "pencil" => include_str!("../../../../ui/assets/lucide/pencil.svg"),
         "scan-line" => include_str!("../../../../ui/assets/lucide/scan-line.svg"),
         "scroll-text" => include_str!("../../../../ui/assets/lucide/scroll-text.svg"),
         "sparkles" => include_str!("../../../../ui/assets/lucide/sparkles.svg"),
         "sun" => include_str!("../../../../ui/assets/lucide/sun.svg"),
         "tag" => include_str!("../../../../ui/assets/lucide/tag.svg"),
+        "trash" => include_str!("../../../../ui/assets/lucide/trash.svg"),
         "zap" => include_str!("../../../../ui/assets/lucide/zap.svg"),
         _ => return None,
     })
