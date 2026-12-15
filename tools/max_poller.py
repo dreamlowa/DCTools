@@ -52,6 +52,67 @@ def _state_path() -> Path:
 
 
 INBOX = ROOT / "inbox" / "max-tasks.md"
+FILES_DIR = INBOX.parent / "files"
+
+
+def download_attachments(token: str, task: dict) -> None:
+    """Скачивает вложения задания в inbox/files и дописывает пути в task."""
+    import mimetypes
+    import urllib.error
+    import urllib.request
+
+    attachments = task.get("attachments") or []
+    if not attachments:
+        return
+    mid = str(task.get("id") or "msg")
+    safe_mid = "".join(ch if ch.isalnum() else "_" for ch in mid)[-24:]
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    for index, item in enumerate(attachments, start=1):
+        url = str(item.get("url") or "")
+        if not url:
+            continue
+        try:
+            request = urllib.request.Request(
+                url,
+                headers={"Authorization": token,
+                         "User-Agent": "dctools-max-poller"},
+            )
+            try:
+                response = urllib.request.urlopen(request, timeout=60)
+            except urllib.error.HTTPError as exc:
+                if exc.code not in (401, 403):
+                    raise
+                response = urllib.request.urlopen(
+                    urllib.request.Request(
+                        url, headers={"User-Agent": "dctools-max-poller"}),
+                    timeout=60)
+            with response:
+                data = response.read()
+                ctype = (response.headers.get("Content-Type") or "").split(";")[0].strip()
+            ext = mimetypes.guess_extension(ctype) or ""
+            if not ext:
+                ext = Path(url.split("?")[0]).suffix or ".bin"
+            if ext == ".jpe":
+                ext = ".jpg"
+            FILES_DIR.mkdir(parents=True, exist_ok=True)
+            path = FILES_DIR / f"{stamp}_{safe_mid}_{index}{ext}"
+            path.write_bytes(data)
+            item["path"] = str(path)
+            item["content_type"] = ctype
+            log(f"вложение сохранено: {path} ({len(data)} байт)")
+        except Exception as exc:  # noqa: BLE001
+            log(f"не удалось скачать вложение {url}: {exc}")
+
+
+def delivery_text(task: dict) -> str:
+    """Текст задания для вставки в чат MultiTool (с путями вложений)."""
+    text = str(task.get("text") or "").strip()
+    paths = [str(item.get("path")) for item in (task.get("attachments") or [])
+             if item.get("path")]
+    lines = [f"[MAX] {text}".strip()]
+    if paths:
+        lines.append("Вложения: " + ", ".join(paths))
+    return "\n".join(lines)
 
 
 def log(message: str) -> None:
@@ -103,6 +164,8 @@ def poll_once(token: str, owner: str, state_path: Path, ack: bool) -> int:
             queued.append(task)
 
     if queued:
+        for task in queued:
+            download_attachments(token, task)
         max_bridge.append_tasks(INBOX, queued)
         log(f"принято заданий: {len(queued)}")
         if ack:
@@ -117,7 +180,7 @@ def poll_once(token: str, owner: str, state_path: Path, ack: bool) -> int:
         if max_deliver is not None:
             for task in queued:
                 try:
-                    delivered = bool(max_deliver.deliver(f"[MAX] {task['text']}"))
+                    delivered = bool(max_deliver.deliver(delivery_text(task)))
                 except Exception as exc:  # noqa: BLE001
                     delivered = False
                     log(f"ошибка доставки в MultiTool: {exc}")

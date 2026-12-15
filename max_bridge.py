@@ -13,11 +13,35 @@ import json
 from pathlib import Path
 
 
+def _extract_attachments(message: dict) -> list[dict]:
+    """Вложения сообщения MAX (image/file/video/audio) с прямыми ссылками."""
+    body = message.get("body") or {}
+    raw = body.get("attachments") or message.get("attachments") or []
+    items: list[dict] = []
+    for attachment in raw:
+        if not isinstance(attachment, dict):
+            continue
+        payload = attachment.get("payload") or {}
+        if not isinstance(payload, dict):
+            continue
+        url = payload.get("url") or attachment.get("url") or ""
+        if not isinstance(url, str) or not url:
+            continue
+        items.append({
+            "type": str(attachment.get("type") or ""),
+            "url": url,
+            "filename": str(payload.get("filename") or ""),
+            "size": payload.get("size"),
+        })
+    return items
+
+
 def extract_tasks(payload: dict, owner_id: str) -> list[dict]:
     """Возвращает сообщения владельца из ответа `/updates`.
 
-    Каждое задание: {"id": str, "text": str, "timestamp": int|None}.
-    Сообщения других пользователей и пустые тексты пропускаются.
+    Каждое задание: {"id": str, "text": str, "timestamp": int|None,
+    "attachments": list[dict]}. Сообщения других пользователей и пустые
+    сообщения без вложений пропускаются.
     """
     owner = str(owner_id or "").strip()
     if not owner or not isinstance(payload, dict):
@@ -37,7 +61,8 @@ def extract_tasks(payload: dict, owner_id: str) -> list[dict]:
             continue
         body = message.get("body") or {}
         text = str(body.get("text") or message.get("text") or "").strip()
-        if not text:
+        attachments = _extract_attachments(message)
+        if not text and not attachments:
             continue
         mid = body.get("mid") or message.get("id") or ""
         timestamp = update.get("timestamp") or message.get("timestamp")
@@ -45,6 +70,7 @@ def extract_tasks(payload: dict, owner_id: str) -> list[dict]:
             "id": str(mid),
             "text": text,
             "timestamp": int(timestamp) if isinstance(timestamp, (int, float)) else None,
+            "attachments": attachments,
         })
     return tasks
 
@@ -54,12 +80,17 @@ def format_task(task: dict, received: _dt.datetime | None = None) -> str:
     received = received or _dt.datetime.now()
     stamp = received.strftime("%Y-%m-%d %H:%M:%S")
     mid = str(task.get("id") or "?")
-    text = str(task.get("text") or "").strip()
-    return (
-        f"## [{stamp}] MAX #{mid}\n\n"
-        f"{text}\n\n"
-        f"Статус: новое\n"
-    )
+    text = str(task.get("text") or "").strip() or "(без текста)"
+    lines = [f"## [{stamp}] MAX #{mid}", "", text]
+    attachments = task.get("attachments") or []
+    if attachments:
+        lines += ["", "Вложения:"]
+        for item in attachments:
+            label = item.get("path") or item.get("url") or ""
+            kind = item.get("type") or "файл"
+            lines.append(f"- {label} ({kind})")
+    lines += ["", "Статус: новое", ""]
+    return "\n".join(lines) + "\n"
 
 
 def append_tasks(path: Path, tasks: list[dict],

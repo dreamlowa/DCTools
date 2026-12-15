@@ -161,5 +161,58 @@ class StartedTests(unittest.TestCase):
         self.assertFalse(max_bridge.extract_started({"updates": []}, "36091126"))
 
 
+class AttachmentTests(unittest.TestCase):
+    def _image_update(self, text: str = "") -> dict:
+        update = _update(text, mid="img1")
+        update["message"]["body"]["attachments"] = [
+            {
+                "type": "image",
+                "payload": {
+                    "url": "https://cdn.example/i.jpg",
+                    "photo_id": 123,
+                },
+            }
+        ]
+        return update
+
+    def test_image_without_text_is_a_task(self) -> None:
+        tasks = max_bridge.extract_tasks(
+            {"updates": [self._image_update()]}, "36091126")
+        self.assertEqual(len(tasks), 1)
+        self.assertEqual(tasks[0]["text"], "")
+        self.assertEqual(len(tasks[0]["attachments"]), 1)
+        self.assertEqual(tasks[0]["attachments"][0]["type"], "image")
+        self.assertEqual(tasks[0]["attachments"][0]["url"],
+                         "https://cdn.example/i.jpg")
+
+    def test_text_and_attachment(self) -> None:
+        tasks = max_bridge.extract_tasks(
+            {"updates": [self._image_update("скрин кнопок")]}, "36091126")
+        self.assertEqual(tasks[0]["text"], "скрин кнопок")
+        self.assertEqual(len(tasks[0]["attachments"]), 1)
+
+    def test_format_task_lists_saved_files(self) -> None:
+        task = {
+            "id": "img1",
+            "text": "",
+            "attachments": [
+                {"type": "image", "url": "https://cdn.example/i.jpg",
+                 "path": r"C:\inbox\files\a.jpg"},
+            ],
+        }
+        text = max_bridge.format_task(task, dt.datetime(2026, 12, 15, 12, 0))
+        self.assertIn("(без текста)", text)
+        self.assertIn("Вложения:", text)
+        self.assertIn(r"C:\inbox\files\a.jpg", text)
+
+    def test_attachment_without_url_ignored(self) -> None:
+        update = _update("текст")
+        update["message"]["body"]["attachments"] = [
+            {"type": "image", "payload": {"photo_id": 1}},
+        ]
+        tasks = max_bridge.extract_tasks({"updates": [update]}, "36091126")
+        self.assertEqual(tasks[0]["attachments"], [])
+
+
 if __name__ == "__main__":
     unittest.main()
