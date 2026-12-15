@@ -185,6 +185,17 @@ fn display_name(path: &Path) -> &str {
         .unwrap_or("?")
 }
 
+/// Число страниц PDF (с блокировкой pdfium) или ошибка открытия файла.
+pub fn pdf_page_count(pdfium: &Pdfium, path: &Path) -> Result<usize, MergeError> {
+    let _guard = crate::PDFIUM_LOCK
+        .lock()
+        .unwrap_or_else(|err| err.into_inner());
+    let document = pdfium
+        .load_pdf_from_file(path, None)
+        .map_err(|err| MergeError::Open(display_name(path).to_string(), err.to_string()))?;
+    Ok(document.pages().len() as usize)
+}
+
 /// Собирает PDF из целых файлов в заданном порядке.
 pub fn merge_pdf_files(
     pdfium: &Pdfium,

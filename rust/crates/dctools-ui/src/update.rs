@@ -8,6 +8,8 @@ use std::sync::mpsc::{Receiver, channel};
 
 use dctools_update::parse_update_json;
 
+use crate::progress::OperationControl;
+
 /// Манифест обновлений Rust-версии.
 pub(crate) const MANIFEST_URL: &str =
     "https://raw.githubusercontent.com/dreamlowa/DCTools/rust/update-rust.json";
@@ -28,6 +30,7 @@ pub(crate) enum Message {
     Checked(Result<Option<Available>, String>),
     Progress { received: u64, total: u64 },
     Downloaded { path: PathBuf, install: bool },
+    Canceled,
     Failed(String),
 }
 
@@ -45,20 +48,38 @@ pub(crate) fn start_check() -> Receiver<Message> {
 ///
 /// `install` = true — файл кладётся во временную папку и запускается;
 /// false — в «Загрузки» под уникальным именем.
-pub(crate) fn start_download(url: String, install: bool) -> Receiver<Message> {
+pub(crate) fn start_download(
+    url: String,
+    install: bool,
+    control: OperationControl,
+) -> Receiver<Message> {
     let (sender, receiver) = channel();
     std::thread::spawn(move || {
         let target = download_target(&url, install);
         let progress_sender = sender.clone();
-        let result = dctools_update::download_update(&url, &target, |received, total| {
-            let _ = progress_sender.send(Message::Progress { received, total });
-        });
+        let result = dctools_update::download_update_with_control(
+            &url,
+            &target,
+            |received, total| {
+                let _ = progress_sender.send(Message::Progress { received, total });
+            },
+            || {
+                if control.wait_if_paused() {
+                    Ok(())
+                } else {
+                    Err(dctools_update::DownloadError::Canceled)
+                }
+            },
+        );
         match result {
             Ok(result) => {
                 let _ = sender.send(Message::Downloaded {
                     path: result.path,
                     install,
                 });
+            }
+            Err(dctools_update::DownloadError::Canceled) => {
+                let _ = sender.send(Message::Canceled);
             }
             Err(err) => {
                 let _ = sender.send(Message::Failed(err.to_string()));

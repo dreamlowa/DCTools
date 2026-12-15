@@ -2,6 +2,8 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::time::Duration;
 
 use dctools_core::{
     DateFormat, Separator, describe_ais, normalize_date, parse_csv_codes, parse_date,
@@ -10,13 +12,16 @@ use dctools_core::{
 use dctools_labels::{
     CodePos, LabelItem, PageCode, SheetOptions, Zint, generate_codes_pdf, generate_sheet_pdf,
 };
-use dctools_pdf::merge::merge_pdf_files;
+use dctools_pdf::merge::{MergeItem, merge_pdf_pages, pdf_page_count};
 use dctools_pdf::recognize::{bind_pdfium, decode_pdf_codes};
 use eframe::egui;
 
 use chrono::Datelike;
 
 use crate::paths::{downloads_dir, pdfium_library, unique_path, zint_exe};
+use crate::progress::{
+    OperationControl, ProgressModal, ProgressUnit, format_bytes, format_duration,
+};
 use crate::settings::{Settings, settings_path, shared_config_path};
 use crate::theme::{self, Skin};
 
@@ -332,6 +337,62 @@ enum UpdateAction {
     OpenFolder(PathBuf),
 }
 
+/// Сообщения фоновой загрузки кодов из файлов и папок.
+enum LoadMessage {
+    Progress {
+        done: usize,
+        total: usize,
+        current: String,
+        bytes_done: u64,
+        bytes_total: u64,
+    },
+    Error {
+        file: String,
+        reason: String,
+    },
+    Finished(LoadResult),
+}
+
+struct LoadResult {
+    canceled: bool,
+    codes: Vec<String>,
+    paths: Vec<PathBuf>,
+    folder_hint: Option<PathBuf>,
+    skipped: usize,
+    csv_count: usize,
+    pdf_count: usize,
+    img_count: usize,
+    with_codes: usize,
+    processed_files: usize,
+    failed_files: usize,
+    total_files: usize,
+}
+
+/// Сообщения фонового объединения PDF.
+enum MergeMessage {
+    Progress {
+        done: usize,
+        total: usize,
+        current: String,
+        bytes_done: u64,
+        bytes_total: u64,
+    },
+    Error {
+        file: String,
+        reason: String,
+    },
+    Finished(MergeOutcome),
+}
+
+struct MergeOutcome {
+    canceled: bool,
+    pages: usize,
+    path: Option<PathBuf>,
+    processed_files: usize,
+    failed_files: usize,
+    total_files: usize,
+}
+
 pub struct DctoolsApp {
     tab: Tab,
     labels: LabelsState,
@@ -360,6 +421,9 @@ pub struct DctoolsApp {
     scanner_diag_text: Option<String>,
     watch: WatchState,
     recent_files: Vec<String>,
+    progress: Option<ProgressModal>,
+    load_job: Option<Receiver<LoadMessage>>,
+    merge_job: Option<Receiver<MergeMessage>>,
 }
 
 impl DctoolsApp {
@@ -422,6 +486,9 @@ impl DctoolsApp {
             scanner_diag_text: None,
             watch: WatchState::default(),
             recent_files: saved.recent_files,
+            progress: None,
+            load_job: None,
+            merge_job: None,
         };
         if app.auto_theme {
             app.apply_auto_theme(&cc.egui_ctx);
@@ -541,16 +608,47 @@ impl DctoolsApp {
         );
     }
 
-    fn set_status(&mut self, text: impl Into<String>, is_error: bool) {
+    fn log_event(&mut self, text: impl Into<String>) {
         let text = text.into();
         let now = chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
         self.journal.push(format!("[{now}] {text}"));
-        if self.journal.len() > 200 {
+        if self.journal.len() > 400 {
             self.journal.remove(0);
         }
         append_event_log(&format!("[{now}] {text}"));
+    }
+
+    fn set_status(&mut self, text: impl Into<String>, is_error: bool) {
+        let text = text.into();
+        self.log_event(text.clone());
         self.status = text;
         self.is_error = is_error;
+    }
+
+    fn operation_busy(&self) -> bool {
+        self.progress.as_ref().is_some_and(ProgressModal::is_active)
+            || self.load_job.is_some()
+            || self.merge_job.is_some()
+    }
+
+    /// Завершает окно операции: пишет ошибки и итог в журнал и показывает итог.
+    fn finish_progress(&mut self, summary: String, canceled: bool, is_error: bool) {
+        let errors = self
+            .progress
+            .as_ref()
+            .map(|modal| modal.errors.clone())
+            .unwrap_or_default();
+        for (index, error) in errors.iter().enumerate() {
+            if index >= 50 {
+                self.log_event(format!("… и ещё ошибок: {}", errors.len() - index));
+                break;
+            }
+            self.log_event(format!("Ошибка файла: {} — {}", error.file, error.reason));
+        }
+        self.set_status(summary.clone(), is_error || canceled);
+        if let Some(modal) = self.progress.as_mut() {
+            modal.finish(summary, canceled);
+        }
     }
 
     fn generate_labels(&mut self) {
@@ -697,6 +795,10 @@ impl DctoolsApp {
 
     /// Открывает диалог выбора любых файлов и извлекает DataMatrix-коды.
     fn add_codes_files(&mut self) {
+        if self.operation_busy() {
+            self.set_status("Дождитесь завершения текущей операции", true);
+            return;
+        }
         let paths = rfd::FileDialog::new()
             .add_filter(
                 "CSV / PDF / изображения",
@@ -706,12 +808,16 @@ impl DctoolsApp {
         let Some(paths) = paths else {
             return;
         };
-        self.load_codes_from_paths(&paths);
+        self.start_load_codes(paths, None);
     }
 
     /// Открывает диалог выбора папки и собирает из неё (рекурсивно) все
     /// файлы с кодами: CSV/TXT, PDF и изображения. Как «Выбрать папку» в оригинале.
     fn add_codes_folder(&mut self) {
+        if self.operation_busy() {
+            self.set_status("Дождитесь завершения текущей операции", true);
+            return;
+        }
         let Some(folder) = rfd::FileDialog::new().pick_folder() else {
             return;
         };
@@ -746,130 +852,192 @@ impl DctoolsApp {
             );
             return;
         }
-        self.load_codes_from_paths(&paths);
-        // Показываем в источнике путь к папке, а не к файлам.
-        self.labels.source_name = format!("{}\n(папка)", folder.display());
+        self.start_load_codes(paths, Some(folder));
     }
 
-    /// Загружает коды из списка файлов: CSV/TXT читаются построчно, PDF и
-    /// изображения распознаются через rxing. Коды из всех файлов объединяются.
-    fn load_codes_from_paths(&mut self, paths: &[PathBuf]) {
-        let mut codes: Vec<String> = Vec::new();
-        let mut skipped: usize = 0;
-        let mut with_codes = 0usize;
-        let mut csv_count = 0usize;
-        let mut pdf_count = 0usize;
-        let mut img_count = 0usize;
-        for path in paths {
-            let ext = path
-                .extension()
-                .map(|ext| ext.to_string_lossy().to_lowercase())
-                .unwrap_or_default();
-            match ext.as_str() {
-                "csv" | "txt" => {
-                    csv_count += 1;
-                    if let Ok(text) = std::fs::read_to_string(path) {
-                        let (found, bad) = split_zint_compatible(parse_csv_codes(&text));
-                        codes.extend(found);
-                        skipped += bad.len();
-                        if !codes.is_empty() {
-                            with_codes += 1;
-                        }
-                    }
-                }
-                "pdf" => {
-                    pdf_count += 1;
-                    if let Some(library) = pdfium_library()
-                        && let Ok(pdfium) = bind_pdfium(&library)
-                        && let Ok(pages) = decode_pdf_codes(pdfium, path, 300)
-                    {
-                        let found: Vec<String> =
-                            pages.into_iter().flat_map(|page| page.codes).collect();
-                        if !found.is_empty() {
-                            codes.extend(found);
-                            with_codes += 1;
-                        }
-                    }
-                }
-                _ => {
-                    img_count += 1;
-                    if let Ok(image) = image::open(path)
-                        && let Ok(found) = rxing::helpers::detect_multiple_in_image(image)
-                    {
-                        let mut page_codes: Vec<String> = found
-                            .into_iter()
-                            .filter(|item| {
-                                item.getBarcodeFormat() == &rxing::BarcodeFormat::DATA_MATRIX
-                            })
-                            .map(|item| item.getText().to_string())
-                            .filter(|text| !text.is_empty())
-                            .collect();
-                        page_codes.dedup();
-                        if !page_codes.is_empty() {
-                            codes.extend(page_codes);
-                            with_codes += 1;
-                        }
-                    }
-                }
-            }
-        }
-        codes.dedup();
-        if codes.is_empty() {
-            self.set_status("DataMatrix коды не найдены в выбранных файлах", true);
+    /// Запускает фоновую загрузку кодов из списка файлов с модальным окном
+    /// прогресса, паузой и отменой.
+    fn start_load_codes(&mut self, paths: Vec<PathBuf>, folder_hint: Option<PathBuf>) {
+        if self.operation_busy() {
+            self.set_status("Дождитесь завершения текущей операции", true);
             return;
         }
-        let total = codes.len();
-        let reported = if paths.len() > 1 {
-            format!(" из {} файлов", with_codes)
-        } else {
-            String::new()
-        };
-        self.labels.codes = codes;
+        if paths.is_empty() {
+            self.set_status("Файлы не выбраны", true);
+            return;
+        }
+        let total = paths.len();
+        let bytes_total: u64 = paths
+            .iter()
+            .filter_map(|path| std::fs::metadata(path).ok())
+            .map(|meta| meta.len())
+            .sum();
+        let control = OperationControl::new();
+        let mut modal = ProgressModal::start(
+            "Добавление файлов",
+            "Добавление",
+            ProgressUnit::Files,
+            total as u64,
+            control.clone(),
+        );
+        modal.files_total = total;
+        modal.bytes_total = bytes_total;
+        modal.current_file = paths
+            .first()
+            .map(|path| path.display().to_string())
+            .unwrap_or_default();
+        self.progress = Some(modal);
+        self.set_status(
+            format!("Добавление файлов: {total} шт. — чтение кодов…"),
+            false,
+        );
+        let (sender, receiver) = channel();
+        std::thread::spawn(move || load_codes_worker(paths, folder_hint, control, sender));
+        self.load_job = Some(receiver);
+    }
+
+    fn apply_loaded_codes(&mut self, result: &LoadResult) {
+        let total = result.codes.len();
+        self.labels.codes = result.codes.clone();
         self.labels.dm_cache.clear();
         let kind = {
             let mut kinds = Vec::new();
-            if csv_count > 0 {
-                kinds.push(format!("CSV×{csv_count}"));
+            if result.csv_count > 0 {
+                kinds.push(format!("CSV×{}", result.csv_count));
             }
-            if pdf_count > 0 {
-                kinds.push(format!("PDF×{pdf_count}"));
+            if result.pdf_count > 0 {
+                kinds.push(format!("PDF×{}", result.pdf_count));
             }
-            if img_count > 0 {
-                kinds.push(format!("изобр.×{img_count}"));
+            if result.img_count > 0 {
+                kinds.push(format!("изобр.×{}", result.img_count));
             }
             kinds.join(", ")
         };
-        let summary = if paths.len() == 1 {
+        let summary = if result.paths.len() == 1 {
             format!("{kind}, {total} кодов")
         } else {
-            format!("{} файлов ({kind}), всего {total} кодов", paths.len())
+            format!(
+                "{} файлов ({kind}), всего {total} кодов",
+                result.paths.len()
+            )
         };
-        self.labels.source_name = if paths.len() == 1 {
-            format!("{}\n{summary}", paths[0].display())
+        if let Some(folder) = &result.folder_hint {
+            self.labels.source_name = format!("{}\n(папка)", folder.display());
+        } else if result.paths.len() == 1 {
+            self.labels.source_name = format!("{}\n{summary}", result.paths[0].display());
         } else {
             // Если все файлы лежат в одной папке — показать её и имена файлов.
-            let all_same_dir = paths.iter().all(|p| p.parent() == paths[0].parent());
-            if all_same_dir && let Some(dir) = paths[0].parent() {
-                let names: Vec<String> = paths
+            let all_same_dir = result
+                .paths
+                .iter()
+                .all(|path| path.parent() == result.paths[0].parent());
+            if all_same_dir && let Some(dir) = result.paths[0].parent() {
+                let names: Vec<String> = result
+                    .paths
                     .iter()
-                    .filter_map(|p| p.file_name())
-                    .map(|n| n.to_string_lossy().to_string())
+                    .filter_map(|path| path.file_name())
+                    .map(|name| name.to_string_lossy().to_string())
                     .collect();
-                format!("{}\n{}\n{summary}", dir.display(), names.join(", "))
+                self.labels.source_name =
+                    format!("{}\n{}\n{summary}", dir.display(), names.join(", "));
             } else {
-                let listed: Vec<String> = paths.iter().map(|p| p.display().to_string()).collect();
-                format!("{}\n{summary}", listed.join("\n"))
+                let listed: Vec<String> = result
+                    .paths
+                    .iter()
+                    .map(|path| path.display().to_string())
+                    .collect();
+                self.labels.source_name = format!("{}\n{summary}", listed.join("\n"));
             }
+        }
+    }
+
+    fn poll_load(&mut self, ctx: &egui::Context) {
+        let Some(receiver) = self.load_job.take() else {
+            return;
         };
-        let skip_note = if skipped > 0 {
-            format!(", не-ASCII строк пропущено: {skipped}")
-        } else {
-            String::new()
-        };
-        self.set_status(
-            format!("Загружено кодов: {total}{reported}{skip_note}"),
-            skipped > 0,
-        );
+        let mut keep = true;
+        loop {
+            match receiver.try_recv() {
+                Ok(message) => self.handle_load_message(message),
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    keep = false;
+                    break;
+                }
+            }
+        }
+        if keep {
+            self.load_job = Some(receiver);
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
+    }
+
+    fn handle_load_message(&mut self, message: LoadMessage) {
+        match message {
+            LoadMessage::Progress {
+                done,
+                total,
+                current,
+                bytes_done,
+                bytes_total,
+            } => {
+                if let Some(modal) = self.progress.as_mut() {
+                    modal.update_files(done, total, current);
+                    modal.bytes_done = bytes_done;
+                    modal.bytes_total = bytes_total;
+                }
+            }
+            LoadMessage::Error { file, reason } => {
+                if let Some(modal) = self.progress.as_mut() {
+                    modal.add_error(file, reason);
+                }
+            }
+            LoadMessage::Finished(result) => {
+                let total = result.total_files;
+                let processed = result.processed_files;
+                let failed = result.failed_files;
+                let codes_count = result.codes.len();
+                let elapsed = self
+                    .progress
+                    .as_ref()
+                    .map(ProgressModal::elapsed)
+                    .unwrap_or_default();
+                let errors_note = if failed > 0 {
+                    format!(", ошибок: {failed}")
+                } else {
+                    String::new()
+                };
+                let skipped_note = if result.skipped > 0 {
+                    format!(", не-ASCII строк пропущено: {}", result.skipped)
+                } else {
+                    String::new()
+                };
+                let summary = if result.canceled {
+                    format!(
+                        "Отменено: обработано {processed} из {total} файлов{errors_note}, время {}",
+                        format_duration(elapsed)
+                    )
+                } else if codes_count == 0 {
+                    format!(
+                        "Коды не найдены: обработано {processed} из {total} файлов{errors_note}, время {}",
+                        format_duration(elapsed)
+                    )
+                } else {
+                    format!(
+                        "Готово: обработано {processed} из {total} файлов (с кодами: {}), кодов {codes_count}{errors_note}{skipped_note}, время {}",
+                        result.with_codes,
+                        format_duration(elapsed)
+                    )
+                };
+                if !result.canceled && codes_count > 0 {
+                    self.apply_loaded_codes(&result);
+                }
+                let is_error =
+                    result.canceled || codes_count == 0 || failed > 0 || result.skipped > 0;
+                self.finish_progress(summary, result.canceled, is_error);
+                self.load_job = None;
+            }
+        }
     }
 
     fn preview_dm(
@@ -1304,6 +1472,10 @@ impl DctoolsApp {
     }
 
     fn merge_pdfs(&mut self) {
+        if self.operation_busy() {
+            self.set_status("Дождитесь завершения текущей операции", true);
+            return;
+        }
         if self.merge.files.is_empty() {
             self.set_status("Добавьте хотя бы один PDF", true);
             return;
@@ -1315,23 +1487,118 @@ impl DctoolsApp {
             );
             return;
         };
-        let pdfium = match bind_pdfium(&library) {
-            Ok(pdfium) => pdfium,
-            Err(err) => {
-                self.set_status(format!("Ошибка pdfium: {err}"), true);
-                return;
-            }
-        };
+        let paths = self.merge.files.clone();
         let target = unique_path(&self.merge.output_dir.join("объединение.pdf"));
-        match merge_pdf_files(pdfium, &self.merge.files, &target, true) {
-            Ok(result) => match result.path {
-                Some(path) => self.set_status(
-                    format!("Готово: {} стр. — {}", result.pages, path.display()),
-                    false,
-                ),
-                None => self.set_status("Не удалось создать PDF", true),
-            },
-            Err(err) => self.set_status(format!("Ошибка объединения: {err}"), true),
+        let total = paths.len();
+        let bytes_total: u64 = paths
+            .iter()
+            .filter_map(|path| std::fs::metadata(path).ok())
+            .map(|meta| meta.len())
+            .sum();
+        let control = OperationControl::new();
+        let mut modal = ProgressModal::start(
+            "Объединение PDF",
+            "Объединение",
+            ProgressUnit::Files,
+            total as u64,
+            control.clone(),
+        );
+        modal.files_total = total;
+        modal.bytes_total = bytes_total;
+        modal.current_file = paths
+            .first()
+            .map(|path| path.display().to_string())
+            .unwrap_or_default();
+        self.progress = Some(modal);
+        self.set_status(
+            format!("Объединение PDF: {} файл(ов) — подготовка…", total),
+            false,
+        );
+        let (sender, receiver) = channel();
+        std::thread::spawn(move || merge_worker(library, paths, target, control, sender));
+        self.merge_job = Some(receiver);
+    }
+
+    fn poll_merge(&mut self, ctx: &egui::Context) {
+        let Some(receiver) = self.merge_job.take() else {
+            return;
+        };
+        let mut keep = true;
+        loop {
+            match receiver.try_recv() {
+                Ok(message) => self.handle_merge_message(message),
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    keep = false;
+                    break;
+                }
+            }
+        }
+        if keep {
+            self.merge_job = Some(receiver);
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
+    }
+
+    fn handle_merge_message(&mut self, message: MergeMessage) {
+        match message {
+            MergeMessage::Progress {
+                done,
+                total,
+                current,
+                bytes_done,
+                bytes_total,
+            } => {
+                if let Some(modal) = self.progress.as_mut() {
+                    modal.update_files(done, total, current);
+                    modal.bytes_done = bytes_done;
+                    modal.bytes_total = bytes_total;
+                }
+            }
+            MergeMessage::Error { file, reason } => {
+                if let Some(modal) = self.progress.as_mut() {
+                    modal.add_error(file, reason);
+                }
+            }
+            MergeMessage::Finished(outcome) => {
+                let elapsed = self
+                    .progress
+                    .as_ref()
+                    .map(ProgressModal::elapsed)
+                    .unwrap_or_default();
+                let problems_note = if outcome.failed_files > 0 {
+                    format!(", проблем: {}", outcome.failed_files)
+                } else {
+                    String::new()
+                };
+                let summary = if outcome.canceled {
+                    format!(
+                        "Отменено: обработано {} из {} файлов{problems_note}, время {}",
+                        outcome.processed_files,
+                        outcome.total_files,
+                        format_duration(elapsed)
+                    )
+                } else if let Some(path) = &outcome.path {
+                    format!(
+                        "Готово: {} стр. из {} файлов{problems_note}, время {} — {}",
+                        outcome.pages,
+                        outcome.processed_files,
+                        format_duration(elapsed),
+                        path.display()
+                    )
+                } else {
+                    format!(
+                        "Не удалось объединить: обработано {} из {} файлов{problems_note}, время {}",
+                        outcome.processed_files,
+                        outcome.total_files,
+                        format_duration(elapsed)
+                    )
+                };
+                let is_error =
+                    outcome.canceled || outcome.path.is_none() || outcome.failed_files > 0;
+                self.finish_progress(summary, outcome.canceled, is_error);
+                self.merge_job = None;
+            }
         }
     }
 
@@ -1727,6 +1994,8 @@ impl eframe::App for DctoolsApp {
         self.poll_scanner(ctx);
         self.poll_watch();
         self.poll_updates(ctx);
+        self.poll_load(ctx);
+        self.poll_merge(ctx);
         if self.auto_theme && self.last_auto_theme_check.elapsed().as_secs() >= 15 * 60 {
             self.apply_auto_theme(ctx);
             self.last_auto_theme_check = std::time::Instant::now();
@@ -2260,6 +2529,23 @@ impl eframe::App for DctoolsApp {
             let text = self.scanner_diag_text.as_deref();
             scanner_diag_window(&mut self.show_scanner_diag, ctx, &palette, text);
         }
+
+        let mut open_journal = false;
+        let mut close_modal = false;
+        if let Some(modal) = self.progress.as_mut() {
+            modal.show(ctx, &palette);
+            open_journal = modal.open_journal_requested;
+            close_modal = modal.close_requested;
+            modal.open_journal_requested = false;
+            modal.close_requested = false;
+        }
+        if open_journal {
+            self.tab = Tab::Journal;
+            close_modal = true;
+        }
+        if close_modal {
+            self.progress = None;
+        }
     }
 }
 
@@ -2296,12 +2582,39 @@ impl DctoolsApp {
     }
 
     fn start_update_download(&mut self, url: &str, install: bool) {
+        if self.operation_busy() {
+            self.set_status("Дождитесь завершения текущей операции", true);
+            return;
+        }
+        let control = OperationControl::new();
+        let mut modal = ProgressModal::start(
+            "Скачивание обновления",
+            "Скачивание",
+            ProgressUnit::Bytes,
+            0,
+            control.clone(),
+        );
+        modal.files_total = 1;
+        self.progress = Some(modal);
+        self.updates.open = false;
         self.updates.phase = UpdatePhase::Downloading {
             received: 0,
             total: 0,
             install,
         };
-        self.updates.receiver = Some(crate::update::start_download(url.to_string(), install));
+        self.set_status(
+            if install {
+                "Скачивание обновления…"
+            } else {
+                "Скачивание установщика…"
+            },
+            false,
+        );
+        self.updates.receiver = Some(crate::update::start_download(
+            url.to_string(),
+            install,
+            control,
+        ));
     }
 
     fn poll_updates(&mut self, ctx: &egui::Context) {
@@ -2349,11 +2662,28 @@ impl DctoolsApp {
                         *current_total = total;
                     }
                 }
+                if let Some(modal) = self.progress.as_mut() {
+                    modal.update_bytes(received, total);
+                    modal.files_total = 1;
+                    if received > 0 {
+                        modal.files_done = 1;
+                    }
+                }
             }
             Message::Downloaded { path, install } => {
+                let bytes = self
+                    .progress
+                    .as_ref()
+                    .map(|modal| modal.bytes_done)
+                    .unwrap_or(0);
                 if install {
                     match crate::update::run_installer(&path) {
                         Ok(()) => {
+                            let summary = format!(
+                                "Загрузка завершена ({}), установщик запущен",
+                                format_bytes(bytes)
+                            );
+                            self.finish_progress(summary, false, false);
                             self.set_status(
                                 "Установщик запущен — приложение закроется для обновления",
                                 false,
@@ -2361,17 +2691,39 @@ impl DctoolsApp {
                             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                         }
                         Err(err) => {
-                            self.updates.phase = UpdatePhase::Error(format!(
-                                "Не удалось запустить установщик: {err}"
-                            ));
+                            let message = format!("Не удалось запустить установщик: {err}");
+                            if let Some(modal) = self.progress.as_mut() {
+                                modal.add_error(path.display().to_string(), message.clone());
+                            }
+                            self.updates.phase = UpdatePhase::Error(message.clone());
+                            self.updates.open = true;
+                            self.finish_progress(format!("Ошибка: {message}"), false, true);
                         }
                     }
                 } else {
-                    self.set_status(format!("Установщик сохранён: {}", path.display()), false);
+                    let summary = format!(
+                        "Установщик сохранён ({}): {}",
+                        format_bytes(bytes),
+                        path.display()
+                    );
                     self.updates.phase = UpdatePhase::Ready { path };
+                    self.updates.open = true;
+                    self.finish_progress(summary, false, false);
                 }
             }
-            Message::Failed(err) => self.updates.phase = UpdatePhase::Error(err),
+            Message::Canceled => {
+                self.updates.phase = UpdatePhase::Error("Скачивание отменено".to_string());
+                self.updates.open = true;
+                self.finish_progress("Скачивание отменено".to_string(), true, true);
+            }
+            Message::Failed(err) => {
+                if let Some(modal) = self.progress.as_mut() {
+                    modal.add_error("Загрузка обновления", err.clone());
+                }
+                self.updates.phase = UpdatePhase::Error(err.clone());
+                self.updates.open = true;
+                self.finish_progress(format!("Ошибка загрузки: {err}"), false, true);
+            }
         }
     }
 
@@ -2481,6 +2833,334 @@ impl DctoolsApp {
                     .spawn();
             }
             None => {}
+        }
+    }
+}
+
+/// Фоновая загрузка кодов из файлов/папки: CSV/TXT, PDF и изображения.
+fn load_codes_worker(
+    paths: Vec<PathBuf>,
+    folder_hint: Option<PathBuf>,
+    control: OperationControl,
+    sender: std::sync::mpsc::Sender<LoadMessage>,
+) {
+    let total = paths.len();
+    let bytes_total: u64 = paths
+        .iter()
+        .filter_map(|path| std::fs::metadata(path).ok())
+        .map(|meta| meta.len())
+        .sum();
+    let mut codes: Vec<String> = Vec::new();
+    let mut skipped = 0usize;
+    let mut with_codes = 0usize;
+    let mut csv_count = 0usize;
+    let mut pdf_count = 0usize;
+    let mut img_count = 0usize;
+    let mut processed = 0usize;
+    let mut failed = 0usize;
+    let mut bytes_done = 0u64;
+    let pdfium = pdfium_library().and_then(|library| bind_pdfium(&library).ok());
+
+    for (index, path) in paths.iter().enumerate() {
+        if !control.wait_if_paused() {
+            let _ = sender.send(LoadMessage::Finished(LoadResult {
+                canceled: true,
+                codes: Vec::new(),
+                paths,
+                folder_hint,
+                skipped,
+                csv_count,
+                pdf_count,
+                img_count,
+                with_codes,
+                processed_files: processed,
+                failed_files: failed,
+                total_files: total,
+            }));
+            return;
+        }
+        let display = path.display().to_string();
+        let _ = sender.send(LoadMessage::Progress {
+            done: index,
+            total,
+            current: display.clone(),
+            bytes_done,
+            bytes_total,
+        });
+        let ext = path
+            .extension()
+            .map(|ext| ext.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
+        let file_size = std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
+        let mut file_codes: Vec<String> = Vec::new();
+        let mut file_error: Option<String> = None;
+        match ext.as_str() {
+            "csv" | "txt" => {
+                csv_count += 1;
+                match std::fs::read_to_string(path) {
+                    Ok(text) => {
+                        let (found, bad) = split_zint_compatible(parse_csv_codes(&text));
+                        skipped += bad.len();
+                        file_codes = found;
+                    }
+                    Err(err) => {
+                        file_error = Some(format!("не удалось прочитать: {err}"));
+                    }
+                }
+            }
+            "pdf" => {
+                pdf_count += 1;
+                match pdfium {
+                    Some(pdfium) => match decode_pdf_codes(pdfium, path, 300) {
+                        Ok(pages) => {
+                            file_codes = pages.into_iter().flat_map(|page| page.codes).collect();
+                        }
+                        Err(err) => {
+                            file_error = Some(format!("не удалось прочитать PDF: {err}"));
+                        }
+                    },
+                    None => {
+                        file_error =
+                            Some("не найден pdfium.dll или не удалось его загрузить".to_string());
+                    }
+                }
+            }
+            _ => {
+                img_count += 1;
+                match image::open(path) {
+                    Ok(image) => match rxing::helpers::detect_multiple_in_image(image) {
+                        Ok(found) => {
+                            let mut page_codes: Vec<String> = found
+                                .into_iter()
+                                .filter(|item| {
+                                    item.getBarcodeFormat() == &rxing::BarcodeFormat::DATA_MATRIX
+                                })
+                                .map(|item| item.getText().to_string())
+                                .filter(|text| !text.is_empty())
+                                .collect();
+                            page_codes.dedup();
+                            file_codes = page_codes;
+                        }
+                        Err(err) => {
+                            file_error = Some(format!("не удалось распознать: {err}"));
+                        }
+                    },
+                    Err(err) => {
+                        file_error = Some(format!("не удалось открыть изображение: {err}"));
+                    }
+                }
+            }
+        }
+
+        if let Some(reason) = file_error {
+            failed += 1;
+            let _ = sender.send(LoadMessage::Error {
+                file: display,
+                reason,
+            });
+        } else if file_codes.is_empty() {
+            failed += 1;
+            let _ = sender.send(LoadMessage::Error {
+                file: display,
+                reason: "коды не найдены".to_string(),
+            });
+        } else {
+            with_codes += 1;
+            codes.extend(file_codes);
+        }
+
+        processed += 1;
+        bytes_done += file_size;
+        let next = paths
+            .get(index + 1)
+            .map(|next| next.display().to_string())
+            .unwrap_or_default();
+        let _ = sender.send(LoadMessage::Progress {
+            done: processed,
+            total,
+            current: next,
+            bytes_done,
+            bytes_total,
+        });
+    }
+
+    let canceled = control.is_canceled();
+    codes.dedup();
+    let _ = sender.send(LoadMessage::Finished(LoadResult {
+        canceled,
+        codes: if canceled { Vec::new() } else { codes },
+        paths,
+        folder_hint,
+        skipped,
+        csv_count,
+        pdf_count,
+        img_count,
+        with_codes,
+        processed_files: processed,
+        failed_files: failed,
+        total_files: total,
+    }));
+}
+
+/// Фоновая подготовка списка страниц и сборка итогового PDF.
+fn merge_worker(
+    library: PathBuf,
+    paths: Vec<PathBuf>,
+    target: PathBuf,
+    control: OperationControl,
+    sender: std::sync::mpsc::Sender<MergeMessage>,
+) {
+    let total = paths.len();
+    let bytes_total: u64 = paths
+        .iter()
+        .filter_map(|path| std::fs::metadata(path).ok())
+        .map(|meta| meta.len())
+        .sum();
+    let pdfium = match bind_pdfium(&library) {
+        Ok(pdfium) => pdfium,
+        Err(err) => {
+            let _ = sender.send(MergeMessage::Error {
+                file: "pdfium".to_string(),
+                reason: format!("не удалось подключить pdfium: {err}"),
+            });
+            let _ = sender.send(MergeMessage::Finished(MergeOutcome {
+                canceled: false,
+                pages: 0,
+                path: None,
+                processed_files: 0,
+                failed_files: 1,
+                total_files: total,
+            }));
+            return;
+        }
+    };
+    let mut items: Vec<MergeItem> = Vec::new();
+    let mut processed = 0usize;
+    let mut failed = 0usize;
+    let mut bytes_done = 0u64;
+
+    for (index, path) in paths.iter().enumerate() {
+        if !control.wait_if_paused() {
+            let _ = sender.send(MergeMessage::Finished(MergeOutcome {
+                canceled: true,
+                pages: 0,
+                path: None,
+                processed_files: processed,
+                failed_files: failed,
+                total_files: total,
+            }));
+            return;
+        }
+        let display = path.display().to_string();
+        let _ = sender.send(MergeMessage::Progress {
+            done: index,
+            total,
+            current: display.clone(),
+            bytes_done,
+            bytes_total,
+        });
+        let file_size = std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
+        match pdf_page_count(pdfium, path) {
+            Ok(pages) => {
+                for page_index in 0..pages {
+                    items.push(MergeItem {
+                        path: path.clone(),
+                        page_index,
+                        rotation: 0,
+                    });
+                }
+            }
+            Err(err) => {
+                failed += 1;
+                let _ = sender.send(MergeMessage::Error {
+                    file: display,
+                    reason: format!("повреждён или не читается: {err}"),
+                });
+            }
+        }
+        processed += 1;
+        bytes_done += file_size;
+        let next = paths
+            .get(index + 1)
+            .map(|next| next.display().to_string())
+            .unwrap_or_default();
+        let _ = sender.send(MergeMessage::Progress {
+            done: processed,
+            total,
+            current: next,
+            bytes_done,
+            bytes_total,
+        });
+    }
+
+    if control.is_canceled() {
+        let _ = sender.send(MergeMessage::Finished(MergeOutcome {
+            canceled: true,
+            pages: 0,
+            path: None,
+            processed_files: processed,
+            failed_files: failed,
+            total_files: total,
+        }));
+        return;
+    }
+    if items.is_empty() {
+        let _ = sender.send(MergeMessage::Finished(MergeOutcome {
+            canceled: false,
+            pages: 0,
+            path: None,
+            processed_files: processed,
+            failed_files: failed,
+            total_files: total,
+        }));
+        return;
+    }
+    let _ = sender.send(MergeMessage::Progress {
+        done: total,
+        total,
+        current: "Сборка итогового PDF…".to_string(),
+        bytes_done: bytes_total,
+        bytes_total,
+    });
+    match merge_pdf_pages(pdfium, &items, &target, true) {
+        Ok(result) => {
+            for problem in &result.problems {
+                let (file, reason) = problem
+                    .split_once(": ")
+                    .map_or((problem.as_str(), "ошибка"), |(file, reason)| {
+                        (file, reason)
+                    });
+                let _ = sender.send(MergeMessage::Error {
+                    file: file.to_string(),
+                    reason: reason.to_string(),
+                });
+            }
+            let canceled = control.is_canceled();
+            if canceled && let Some(path) = &result.path {
+                let _ = std::fs::remove_file(path);
+            }
+            let _ = sender.send(MergeMessage::Finished(MergeOutcome {
+                canceled,
+                pages: result.pages,
+                path: if canceled { None } else { result.path },
+                processed_files: processed,
+                failed_files: failed + result.problems.len(),
+                total_files: total,
+            }));
+        }
+        Err(err) => {
+            let _ = sender.send(MergeMessage::Error {
+                file: target.display().to_string(),
+                reason: format!("не удалось сохранить PDF: {err}"),
+            });
+            let _ = sender.send(MergeMessage::Finished(MergeOutcome {
+                canceled: false,
+                pages: 0,
+                path: None,
+                processed_files: processed,
+                failed_files: failed + 1,
+                total_files: total,
+            }));
         }
     }
 }
@@ -4384,6 +5064,46 @@ mod tests {
             ..Default::default()
         });
         assert!(clicked, "обычная кнопка тоже не нажимается");
+    }
+
+    #[test]
+    fn load_codes_worker_reports_good_and_bad_files() {
+        let dir = std::env::temp_dir().join(format!("dctools-load-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("папка");
+        let csv = dir.join("codes.csv");
+        std::fs::write(&csv, "010460123456789021ABC\n010460123456789021XYZ\n").expect("csv");
+        let empty = dir.join("empty.txt");
+        std::fs::write(&empty, "").expect("пустой");
+        let broken = dir.join("broken.pdf");
+        std::fs::write(&broken, b"not a pdf").expect("битый pdf");
+
+        let paths = vec![csv, empty, broken];
+        let control = OperationControl::new();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        load_codes_worker(paths, None, control, sender);
+
+        let mut errors = 0usize;
+        let mut finished = None;
+        for message in receiver.try_iter() {
+            match message {
+                LoadMessage::Error { .. } => errors += 1,
+                LoadMessage::Finished(result) => finished = Some(result),
+                LoadMessage::Progress { .. } => {}
+            }
+        }
+        let result = finished.expect("итог");
+        assert_eq!(result.processed_files, 3);
+        assert_eq!(result.failed_files, 2);
+        assert_eq!(errors, 2);
+        assert_eq!(result.codes.len(), 2);
+        assert!(!result.canceled);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn progress_modal_has_fixed_size() {
+        assert_eq!(crate::progress::MODAL_SIZE, [570.0, 427.0]);
     }
 
     #[test]

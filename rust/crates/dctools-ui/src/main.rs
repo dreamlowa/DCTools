@@ -4,6 +4,7 @@
 
 mod app;
 mod paths;
+mod progress;
 mod settings;
 mod theme;
 mod update;

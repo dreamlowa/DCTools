@@ -17,6 +17,8 @@ pub enum DownloadError {
     NotExe,
     #[error("файл пустой")]
     Empty,
+    #[error("загрузка отменена")]
+    Canceled,
 }
 
 /// Результат загрузки.
@@ -32,7 +34,20 @@ pub struct DownloadResult {
 pub fn download_update(
     url: &str,
     target: &Path,
+    progress: impl FnMut(u64, u64),
+) -> Result<DownloadResult, DownloadError> {
+    download_update_with_control(url, target, progress, || Ok(()))
+}
+
+/// То же, что [`download_update`], но с управлением паузой и отменой.
+///
+/// `control` вызывается перед каждым блоком чтения; `Err(Canceled)` прерывает
+/// загрузку с удалением недокачанного файла.
+pub fn download_update_with_control(
+    url: &str,
+    target: &Path,
     mut progress: impl FnMut(u64, u64),
+    mut control: impl FnMut() -> Result<(), DownloadError>,
 ) -> Result<DownloadResult, DownloadError> {
     if let Some(parent) = target.parent() {
         std::fs::create_dir_all(parent).map_err(|err| DownloadError::Io(err.to_string()))?;
@@ -56,6 +71,11 @@ pub fn download_update(
     let mut buffer = vec![0u8; 64 * 1024];
     let mut received: u64 = 0;
     loop {
+        if let Err(err) = control() {
+            drop(file);
+            let _ = std::fs::remove_file(target);
+            return Err(err);
+        }
         let read = reader
             .read(&mut buffer)
             .map_err(|err| DownloadError::Io(err.to_string()))?;
@@ -66,6 +86,11 @@ pub fn download_update(
             .map_err(|err| DownloadError::Io(err.to_string()))?;
         received += read as u64;
         progress(received, total);
+    }
+    if let Err(err) = control() {
+        drop(file);
+        let _ = std::fs::remove_file(target);
+        return Err(err);
     }
     file.flush()
         .map_err(|err| DownloadError::Io(err.to_string()))?;
