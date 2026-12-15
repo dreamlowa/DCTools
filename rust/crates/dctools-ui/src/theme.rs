@@ -273,17 +273,32 @@ fn svg_source(name: &str) -> Option<&'static str> {
     Some(match name {
         "arrow-left-right" => include_str!("../../../../ui/assets/lucide/arrow-left-right.svg"),
         "barcode" => include_str!("../../../../ui/assets/lucide/barcode.svg"),
+        "chart-column" => include_str!("../../../../ui/assets/lucide/chart-column.svg"),
+        "circle-question-mark" => {
+            include_str!("../../../../ui/assets/lucide/circle-question-mark.svg")
+        }
         "contrast" => include_str!("../../../../ui/assets/lucide/contrast.svg"),
+        "clock" => include_str!("../../../../ui/assets/lucide/clock.svg"),
+        "download" => include_str!("../../../../ui/assets/lucide/download.svg"),
         "file-spreadsheet" => include_str!("../../../../ui/assets/lucide/file-spreadsheet.svg"),
+        "file-text" => include_str!("../../../../ui/assets/lucide/file-text.svg"),
         "files" => include_str!("../../../../ui/assets/lucide/files.svg"),
+        "folder" => include_str!("../../../../ui/assets/lucide/folder.svg"),
+        "folder-open" => include_str!("../../../../ui/assets/lucide/folder-open.svg"),
+        "grid-2x2" => include_str!("../../../../ui/assets/lucide/grid-2x2.svg"),
+        "list" => include_str!("../../../../ui/assets/lucide/list.svg"),
         "moon" => include_str!("../../../../ui/assets/lucide/moon.svg"),
         "pencil" => include_str!("../../../../ui/assets/lucide/pencil.svg"),
+        "power" => include_str!("../../../../ui/assets/lucide/power.svg"),
+        "printer" => include_str!("../../../../ui/assets/lucide/printer.svg"),
+        "save" => include_str!("../../../../ui/assets/lucide/save.svg"),
         "scan-line" => include_str!("../../../../ui/assets/lucide/scan-line.svg"),
         "scroll-text" => include_str!("../../../../ui/assets/lucide/scroll-text.svg"),
         "sparkles" => include_str!("../../../../ui/assets/lucide/sparkles.svg"),
         "sun" => include_str!("../../../../ui/assets/lucide/sun.svg"),
         "tag" => include_str!("../../../../ui/assets/lucide/tag.svg"),
         "trash" => include_str!("../../../../ui/assets/lucide/trash.svg"),
+        "upload" => include_str!("../../../../ui/assets/lucide/upload.svg"),
         "zap" => include_str!("../../../../ui/assets/lucide/zap.svg"),
         _ => return None,
     })

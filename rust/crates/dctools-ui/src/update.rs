@@ -25,9 +25,18 @@ pub(crate) struct Available {
     pub notes: String,
 }
 
+/// Итог проверки: обновление (если есть) + заметки последней версии
+/// манифеста — они нужны и в случае «обновлений нет», чтобы показать,
+/// что было в текущей/предыдущей версии.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CheckResult {
+    pub available: Option<Available>,
+    pub latest_notes: String,
+}
+
 /// Сообщения фоновых задач проверки и загрузки.
 pub(crate) enum Message {
-    Checked(Result<Option<Available>, String>),
+    Checked(Result<CheckResult, String>),
     Progress { received: u64, total: u64 },
     Downloaded { path: PathBuf, install: bool },
     Canceled,
@@ -101,7 +110,7 @@ pub(crate) fn run_installer(path: &Path) -> Result<(), String> {
         .map_err(|err| err.to_string())
 }
 
-fn fetch_manifest() -> Result<Option<Available>, String> {
+fn fetch_manifest() -> Result<CheckResult, String> {
     let url = std::env::var("DCTOOLS_UPDATE_MANIFEST").unwrap_or_else(|_| MANIFEST_URL.to_string());
     let body = ureq::get(&url)
         .header("User-Agent", "dctools-rust-updater")
@@ -114,15 +123,20 @@ fn fetch_manifest() -> Result<Option<Available>, String> {
         .read_to_string()
         .map_err(|err| err.to_string())?;
     let check = parse_update_json(crate::APP_VERSION, &body).map_err(|err| err.to_string())?;
-    if check.is_newer() {
-        Ok(Some(Available {
+    let latest_notes = check.notes.clone();
+    let available = if check.is_newer() {
+        Some(Available {
             version: check.remote.to_string(),
             url: check.download_url,
             notes: check.notes,
-        }))
+        })
     } else {
-        Ok(None)
-    }
+        None
+    };
+    Ok(CheckResult {
+        available,
+        latest_notes,
+    })
 }
 
 fn download_target(url: &str, install: bool) -> PathBuf {

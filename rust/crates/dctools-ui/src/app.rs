@@ -316,6 +316,9 @@ struct UpdatesState {
     open: bool,
     want_installer: bool,
     phase: UpdatePhase,
+    /// Заметки версии из манифеста — показываются и когда обновлений нет
+    /// («что было в этой/предыдущей версии»).
+    latest_notes: String,
     receiver: Option<std::sync::mpsc::Receiver<crate::update::Message>>,
 }
 
@@ -325,6 +328,7 @@ impl Default for UpdatesState {
             open: false,
             want_installer: false,
             phase: UpdatePhase::Idle,
+            latest_notes: String::new(),
             receiver: None,
         }
     }
@@ -419,6 +423,9 @@ pub struct DctoolsApp {
     feedback_topic: String,
     feedback_desc: String,
     feedback_contact: String,
+    feedback_name: String,
+    feedback_email: String,
+    feedback_phone: String,
     feedback_attachments: Vec<PathBuf>,
     updates: UpdatesState,
     show_print_report: bool,
@@ -485,6 +492,9 @@ impl DctoolsApp {
             feedback_topic: "Ошибка".to_string(),
             feedback_desc: String::new(),
             feedback_contact: String::new(),
+            feedback_name: String::new(),
+            feedback_email: String::new(),
+            feedback_phone: String::new(),
             feedback_attachments: Vec::new(),
             updates: UpdatesState::default(),
             show_print_report: false,
@@ -2113,21 +2123,22 @@ impl eframe::App for DctoolsApp {
             .show(ctx, |ui| {
                 egui::menu::bar(ui, |ui| {
                     ui.menu_button("Файл", |ui| {
-                        if ui.button("Открыть CSV с кодами…").clicked() {
+                        if menu_item(ui, "file-text", "Открыть CSV с кодами…").clicked()
+                        {
                             action = Some(MenuAction::OpenCsv);
                             ui.close_menu();
                         }
-                        if ui.button("Открыть папку с результатами").clicked()
+                        if menu_item(ui, "folder-open", "Открыть папку с результатами").clicked()
                         {
                             action = Some(MenuAction::OpenOutputFolder);
                             ui.close_menu();
                         }
                         ui.separator();
-                        if ui.button("Экспорт настроек…").clicked() {
+                        if menu_item(ui, "save", "Экспорт настроек…").clicked() {
                             action = Some(MenuAction::ExportSettings);
                             ui.close_menu();
                         }
-                        if ui.button("Импорт настроек…").clicked() {
+                        if menu_item(ui, "upload", "Импорт настроек…").clicked() {
                             action = Some(MenuAction::ImportSettings);
                             ui.close_menu();
                         }
@@ -2156,46 +2167,50 @@ impl eframe::App for DctoolsApp {
                             }
                         });
                         ui.separator();
-                        if ui.button("Выход").clicked() {
+                        if menu_item(ui, "power", "Выход").clicked() {
                             action = Some(MenuAction::Quit);
                             ui.close_menu();
                         }
                     });
                     ui.menu_button("Инструменты", |ui| {
-                        for (tab, label) in [
-                            (Tab::Labels, "Этикетки DataMatrix"),
-                            (Tab::Single, "Этикетка"),
-                            (Tab::Quick, "Быстрый DataMatrix"),
-                            (Tab::PdfToCsv, "PDF → CSV"),
-                            (Tab::Merge, "Объединение PDF"),
-                            (Tab::Converter, "Конвертер"),
-                            (Tab::Journal, "Журнал"),
+                        for (tab, icon, label) in [
+                            (Tab::Labels, "barcode", "Этикетки DataMatrix"),
+                            (Tab::Single, "tag", "Этикетка"),
+                            (Tab::Quick, "zap", "Быстрый DataMatrix"),
+                            (Tab::PdfToCsv, "file-spreadsheet", "PDF → CSV"),
+                            (Tab::Merge, "files", "Объединение PDF"),
+                            (Tab::Converter, "arrow-left-right", "Конвертер"),
+                            (Tab::Journal, "scroll-text", "Журнал"),
                         ] {
-                            if ui.button(label).clicked() {
+                            if menu_item(ui, icon, label).clicked() {
                                 action = Some(MenuAction::GoTo(tab));
                                 ui.close_menu();
                             }
                         }
                         ui.separator();
-                        if ui.button("Слияние CSV (дедупликация)…").clicked() {
+                        if menu_item(ui, "list", "Слияние CSV (дедупликация)…").clicked()
+                        {
                             action = Some(MenuAction::MergeCsv);
                             ui.close_menu();
                         }
                         ui.separator();
-                        if ui.button("Отчёт о печати за день…").clicked() {
+                        if menu_item(ui, "printer", "Отчёт о печати за день…").clicked()
+                        {
                             action = Some(MenuAction::PrintReport);
                             ui.close_menu();
                         }
-                        if ui.button("Excel-дашборд по партии…").clicked() {
+                        if menu_item(ui, "chart-column", "Excel-дашборд по партии…").clicked()
+                        {
                             action = Some(MenuAction::Dashboard);
                             ui.close_menu();
                         }
                         ui.separator();
-                        if ui.button("Автомониторинг папки…").clicked() {
+                        if menu_item(ui, "folder", "Автомониторинг папки…").clicked()
+                        {
                             action = Some(MenuAction::WatchStart);
                             ui.close_menu();
                         }
-                        if ui.button("Остановить автомониторинг").clicked()
+                        if menu_item(ui, "power", "Остановить автомониторинг").clicked()
                         {
                             action = Some(MenuAction::WatchStop);
                             ui.close_menu();
@@ -2204,15 +2219,12 @@ impl eframe::App for DctoolsApp {
                     ui.menu_button("Вид", |ui| {
                         for skin in Skin::ALL {
                             let active = self.skin == skin;
-                            let icon_color = palette.text;
-                            let icon = theme::icon(skin.icon(), icon_color, 15.0);
                             let label = skin.title();
-                            let clicked = if let Some(icon) = icon {
-                                ui.horizontal(|ui| {
-                                    ui.add(icon);
-                                    ui.selectable_label(active, label).clicked()
-                                })
-                                .inner
+                            let clicked = if let Some(icon) =
+                                theme::icon(skin.icon(), palette.text, 15.0)
+                            {
+                                ui.add(egui::Button::image_and_text(icon, label).selected(active))
+                                    .clicked()
                             } else {
                                 ui.selectable_label(active, label).clicked()
                             };
@@ -2222,10 +2234,24 @@ impl eframe::App for DctoolsApp {
                             }
                         }
                         ui.separator();
-                        if ui
-                            .selectable_label(self.auto_theme, "Авто-тема (по времени суток)")
+                        let auto_icon = theme::icon("clock", palette.text, 15.0);
+                        let auto_clicked = if let Some(icon) = auto_icon {
+                            ui.add(
+                                egui::Button::image_and_text(icon, "Авто-тема")
+                                    .selected(self.auto_theme),
+                            )
+                            .on_hover_text(
+                                "Авто-тема (по времени суток): ночью — тёмная, днём — светлая",
+                            )
                             .clicked()
-                        {
+                        } else {
+                            ui.selectable_label(self.auto_theme, "Авто-тема")
+                                .on_hover_text(
+                                    "Авто-тема (по времени суток): ночью — тёмная, днём — светлая",
+                                )
+                                .clicked()
+                        };
+                        if auto_clicked {
                             action = Some(MenuAction::ToggleAutoTheme);
                             ui.close_menu();
                         }
@@ -2242,20 +2268,22 @@ impl eframe::App for DctoolsApp {
                             ui.close_menu();
                         }
                         ui.separator();
-                        if ui.button("Проверить обновления…").clicked() {
+                        if menu_item(ui, "circle-question-mark", "Проверить обновления…").clicked()
+                        {
                             action = Some(MenuAction::CheckUpdates);
                             ui.close_menu();
                         }
-                        if ui.button("Скачать установщик…").clicked() {
+                        if menu_item(ui, "download", "Скачать установщик…").clicked()
+                        {
                             action = Some(MenuAction::DownloadInstaller);
                             ui.close_menu();
                         }
                         ui.separator();
-                        if ui.button("О программе").clicked() {
+                        if menu_item(ui, "grid-2x2", "О программе").clicked() {
                             action = Some(MenuAction::About);
                             ui.close_menu();
                         }
-                        if ui.button("Журнал").clicked() {
+                        if menu_item(ui, "scroll-text", "Журнал").clicked() {
                             action = Some(MenuAction::GoTo(Tab::Journal));
                             ui.close_menu();
                         }
@@ -2482,49 +2510,62 @@ impl eframe::App for DctoolsApp {
         }
 
         if self.show_feedback {
-            let mut open_flag = self.show_feedback;
             let title = if self.feedback_topic == "Предложение" {
                 "Предложить улучшение"
             } else {
                 "Сообщить об ошибке"
             };
-            crate::progress::show_modal(ctx, "modal_feedback", title, Some(&mut open_flag), |ui| {
-                ui.label("Тема:");
-                egui::ComboBox::from_id_salt("feedback_topic")
-                    .selected_text(&self.feedback_topic)
-                    .show_ui(ui, |ui| {
-                        for topic in ["Ошибка", "Предложение", "Вопрос"] {
-                            ui.selectable_value(&mut self.feedback_topic, topic.to_string(), topic);
-                        }
-                    });
+            let mut open_flag = self.show_feedback;
+            // Форма обратной связи — отдельное окно СПРАВА сверху (не по центру).
+            egui::Window::new(title.to_owned())
+                .id(egui::Id::new("modal_feedback"))
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-16.0, 48.0))
+                .default_width(460.0)
+                .open(&mut open_flag)
+                .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label("Тема:");
+                    egui::ComboBox::from_id_salt("feedback_topic")
+                        .selected_text(&self.feedback_topic)
+                        .show_ui(ui, |ui| {
+                            for topic in ["Ошибка", "Предложение", "Вопрос"] {
+                                ui.selectable_value(
+                                    &mut self.feedback_topic,
+                                    topic.to_string(),
+                                    topic,
+                                );
+                            }
+                        });
+                });
                 ui.add_space(6.0);
                 ui.label("Описание:");
                 ui.add(
                     egui::TextEdit::multiline(&mut self.feedback_desc)
-                        .desired_rows(6)
+                        .desired_rows(5)
                         .desired_width(f32::INFINITY)
                         .hint_text("Опишите проблему или предложение…"),
                 );
                 ui.add_space(6.0);
-                ui.label("Связаться со мной (необязательно):");
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.feedback_contact)
-                        .hint_text("Имя, телефон или почта"),
-                );
-                ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    if ui.button("Прикрепить файл…").clicked()
-                        && let Some(path) = rfd::FileDialog::new().pick_file()
-                        && !self.feedback_attachments.contains(&path)
-                    {
-                        self.feedback_attachments.push(path);
-                    }
-                    if !self.feedback_attachments.is_empty()
-                        && ui.button("Убрать последний").clicked()
-                    {
-                        self.feedback_attachments.pop();
-                    }
+                    ui.label("Имя:");
+                    text_field(ui, &mut self.feedback_name, 160.0);
+                    ui.label("Почта:");
+                    text_field(ui, &mut self.feedback_email, 200.0);
                 });
+                ui.horizontal(|ui| {
+                    ui.label("Телефон:");
+                    text_field(ui, &mut self.feedback_phone, 160.0);
+                    ui.label("Связаться со мной (необязательно)");
+                });
+                ui.add_space(6.0);
+                if ui.button("Прикрепить файл…").clicked()
+                    && let Some(path) = rfd::FileDialog::new().pick_file()
+                    && !self.feedback_attachments.contains(&path)
+                {
+                    self.feedback_attachments.push(path);
+                }
                 if !self.feedback_attachments.is_empty() {
                     ui.label(
                         egui::RichText::new(
@@ -2537,6 +2578,10 @@ impl eframe::App for DctoolsApp {
                         .small()
                         .color(palette.muted),
                     );
+                }
+                if !self.feedback_attachments.is_empty() && ui.button("Убрать последний").clicked()
+                {
+                    self.feedback_attachments.pop();
                 }
                 ui.add_space(8.0);
                 let problems = dctools_feedback::validate_attachments(&self.feedback_attachments);
@@ -2555,10 +2600,20 @@ impl eframe::App for DctoolsApp {
                         )
                         .clicked()
                     {
+                        let contact = [
+                            self.feedback_contact.trim(),
+                            self.feedback_name.trim(),
+                            self.feedback_email.trim(),
+                            self.feedback_phone.trim(),
+                        ]
+                        .into_iter()
+                        .filter(|s| !s.is_empty())
+                        .collect::<Vec<_>>()
+                        .join(", ");
                         let report = dctools_feedback::build_report(
                             &self.feedback_topic,
                             &self.feedback_desc,
-                            &self.feedback_contact,
+                            &contact,
                             crate::APP_VERSION,
                         );
                         // Токен и получатель берутся из окружения/файлов рядом с exe.
@@ -2749,14 +2804,18 @@ impl DctoolsApp {
     fn handle_update_message(&mut self, message: crate::update::Message, ctx: &egui::Context) {
         use crate::update::Message;
         match message {
-            Message::Checked(Ok(Some(available))) => {
-                self.updates.phase = UpdatePhase::Available(available.clone());
-                if self.updates.want_installer {
-                    self.updates.want_installer = false;
-                    self.start_update_download(&available.url, false);
+            Message::Checked(Ok(result)) => {
+                self.updates.latest_notes = result.latest_notes.clone();
+                if let Some(available) = result.available {
+                    self.updates.phase = UpdatePhase::Available(available.clone());
+                    if self.updates.want_installer {
+                        self.updates.want_installer = false;
+                        self.start_update_download(&available.url, false);
+                    }
+                } else {
+                    self.updates.phase = UpdatePhase::UpToDate;
                 }
             }
-            Message::Checked(Ok(None)) => self.updates.phase = UpdatePhase::UpToDate,
             Message::Checked(Err(err)) => self.updates.phase = UpdatePhase::Error(err),
             Message::Progress { received, total } => {
                 if let UpdatePhase::Downloading {
@@ -2852,13 +2911,23 @@ impl DctoolsApp {
                 }
                 UpdatePhase::Available(available) => {
                     ui.label(format!("Доступна версия {}.", available.version));
-                    if !available.notes.is_empty() {
-                        ui.label(
-                            egui::RichText::new(&available.notes)
+                    ui.add_space(4.0);
+                    ui.label(egui::RichText::new("Что нового:").strong().small());
+                    egui::ScrollArea::vertical()
+                        .id_salt("update_notes_available")
+                        .auto_shrink([false, false])
+                        .max_height(150.0)
+                        .show(ui, |ui| {
+                            ui.label(
+                                egui::RichText::new(if available.notes.is_empty() {
+                                    "Заметок к версии нет.".to_string()
+                                } else {
+                                    available.notes.clone()
+                                })
                                 .small()
                                 .color(palette.muted),
-                        );
-                    }
+                            );
+                        });
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
                         if ui.button("Скачать и установить").clicked() {
@@ -2875,6 +2944,28 @@ impl DctoolsApp {
                         "Установлена последняя версия: {}.",
                         crate::APP_VERSION
                     ));
+                    ui.add_space(4.0);
+                    ui.label(
+                        egui::RichText::new("Что было в этой версии:")
+                            .strong()
+                            .small(),
+                    );
+                    egui::ScrollArea::vertical()
+                        .id_salt("update_notes_uptodate")
+                        .auto_shrink([false, false])
+                        .max_height(150.0)
+                        .show(ui, |ui| {
+                            ui.label(
+                                egui::RichText::new(if self.updates.latest_notes.is_empty() {
+                                    "Заметок к версии нет.".to_string()
+                                } else {
+                                    self.updates.latest_notes.clone()
+                                })
+                                .small()
+                                .color(palette.muted),
+                            );
+                        });
+                    ui.add_space(8.0);
                     if ui.button("Проверить снова").clicked() {
                         action = Some(UpdateAction::Recheck);
                     }
@@ -3517,7 +3608,7 @@ impl DctoolsApp {
         fill: egui::Color32,
     ) {
         egui::Area::new(egui::Id::new("date_alert_overlay"))
-            .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 40.0))
+            .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-190.0, 84.0))
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
                 egui::Frame::new()
@@ -3598,7 +3689,9 @@ impl DctoolsApp {
                     text_field(ui, &mut self.single.expiry, field_w);
                     ui.end_row();
                     ui.label("Партия:");
-                    text_field(ui, &mut self.single.batch, field_w);
+                    let batch_w = field_w;
+                    let batch_max = field_max_chars(ui, batch_w);
+                    text_field_max(ui, &mut self.single.batch, batch_w, Some(batch_max));
                     ui.end_row();
                 });
             ui.checkbox(&mut self.single.show_code, "Печатать код под меткой");
@@ -3652,11 +3745,12 @@ impl DctoolsApp {
             // поля — кнопка «Выбрать…». Кнопка закреплена и не прыгает,
             // а клик по полю открывает просмотр файлов.
             let mut pick_source: u8 = 0;
+            let mut clear_source = false;
             ui.horizontal(|ui| {
                 ui.label(egui::RichText::new("Источник:").strong().color(palette.text));
                 let field_w = (ui.available_width() - 250.0).max(140.0);
                 let source_clicked = self.source_field_ui(ui, &palette, field_w);
-                choose_source_buttons(ui, &mut pick_source);
+                clear_source = choose_source_buttons(ui, &mut pick_source, &palette);
                 if source_clicked {
                     self.show_source_files = true;
                 }
@@ -3665,6 +3759,10 @@ impl DctoolsApp {
                 self.add_codes_files();
             } else if pick_source == 2 {
                 self.add_codes_folder();
+            }
+            if clear_source {
+                self.clear_source();
+                self.set_status("Источник очищен", false);
             }
             ui.add_space(4.0);
             ui.add_space(2.0);
@@ -3682,12 +3780,24 @@ impl DctoolsApp {
             });
             let (label_w, label_h) = parse_label_size(&self.labels.size);
             if label_w.min(label_h) < dctools_core::FULL_CODE_MIN_SIDE_MM {
-                ui.label(
-                    egui::RichText::new(
-                        "Для полного кода (с AI 92) рекомендуемый размер этикетки — от 20×20 мм: меньше может не считаться сканером.",
-                    )
-                    .small(),
-                );
+                let amber = egui::Color32::from_rgb(210, 153, 34);
+                egui::Frame::new()
+                    .fill(amber.gamma_multiply(0.14))
+                    .stroke(egui::Stroke::new(1.0_f32, amber))
+                    .corner_radius(egui::CornerRadius::same(8))
+                    .inner_margin(egui::Margin::symmetric(10, 6))
+                    .show(ui, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(egui::RichText::new("⚠").size(14.0).color(amber));
+                            ui.label(
+                                egui::RichText::new(
+                                    "Для полного кода (с AI 92) рекомендуемый размер этикетки — от 20×20 мм: меньше может не считаться сканером.",
+                                )
+                                .small()
+                                .color(amber),
+                            );
+                        });
+                    });
             }
 
             ui.add_space(6.0);
@@ -3762,7 +3872,9 @@ impl DctoolsApp {
                     font_size_combo(ui, &mut self.labels.font_expiry, "font_expiry");
                     ui.end_row();
                     ui.label("Партия:");
-                    text_field(ui, &mut self.labels.batch, date_w);
+                    let batch_w = date_w + 108.0 + 8.0;
+                    let batch_max = field_max_chars(ui, batch_w);
+                    text_field_max(ui, &mut self.labels.batch, batch_w, Some(batch_max));
                     ui.checkbox(&mut self.labels.show_batch, "Показ.");
                     ui.checkbox(&mut self.labels.bold_batch, "Жирн.");
                     font_size_combo(ui, &mut self.labels.font_batch, "font_batch");
@@ -3947,7 +4059,9 @@ impl DctoolsApp {
                     text_field(ui, &mut self.quick.expiry, field_w);
                     ui.end_row();
                     ui.label("Партия:");
-                    text_field(ui, &mut self.quick.batch, field_w);
+                    let batch_w = field_w;
+                    let batch_max = field_max_chars(ui, batch_w);
+                    text_field_max(ui, &mut self.quick.batch, batch_w, Some(batch_max));
                     ui.end_row();
                 });
             ui.checkbox(&mut self.quick.show_code, "Печатать код под меткой");
@@ -4069,42 +4183,10 @@ impl DctoolsApp {
         for (index, path) in self.merge.files.iter().enumerate() {
             ui.horizontal(|ui| {
                 ui.label(format!("{}. {}", index + 1, path.display()));
-                let pencil_btn = if let Some(pencil) = theme::icon("pencil", palette.text, 14.0) {
-                    ui.add(egui::Button::image(pencil).min_size(egui::vec2(30.0, 30.0)))
-                } else {
-                    ui.add(egui::Button::new("✎").min_size(egui::vec2(30.0, 30.0)))
-                };
-                let pencil_clicked = pencil_btn.clicked();
-                pencil_btn.clone().on_hover_text("Редактировать");
-                pencil_btn.on_hover_cursor(egui::CursorIcon::PointingHand);
-                if pencil_clicked {
+                if icon_button(ui, "pencil", palette.text, "Редактировать") {
                     edit = Some(index);
                 }
-                let trash_icon = theme::icon("trash", palette.muted, 14.0);
-                let trash_btn = if let Some(trash) = trash_icon {
-                    ui.add(egui::Button::image(trash).min_size(egui::vec2(30.0, 30.0)))
-                } else {
-                    ui.add(egui::Button::new("🗑").min_size(egui::vec2(30.0, 30.0)))
-                };
-                let trash_clicked = trash_btn.clicked();
-                if trash_btn.hovered() {
-                    // Красная подложка кнопки удаления при наведении.
-                    let rect = trash_btn.rect;
-                    ui.painter().rect_filled(
-                        rect,
-                        egui::CornerRadius::same(6),
-                        palette.danger.gamma_multiply(0.16),
-                    );
-                    ui.painter().rect_stroke(
-                        rect,
-                        egui::CornerRadius::same(6),
-                        egui::Stroke::new(1.0_f32, palette.danger),
-                        egui::StrokeKind::Inside,
-                    );
-                }
-                trash_btn.clone().on_hover_text("Удалить");
-                trash_btn.on_hover_cursor(egui::CursorIcon::PointingHand);
-                if trash_clicked {
+                if icon_button(ui, "trash", palette.danger, "Удалить") {
                     remove = Some(index);
                 }
             });
@@ -4300,53 +4382,86 @@ impl DctoolsApp {
 
 /// Одна кнопка выбора источника — «Выбрать…» с пунктами «Файлы…» и «Папка…».
 /// Нажатие выставляет `pick`: 1 — файлы, 2 — папка.
-fn choose_source_buttons(ui: &mut egui::Ui, pick: &mut u8) {
-    let file_btn = ui.button("Выбрать файл…");
-    if file_btn.clicked() {
+fn choose_source_buttons(ui: &mut egui::Ui, pick: &mut u8, palette: &theme::Palette) -> bool {
+    let file_btn = if let Some(icon) = theme::icon("file-text", ui.visuals().text_color(), 16.0) {
+        ui.add(egui::Button::image(icon).min_size(egui::vec2(32.0, 32.0)))
+    } else {
+        ui.add(egui::Button::new("Файлы").min_size(egui::vec2(32.0, 32.0)))
+    };
+    let file_clicked = file_btn.clicked();
+    file_btn
+        .clone()
+        .on_hover_text("CSV/TXT, PDF или изображения (PNG/JPG/BMP/WebP)");
+    if file_clicked {
         *pick = 1;
     }
-    let folder_btn = ui.button("Выбрать папку…");
-    if folder_btn.clicked() {
+
+    let folder_btn = if let Some(icon) = theme::icon("folder", ui.visuals().text_color(), 16.0) {
+        ui.add(egui::Button::image(icon).min_size(egui::vec2(32.0, 32.0)))
+    } else {
+        ui.add(egui::Button::new("Папка").min_size(egui::vec2(32.0, 32.0)))
+    };
+    let folder_clicked = folder_btn.clicked();
+    folder_btn
+        .clone()
+        .on_hover_text("Папка целиком: все CSV/TXT/PDF и изображения рекурсивно");
+    if folder_clicked {
         *pick = 2;
     }
-    file_btn.on_hover_text("CSV/TXT, PDF или изображения (PNG/JPG/BMP/WebP)");
-    folder_btn.on_hover_text("Папка целиком: все CSV/TXT/PDF и изображения рекурсивно");
+
+    icon_button(ui, "trash", palette.danger, "Очистить источник")
 }
 
-/// Крестик удаления строки со списком файлов. Обычный `small_button`
-/// почти не показывает hover, поэтому рисуем заметный кружок при наведении.
-fn remove_button(ui: &mut egui::Ui, palette: &theme::Palette) -> bool {
-    let size = egui::vec2(18.0, 18.0);
+/// Пункт меню с иконкой слева: hover захватывает всю строку (как кнопки
+/// обычного меню), подпись видна всегда.
+fn menu_item(ui: &mut egui::Ui, icon: &str, label: &str) -> egui::Response {
+    if let Some(icon) = theme::icon(icon, ui.visuals().text_color(), 15.0) {
+        ui.add(egui::Button::image_and_text(icon, label))
+    } else {
+        ui.button(label)
+    }
+}
+
+/// Кнопка-иконка с акцентом при наведении; возвращает факт клика.
+fn icon_button(ui: &mut egui::Ui, icon: &str, icon_color: egui::Color32, hover_text: &str) -> bool {
+    let size = egui::vec2(32.0, 32.0);
     let (rect, _) = ui.allocate_exact_size(size, egui::Sense::click());
     let hovered = ui.rect_contains_pointer(rect);
     if hovered {
         ui.painter().rect_filled(
             rect,
-            egui::CornerRadius::same(9),
-            palette.danger.gamma_multiply(0.18),
-        );
-    } else {
-        ui.painter().rect_stroke(
-            rect,
-            egui::CornerRadius::same(9),
-            egui::Stroke::new(1.0_f32, palette.border),
-            egui::StrokeKind::Inside,
+            egui::CornerRadius::same(7),
+            icon_color.gamma_multiply(0.18),
         );
     }
     let color = if hovered {
-        palette.danger
+        icon_color
     } else {
-        palette.muted
+        ui.visuals().text_color()
     };
-    ui.painter().text(
-        rect.center(),
-        egui::Align2::CENTER_CENTER,
-        "✕",
-        egui::FontId::proportional(12.0),
-        color,
-    );
-    let response = ui.interact(rect, ui.id().with("remove_x"), egui::Sense::click());
+    if let Some(image) = theme::icon(icon, color, 16.0) {
+        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(rect), |ui| {
+            ui.centered_and_justified(|ui| {
+                ui.add(image);
+            });
+        });
+    } else {
+        ui.painter().text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            match icon {
+                "trash" => "🗑",
+                "file-text" => "📄",
+                "folder" => "📁",
+                _ => "•",
+            },
+            egui::FontId::proportional(15.0),
+            color,
+        );
+    }
+    let response = ui.interact(rect, ui.id().with(("icon_btn", icon)), egui::Sense::click());
     let clicked = response.clicked();
+    response.clone().on_hover_text(hover_text.to_string());
     if hovered {
         response.on_hover_cursor(egui::CursorIcon::PointingHand);
     }
@@ -4487,7 +4602,8 @@ impl DctoolsApp {
                                                 .truncate(),
                                             )
                                             .on_hover_text(path.display().to_string());
-                                            if remove_button(ui, palette) {
+                                            if icon_button(ui, "trash", palette.danger, "Удалить")
+                                            {
                                                 remove = Some(index);
                                             }
                                         });
@@ -4556,7 +4672,7 @@ fn date_field(
         .cursor_at_end(true)
         .desired_width(width)
         .clip_text(true)
-        .min_size(egui::vec2(width, 22.0))
+        .min_size(egui::vec2(width, 30.0))
         .show(ui);
     let response = output.response.clone();
     if response.changed() {
@@ -4828,12 +4944,36 @@ fn font_size_combo(ui: &mut egui::Ui, value: &mut f32, id: &str) {
         });
 }
 
+/// Сколько символов помещается в поле ширины `width` (округление по 5,
+/// минимум 5): нужно для ограничения ввода «Партии».
+fn field_max_chars(ui: &egui::Ui, width: f32) -> usize {
+    let font_id = egui::TextStyle::Body.resolve(ui.style());
+    let char_w = ui.fonts(|fonts| fonts.glyph_width(&font_id, '0')).max(6.0);
+    let raw = ((width - 14.0) / char_w).floor().max(5.0);
+    ((raw / 5.0).round() as usize * 5).max(5)
+}
+
+/// Однострочное поле с ограничением длины `max` (если задано).
+fn text_field_max(ui: &mut egui::Ui, text: &mut String, width: f32, max: Option<usize>) {
+    if let Some(max) = max
+        && text.chars().count() > max
+    {
+        text.truncate(max);
+    }
+    ui.add(
+        egui::TextEdit::singleline(text)
+            .desired_width(width)
+            .clip_text(true)
+            .min_size(egui::vec2(width, 30.0)),
+    );
+}
+
 fn text_field(ui: &mut egui::Ui, text: &mut String, width: f32) {
     ui.add(
         egui::TextEdit::singleline(text)
             .desired_width(width)
             .clip_text(true)
-            .min_size(egui::vec2(width, 22.0)),
+            .min_size(egui::vec2(width, 30.0)),
     );
 }
 

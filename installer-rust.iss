@@ -3,7 +3,7 @@
 ; Компиляция: ISCC.exe installer-rust.iss
 
 #define AppName "DC Tools Rust"
-#define AppVersion "2.0.5"
+#define AppVersion "2.0.6"
 #define AppExe "DCTools-rust.exe"
 
 [Setup]

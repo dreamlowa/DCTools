@@ -61,7 +61,7 @@ pub fn show_modal<R>(
     ctx: &egui::Context,
     id: &'static str,
     title: &str,
-    open: Option<&mut bool>,
+    mut open: Option<&mut bool>,
     add_contents: impl FnOnce(&mut egui::Ui) -> R,
 ) -> Option<R> {
     let target = modal_logical_size(ctx);
@@ -74,6 +74,7 @@ pub fn show_modal<R>(
     let top_pad = used
         .map(|used| ((content.y - used.y).max(0.0) * 0.35).max(0.0))
         .unwrap_or(0.0);
+    let has_open = open.is_some();
 
     let mut window = egui::Window::new(title.to_owned())
         .id(egui::Id::new(id))
@@ -81,11 +82,62 @@ pub fn show_modal<R>(
         .resizable(false)
         .fixed_size(target)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]);
-    if let Some(flag) = open {
+    if let Some(flag) = open.as_deref_mut() {
         window = window.open(flag);
     }
+    // Убираем стандартный заголовок, чтобы рисовать свой крестик с ховером
+    // (стандартный близ-крестик egui не имеет видимого hover-эффекта).
+    if has_open {
+        window = window.title_bar(false);
+    }
+    let mut close_clicked = false;
     let response = window.show(ctx, |ui| {
         ui.set_min_size(content);
+        if has_open {
+            ui.set_max_width(content.x);
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(title).strong());
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let x_size = egui::vec2(26.0, 24.0);
+                    let (rect, _) = ui.allocate_exact_size(x_size, egui::Sense::click());
+                    let hovered = ui.rect_contains_pointer(rect);
+                    let p = ui.visuals();
+                    if hovered {
+                        ui.painter().rect_filled(
+                            rect,
+                            egui::CornerRadius::same(7),
+                            p.widgets.hovered.weak_bg_fill,
+                        );
+                    }
+                    if let Some(image) = crate::theme::icon(
+                        "x",
+                        if hovered {
+                            egui::Color32::from_rgb(0xef, 0x44, 0x44)
+                        } else {
+                            p.text_color()
+                        },
+                        14.0,
+                    ) {
+                        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(rect), |ui| {
+                            ui.centered_and_justified(|ui| {
+                                ui.add(image);
+                            });
+                        });
+                    }
+                    let response =
+                        ui.interact(rect, ui.id().with("modal_close_x"), egui::Sense::click());
+                    let clicked = response.clicked();
+                    response.clone().on_hover_text("Закрыть");
+                    if hovered {
+                        response.on_hover_cursor(egui::CursorIcon::PointingHand);
+                    }
+                    if clicked {
+                        close_clicked = true;
+                    }
+                });
+            });
+            ui.add_space(6.0);
+        }
         let result = ui.vertical_centered(|ui| {
             ui.add_space(top_pad);
             ui.set_max_width(content.x - 24.0);
@@ -97,6 +149,11 @@ pub fn show_modal<R>(
         });
         result.inner
     });
+    if close_clicked {
+        if let Some(flag) = open {
+            *flag = false;
+        }
+    }
     if let Some(inner) = &response {
         let actual = inner.response.rect.size();
         let delta = target - actual;

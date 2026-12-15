@@ -396,3 +396,16 @@
   пауза и отмена). Итоги и ошибки пишутся в журнал (`DCTools_log.txt` и экран
   «Журнал»). Версия 2.0.4: `cargo fmt/clippy/test` (25+8 тестов) зелёные,
   модалка проверена в запущенной сборке.
+
+## 2026-12-16 — Иконки в верхнем меню (2.0.5, не закоммичено)
+После релиза v2.0.5-rust (коммит 7fbc436) доделано: иконки Lucide в пунктах
+верхнего меню «Файл», «Инструменты», «Справка» через хелпер
+menu_item(ui, icon, label) = Button::image_and_text (hover на всю строку,
+как в меню «Вид»). Сопоставление: Файл — file-text/folder-open/save/upload/power;
+Инструменты — barcode/tag/zap/file-spreadsheet/files/arrow-left-right/scroll-text/
+list/printer/chart-column/folder/power; Справка — circle-question-mark/download/
+grid-2x2/scroll-text. В 	heme::svg_source зарегистрированы недостающие иконки
+(chart-column, circle-question-mark, download, folder-open, grid-2x2, list,
+power, printer, save, upload). info.svg отсутствует — «О программе» на grid-2x2.
+Проверки: cargo check/fmt/clippy чисто, тесты dctools-ui 27/27, dev-сборка ОК.
+Не закоммичено; вероятная следующая версия 2.0.6.
