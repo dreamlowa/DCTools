@@ -57,7 +57,6 @@ FILES_DIR = INBOX.parent / "files"
 
 def download_attachments(token: str, task: dict) -> None:
     """Скачивает вложения задания в inbox/files и дописывает пути в task."""
-    import mimetypes
     import urllib.error
     import urllib.request
 
@@ -89,11 +88,7 @@ def download_attachments(token: str, task: dict) -> None:
             with response:
                 data = response.read()
                 ctype = (response.headers.get("Content-Type") or "").split(";")[0].strip()
-            ext = mimetypes.guess_extension(ctype) or ""
-            if not ext:
-                ext = Path(url.split("?")[0]).suffix or ".bin"
-            if ext == ".jpe":
-                ext = ".jpg"
+            ext = max_bridge.detect_extension(data, ctype, url)
             FILES_DIR.mkdir(parents=True, exist_ok=True)
             path = FILES_DIR / f"{stamp}_{safe_mid}_{index}{ext}"
             path.write_bytes(data)

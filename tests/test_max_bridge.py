@@ -214,5 +214,23 @@ class AttachmentTests(unittest.TestCase):
         self.assertEqual(tasks[0]["attachments"], [])
 
 
+class DetectExtensionTests(unittest.TestCase):
+    def test_signatures_win_over_missing_content_type(self) -> None:
+        self.assertEqual(max_bridge.detect_extension(b"\x89PNG\r\n\x1a\nrest"), ".png")
+        self.assertEqual(max_bridge.detect_extension(b"\xff\xd8\xff\xe0data"), ".jpg")
+        webp = b"RIFF\xec\x13\x00\x00WEBPVP8 rest"
+        self.assertEqual(max_bridge.detect_extension(webp), ".webp")
+        self.assertEqual(max_bridge.detect_extension(b"GIF89a..."), ".gif")
+        self.assertEqual(max_bridge.detect_extension(b"%PDF-1.7"), ".pdf")
+
+    def test_content_type_and_url_fallbacks(self) -> None:
+        self.assertEqual(
+            max_bridge.detect_extension(b"xyz", "image/png"), ".png")
+        self.assertEqual(
+            max_bridge.detect_extension(b"xyz", "", "https://x/y.JPEG?size=1"),
+            ".jpeg")
+        self.assertEqual(max_bridge.detect_extension(b"xyz"), ".bin")
+
+
 if __name__ == "__main__":
     unittest.main()

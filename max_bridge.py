@@ -123,6 +123,46 @@ def save_state(path: Path, state: dict) -> None:
     path.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
 
 
+def detect_extension(data: bytes, content_type: str = "", url: str = "") -> str:
+    """Расширение файла по сигнатуре; запасной путь — Content-Type и URL.
+
+    MAX отдаёт вложения (например, скриншоты WebP) без Content-Type, поэтому
+    сначала смотрим магические байты."""
+    head = data[:16] if data else b""
+    if head.startswith(b"\x89PNG\r\n\x1a\n"):
+        return ".png"
+    if head.startswith(b"\xff\xd8"):
+        return ".jpg"
+    if head.startswith(b"RIFF") and head[8:12] == b"WEBP":
+        return ".webp"
+    if head.startswith((b"GIF87a", b"GIF89a")):
+        return ".gif"
+    if head.startswith(b"BM"):
+        return ".bmp"
+    if head.startswith(b"%PDF"):
+        return ".pdf"
+    ctype = (content_type or "").lower()
+    by_type = {
+        "image/png": ".png",
+        "image/jpeg": ".jpg",
+        "image/webp": ".webp",
+        "image/gif": ".gif",
+        "image/bmp": ".bmp",
+        "application/pdf": ".pdf",
+        "text/plain": ".txt",
+    }
+    for prefix, ext in by_type.items():
+        if ctype.startswith(prefix):
+            return ext
+    path = (url or "").split("?")[0]
+    suffix = Path(path).suffix.lower()
+    if suffix == ".jpe":
+        return ".jpg"
+    if 2 <= len(suffix) <= 6 and suffix[1:].isalnum():
+        return suffix
+    return ".bin"
+
+
 def split_message(text: str, limit: int = 4000) -> list[str]:
     """Режет длинный ответ на части не длиннее limit символов."""
     text = (text or "").strip()
