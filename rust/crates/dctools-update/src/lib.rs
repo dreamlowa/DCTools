@@ -4,7 +4,8 @@ pub mod download;
 pub mod version;
 
 pub use download::{
-    DownloadError, DownloadResult, download_update, install_replacement, looks_like_exe,
+    DownloadError, DownloadResult, download_update, download_update_with_control,
+    install_replacement, looks_like_exe,
 };
 pub use version::{UpdateCheck, UpdateInfo, Version, is_newer, parse_update_json};
 
