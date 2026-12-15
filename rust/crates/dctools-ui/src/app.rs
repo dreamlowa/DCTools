@@ -2863,6 +2863,7 @@ impl DctoolsApp {
                 .lines()
                 .map(|s| s.to_string())
                 .collect();
+            let mut pick_source: u8 = 0;
             if source_lines.is_empty() {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(egui::RichText::new("Источник:").strong().color(palette.text));
@@ -2871,6 +2872,7 @@ impl DctoolsApp {
                             .italics()
                             .color(palette.muted),
                     );
+                    choose_source_button(ui, &mut pick_source);
                 });
             } else if source_lines.len() == 1 {
                 ui.horizontal_wrapped(|ui| {
@@ -2880,6 +2882,7 @@ impl DctoolsApp {
                             .color(palette.success)
                             .monospace(),
                     );
+                    choose_source_button(ui, &mut pick_source);
                 });
             } else {
                 let (head, tail) = source_lines.split_at(source_lines.len() - 1);
@@ -2890,6 +2893,7 @@ impl DctoolsApp {
                             .color(palette.text)
                             .monospace(),
                     );
+                    choose_source_button(ui, &mut pick_source);
                 });
                 // Сводка — отдельной строкой, чтобы не обрывалась у края.
                 if let Some(summary) = tail.first() {
@@ -2900,25 +2904,11 @@ impl DctoolsApp {
                     );
                 }
             }
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                if ui
-                    .button("Выбрать файлы…")
-                    .on_hover_text(
-                        "CSV/TXT, PDF или изображения (PNG/JPG/BMP/WebP) — отовсюду распознаются DataMatrix",
-                    )
-                    .clicked()
-                {
-                    self.add_codes_files();
-                }
-                if ui
-                    .button("Выбрать папку…")
-                    .on_hover_text("Рекурсивно собрать все CSV/TXT/PDF и изображения из папки")
-                    .clicked()
-                {
-                    self.add_codes_folder();
-                }
-            });
+            if pick_source == 1 {
+                self.add_codes_files();
+            } else if pick_source == 2 {
+                self.add_codes_folder();
+            }
             ui.add_space(4.0);
             ui.add_space(2.0);
 
@@ -3506,6 +3496,23 @@ impl DctoolsApp {
             self.convert_file();
         }
     }
+}
+
+/// Одна кнопка выбора источника — «Выбрать…» с пунктами «Файлы…» и «Папка…».
+/// Нажатие выставляет `pick`: 1 — файлы, 2 — папка.
+fn choose_source_button(ui: &mut egui::Ui, pick: &mut u8) {
+    let menu = ui.menu_button("Выбрать…", |ui| {
+        if ui.button("Файлы…").clicked() {
+            *pick = 1;
+            ui.close_menu();
+        }
+        if ui.button("Папка…").clicked() {
+            *pick = 2;
+            ui.close_menu();
+        }
+    });
+    menu.response
+        .on_hover_text("CSV/TXT, PDF, изображения (PNG/JPG/BMP/WebP) или папка целиком");
 }
 
 /// Ширина поля ровно под 10 символов даты (`00.00.0000`).
