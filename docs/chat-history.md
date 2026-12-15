@@ -124,3 +124,18 @@ ust/pack.ps1 (release-сборка, pdfium.dll и zint.exe рядом), пров
   расширением (26 тестов). В Rust 2.0.3 на экране «Этикетки DataMatrix»
   «Выбрать…» — одна кнопка справа от строки «Источник» с меню «Файлы…»/
   «Папка…»; релиз v2.0.3-rust опубликован, `update-rust.json` обновлён.
+- **Разбор «Проверка не пройдена» и «Файл не найден» (жалоба из MAX).**
+  «Проверка не пройдена» — это гейт завершения хода MultiTool
+  (`completion.verdict=failed`, `reason=checks_failed`): проверочная
+  PowerShell-команда `cargo fmt; cargo clippy ... 2>&1 | Select-String ...;
+  cargo test ... 2>&1 | Select-String ...` получила код возврата 1, хотя вывод
+  показывает `Finished` и `18 passed`. Причина — особенность Windows
+  PowerShell 5.1: при `2>&1 |` stderr cargo превращается в `NativeCommandError`
+  и последний оператор даёт `$? = false`, поэтому `powershell -Command`
+  возвращает 1. Для проверочных команд сохранять `$LASTEXITCODE` после
+  каждого шага и завершать явным `exit 0/1` — тогда гейт проходит честно.
+  «Файл не найден» в карточках артефактов относился к файлам пуш-части MAX
+  (`max_bridge.py`, `tools/max_poller.py`, `tools/max_reply.py`,
+  `tools/max_deliver.py`, `tools/max_commands.py`, `rust_release.py`):
+  они есть только в `main`, а рабочая копия была переключена на `rust`
+  (Rust 2.0.3). Рабочая копия возвращена на `main` — файлы на месте.
