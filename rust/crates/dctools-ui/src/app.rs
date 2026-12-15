@@ -2349,11 +2349,12 @@ impl eframe::App for DctoolsApp {
         }
 
         if self.show_about {
-            egui::Window::new("О программе")
-                .open(&mut self.show_about)
-                .collapsible(false)
-                .resizable(false)
-                .show(ctx, |ui| {
+            crate::progress::show_modal(
+                ctx,
+                "modal_about",
+                "О программе",
+                Some(&mut self.show_about),
+                |ui| {
                     ui.label(
                         egui::RichText::new(format!("DCTools {}", crate::APP_VERSION)).strong(),
                     );
@@ -2366,21 +2367,18 @@ impl eframe::App for DctoolsApp {
                             .small()
                             .color(palette.muted),
                     );
-                });
+                },
+            );
         }
 
         if self.show_feedback {
             let mut open_flag = self.show_feedback;
-            egui::Window::new(if self.feedback_topic == "Предложение" {
+            let title = if self.feedback_topic == "Предложение" {
                 "Предложить улучшение"
             } else {
                 "Сообщить об ошибке"
-            })
-            .open(&mut open_flag)
-            .collapsible(false)
-            .resizable(false)
-            .default_width(560.0)
-            .show(ctx, |ui| {
+            };
+            crate::progress::show_modal(ctx, "modal_feedback", title, Some(&mut open_flag), |ui| {
                 ui.label("Тема:");
                 egui::ComboBox::from_id_salt("feedback_topic")
                     .selected_text(&self.feedback_topic)
@@ -2730,11 +2728,12 @@ impl DctoolsApp {
     fn updates_window(&mut self, ctx: &egui::Context, palette: &theme::Palette) {
         let mut open = self.updates.open;
         let mut action: Option<UpdateAction> = None;
-        egui::Window::new("Обновление DCTools")
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .show(ctx, |ui| match &self.updates.phase {
+        crate::progress::show_modal(
+            ctx,
+            "modal_updates",
+            "Обновление DCTools",
+            Some(&mut open),
+            |ui| match &self.updates.phase {
                 UpdatePhase::Idle | UpdatePhase::Checking => {
                     ui.horizontal(|ui| {
                         ui.spinner();
@@ -2817,7 +2816,8 @@ impl DctoolsApp {
                         action = Some(UpdateAction::Recheck);
                     }
                 }
-            });
+            },
+        );
         self.updates.open = open;
         match action {
             Some(UpdateAction::Download { install }) => {
@@ -3222,12 +3222,12 @@ fn print_report_window(
 ) {
     let mut open_flag = *open;
     let mut close_after_save = false;
-    egui::Window::new("Отчёт о печати за день")
-        .open(&mut open_flag)
-        .collapsible(false)
-        .resizable(true)
-        .default_width(560.0)
-        .show(ctx, |ui| {
+    crate::progress::show_modal(
+        ctx,
+        "modal_print_report",
+        "Отчёт о печати за день",
+        Some(&mut open_flag),
+        |ui| {
             let Some(report) = report else {
                 ui.label("Файл журнала ещё не создан или за сегодня нет записей.");
                 return;
@@ -3311,7 +3311,8 @@ fn print_report_window(
                     }
                 }
             }
-        });
+        },
+    );
     if close_after_save {
         open_flag = false;
     }
@@ -3327,12 +3328,12 @@ fn scanner_diag_window(
 ) {
     let mut open_flag = *open;
     let mut close_after_save = false;
-    egui::Window::new("Журнал диагностики сканера")
-        .open(&mut open_flag)
-        .collapsible(false)
-        .resizable(true)
-        .default_width(700.0)
-        .show(ctx, |ui| {
+    crate::progress::show_modal(
+        ctx,
+        "modal_scanner_diag",
+        "Журнал диагностики сканера",
+        Some(&mut open_flag),
+        |ui| {
             let Some(text) = text else {
                 ui.label("Отчёт ещё не собран.");
                 return;
@@ -3358,14 +3359,15 @@ fn scanner_diag_window(
             });
             ui.separator();
             egui::ScrollArea::vertical()
-                .max_height(460.0)
+                .max_height((ui.available_height() - 4.0).max(80.0))
                 .show(ui, |ui| {
                     ui.add(
                         egui::Label::new(egui::RichText::new(text).small().monospace())
                             .selectable(true),
                     );
                 });
-        });
+        },
+    );
     if close_after_save {
         open_flag = false;
     }

@@ -15,6 +15,83 @@ use crate::theme::Palette;
 /// пикселях (как окно 7-Zip на скрине — 570 × 427).
 pub const MODAL_SIZE: [f32; 2] = [570.0, 427.0];
 
+/// Логический размер модального окна под текущий DPI (570×427 физ. px).
+#[must_use]
+pub fn modal_logical_size(ctx: &egui::Context) -> egui::Vec2 {
+    let pixels_per_point = ctx.pixels_per_point().max(0.5);
+    egui::vec2(MODAL_SIZE[0], MODAL_SIZE[1]) / pixels_per_point
+}
+
+fn modal_content_id(id: &'static str) -> egui::Id {
+    egui::Id::new((id, "content_size"))
+}
+
+/// Размер содержимого модалки: 570×427 минус рамка и заголовок окна.
+///
+/// egui 0.31 при `resizable(false)` берёт наружный размер окна из размера
+/// содержимого, поэтому `fixed_size` сам по себе окно не распирает.
+fn modal_content_size(ctx: &egui::Context, title: &str) -> egui::Vec2 {
+    let target = modal_logical_size(ctx);
+    let style = ctx.style();
+    let frame = egui::Frame::window(&style);
+    let inner_margin = frame.inner_margin.sum();
+    let total_margin = frame.total_margin().sum();
+    let title_text = egui::RichText::new(title);
+    let title_height = ctx
+        .fonts(|fonts| title_text.font_height(fonts, &style))
+        .max(style.spacing.interact_size.y)
+        + inner_margin.y;
+    let chrome = egui::vec2(
+        total_margin.x,
+        total_margin.y + title_height + frame.stroke.width,
+    );
+    (target - chrome).max(egui::vec2(120.0, 80.0))
+}
+
+/// Единая модалка проекта: 570×427 физ. px, по центру, фиксированный размер.
+///
+/// egui 0.31 при `resizable(false)` берёт наружный размер окна из размера
+/// содержимого, поэтому содержимое распирается до 570×427, а расхождение
+/// (рамка и заголовок) подгоняется автоматически до точного размера.
+pub fn show_modal<R>(
+    ctx: &egui::Context,
+    id: &'static str,
+    title: &str,
+    open: Option<&mut bool>,
+    add_contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> Option<R> {
+    let target = modal_logical_size(ctx);
+    let size_id = modal_content_id(id);
+    let content = ctx
+        .data(|data| data.get_temp::<egui::Vec2>(size_id))
+        .unwrap_or_else(|| modal_content_size(ctx, title));
+
+    let mut window = egui::Window::new(title.to_owned())
+        .id(egui::Id::new(id))
+        .collapsible(false)
+        .resizable(false)
+        .fixed_size(target)
+        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]);
+    if let Some(flag) = open {
+        window = window.open(flag);
+    }
+    let response = window.show(ctx, |ui| {
+        ui.set_min_size(content);
+        add_contents(ui)
+    });
+    if let Some(inner) = &response {
+        let actual = inner.response.rect.size();
+        let delta = target - actual;
+        if delta.x.abs() > 0.5 || delta.y.abs() > 0.5 {
+            ctx.data_mut(|data| {
+                data.insert_temp(size_id, content + delta);
+            });
+            ctx.request_repaint();
+        }
+    }
+    response.and_then(|inner| inner.inner)
+}
+
 /// Флаги паузы и отмены, общие для фоновой задачи и окна прогресса.
 #[derive(Clone, Default)]
 pub struct OperationControl {
@@ -296,15 +373,10 @@ impl ProgressModal {
         } else {
             format!("{}% {} — {}", percent, self.operation, self.title)
         };
-        let pixels_per_point = ctx.pixels_per_point().max(0.5);
-        let logical_size = egui::vec2(MODAL_SIZE[0], MODAL_SIZE[1]) / pixels_per_point;
-        egui::Window::new(window_title)
-            .id(egui::Id::new("operation_progress_modal"))
-            .collapsible(false)
-            .resizable(false)
-            .fixed_size(logical_size)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ctx, |ui| self.draw_contents(ui, palette, logical_size));
+        let logical_size = modal_logical_size(ctx);
+        show_modal(ctx, "operation_progress_modal", &window_title, None, |ui| {
+            self.draw_contents(ui, palette, logical_size)
+        });
     }
 
     fn draw_contents(&mut self, ui: &mut egui::Ui, palette: &Palette, size: egui::Vec2) {
@@ -603,6 +675,46 @@ mod tests {
         }
         assert!(modal.visible);
         assert_eq!(modal.errors.len(), 1);
+    }
+
+    #[test]
+    fn modal_size_is_fixed_in_logical_units() {
+        let ctx = egui::Context::default();
+        assert_eq!(modal_logical_size(&ctx), egui::vec2(570.0, 427.0));
+    }
+
+    #[test]
+    fn modal_window_keeps_fixed_size() {
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0));
+        let mut open = true;
+        let mut rect = egui::Rect::NOTHING;
+        for _ in 0..6 {
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                },
+                |ctx| {
+                    show_modal(
+                        ctx,
+                        "test_modal",
+                        "Заголовок",
+                        Some(&mut open),
+                        |ui| {
+                            ui.label("текст");
+                        },
+                    );
+                },
+            );
+            rect = ctx.used_rect();
+        }
+        assert!(
+            (rect.width() - 570.0).abs() < 0.6 && (rect.height() - 427.0).abs() < 0.6,
+            "модалка должна быть 570×427, а не {}×{}",
+            rect.width(),
+            rect.height()
+        );
     }
 
     #[test]
