@@ -30,3 +30,5 @@ target/
 
 # pdfium (скачивается локально)
 rust/vendor/pdfium/
+# MAX inbox (poller queue)
+inbox/

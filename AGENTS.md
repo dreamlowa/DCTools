@@ -24,6 +24,7 @@
 | `scanner_diag.py` | Диагностика сканера |
 | `feedback.py` | Отправка отчётов в MAX / на сервер отчётности (чистая логика, без Tk) |
 | `feedback_server/` | Сервер отчётности: принимает отчёт, пересылает в MAX (токен MAX хранится на сервере). Запуск: `MAX_TOKEN=... MAX_USER_ID=... FEEDBACK_KEY=... python server.py` |
+| `max_bridge.py`, `tools/max_poller.py`, `tools/max_reply.py` | Приём заданий из MAX: поллер long-polling пишет сообщения владельца в `inbox/max-tasks.md` (в git не идёт), ответ в MAX — `python tools\max_reply.py "текст"` |
 | `updater.py` / `updater_helper.py` | Самообновление через `update.json` на GitHub |
 | `version.py` / `version_info.txt` | Единый источник версии `APP_VERSION` |
 | `build_exe.ps1` | Сборка EXE (PyInstaller); подписывает `DCTools.exe` и `updater_helper.exe`, встроенный смоук-тест обновления; поддерживает `-FeedbackTokenFile`/`-FeedbackIdFile` для встраивания токена MAX и ID получателя |
@@ -41,6 +42,11 @@
 - Rust-часть: `cargo test --manifest-path rust\Cargo.toml`, стиль —
   `cargo fmt --manifest-path rust\Cargo.toml --all`; CI гоняет fmt/clippy/test.
 - Каждое сообщение пользователя фиксируется в `docs/chat-history.md`.
+- Задания из MAX пишутся в `inbox/max-tasks.md` (поллер `tools\max_poller.py`,
+  запускается при входе в систему). В начале сессии проверять этот файл:
+  задания со статусом «новое» выполнить, ответ отправить в MAX командой
+  `python tools\max_reply.py "текст"` (или `--file`), статус в файле
+  поменять на «выполнено».
 - Запуск: `python main.py`. Тесты: `python -m unittest discover -s tests -v`.
 - На приветствие пользователя («привет») — обязательный чек-ин: просмотреть
   память/AGENTS.md на незавершённые задачи, сделать `git fetch` + `git status`,

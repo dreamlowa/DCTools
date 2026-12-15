@@ -1,0 +1,109 @@
+"""Приём заданий из MAX: разбор обновлений бота и очередь в файле.
+
+Чистая логика без сети и Tk: из ответа `/updates` выбираются сообщения
+владельца бота (user_id из feedback_user_id.txt), формируется запись для
+`inbox/max-tasks.md`. Поллер — `tools/max_poller.py`, ответ в MAX —
+`tools/max_reply.py`.
+"""
+
+from __future__ import annotations
+
+import datetime as _dt
+import json
+from pathlib import Path
+
+
+def extract_tasks(payload: dict, owner_id: str) -> list[dict]:
+    """Возвращает сообщения владельца из ответа `/updates`.
+
+    Каждое задание: {"id": str, "text": str, "timestamp": int|None}.
+    Сообщения других пользователей и пустые тексты пропускаются.
+    """
+    owner = str(owner_id or "").strip()
+    if not owner or not isinstance(payload, dict):
+        return []
+    tasks: list[dict] = []
+    for update in payload.get("updates") or []:
+        if not isinstance(update, dict):
+            continue
+        kind = str(update.get("update_type") or "")
+        message = update.get("message")
+        if not isinstance(message, dict):
+            continue
+        if kind and kind != "message_created":
+            continue
+        sender = message.get("sender") or {}
+        if str(sender.get("user_id") or "") != owner:
+            continue
+        body = message.get("body") or {}
+        text = str(body.get("text") or message.get("text") or "").strip()
+        if not text:
+            continue
+        mid = body.get("mid") or message.get("id") or ""
+        timestamp = update.get("timestamp") or message.get("timestamp")
+        tasks.append({
+            "id": str(mid),
+            "text": text,
+            "timestamp": int(timestamp) if isinstance(timestamp, (int, float)) else None,
+        })
+    return tasks
+
+
+def format_task(task: dict, received: _dt.datetime | None = None) -> str:
+    """Форматирует задание как секцию markdown для inbox-файла."""
+    received = received or _dt.datetime.now()
+    stamp = received.strftime("%Y-%m-%d %H:%M:%S")
+    mid = str(task.get("id") or "?")
+    text = str(task.get("text") or "").strip()
+    return (
+        f"## [{stamp}] MAX #{mid}\n\n"
+        f"{text}\n\n"
+        f"Статус: новое\n"
+    )
+
+
+def append_tasks(path: Path, tasks: list[dict],
+                 received: _dt.datetime | None = None) -> int:
+    """Дописывает задания в inbox-файл. Возвращает число добавленных."""
+    if not tasks:
+        return 0
+    path.parent.mkdir(parents=True, exist_ok=True)
+    header = "" if path.exists() else (
+        "# Задания из MAX\n\n"
+        "Задания, присланные боту MAX. После выполнения ответ уходит в MAX "
+        "через `python tools/max_reply.py`.\n\n"
+    )
+    blocks = "".join(format_task(task, received) + "\n" for task in tasks)
+    with open(path, "a", encoding="utf-8") as fh:
+        fh.write(header + blocks)
+    return len(tasks)
+
+
+def load_state(path: Path) -> dict:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def save_state(path: Path, state: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+
+
+def split_message(text: str, limit: int = 4000) -> list[str]:
+    """Режет длинный ответ на части не длиннее limit символов."""
+    text = (text or "").strip()
+    if not text:
+        return []
+    parts: list[str] = []
+    while len(text) > limit:
+        cut = text.rfind("\n", 0, limit)
+        if cut <= 0:
+            cut = limit
+        parts.append(text[:cut].strip())
+        text = text[cut:].strip()
+    if text:
+        parts.append(text)
+    return parts
