@@ -107,3 +107,70 @@ def split_message(text: str, limit: int = 4000) -> list[str]:
     if text:
         parts.append(text)
     return parts
+
+
+# Меню команд бота в MAX (PATCH /me/commands).
+BOT_COMMANDS: list[dict] = [
+    {"name": "task", "description": "Отправить задание ассистенту"},
+    {"name": "status", "description": "Статус очереди заданий"},
+    {"name": "help", "description": "Как это работает"},
+]
+
+HELP_TEXT = (
+    "Этот бот передаёт задания ассистенту MultiTool.\n\n"
+    "Просто напишите задание обычным сообщением — оно попадёт в очередь, "
+    "а ответ придёт сюда, когда задание будет выполнено.\n\n"
+    "Команды:\n"
+    "/task — как отправить задание\n"
+    "/status — сколько заданий ждёт выполнения\n"
+    "/help — эта справка"
+)
+
+
+def parse_command(text: str) -> str:
+    """Имя команды из сообщения: 'task' из '/task' или '/task@bot'. Пусто — не команда."""
+    t = (text or "").strip()
+    if not t.startswith("/"):
+        return ""
+    head = t[1:].split(None, 1)[0] if len(t) > 1 else ""
+    return head.split("@", 1)[0].lower()
+
+
+def command_reply(command: str, pending: int) -> str:
+    """Текст ответа бота на команду меню."""
+    if command == "task":
+        return ("Напишите задание одним сообщением — оно попадёт в очередь "
+                "к ассистенту MultiTool. Ответ придёт сюда.")
+    if command == "status":
+        if pending > 0:
+            return f"В очереди новых заданий: {pending}."
+        return "Новых заданий в очереди нет."
+    if command in ("start", "help"):
+        return HELP_TEXT
+    return ("Неизвестная команда. Напишите задание текстом или используйте "
+            "меню команд: /task, /status, /help.")
+
+
+def pending_count(inbox_path: Path) -> int:
+    """Сколько заданий в inbox-файле ещё со статусом «новое»."""
+    try:
+        text = inbox_path.read_text(encoding="utf-8")
+    except OSError:
+        return 0
+    return text.count("Статус: новое")
+
+
+def extract_started(payload: dict, owner_id: str) -> bool:
+    """True, если владелец запустил бота (событие bot_started)."""
+    owner = str(owner_id or "").strip()
+    if not owner or not isinstance(payload, dict):
+        return False
+    for update in payload.get("updates") or []:
+        if not isinstance(update, dict):
+            continue
+        if str(update.get("update_type") or "") != "bot_started":
+            continue
+        user = update.get("user") or {}
+        if str(user.get("user_id") or "") == owner:
+            return True
+    return False

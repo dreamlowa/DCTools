@@ -76,12 +76,32 @@ def poll_once(token: str, owner: str, state_path: Path, ack: bool) -> int:
     payload = _api_request(
         f"{MAX_API}/updates?{query}", token=token, method="GET")
     new_marker = str(payload.get("marker") or marker)
+
+    if max_bridge.extract_started(payload, owner):
+        try:
+            send_message(token, owner, max_bridge.HELP_TEXT)
+        except FeedbackError as exc:
+            log(f"не удалось отправить приветствие: {exc}")
+
     tasks = max_bridge.extract_tasks(payload, owner)
-    if tasks:
-        max_bridge.append_tasks(INBOX, tasks)
-        log(f"принято заданий: {len(tasks)}")
+    queued: list[dict] = []
+    for task in tasks:
+        command = max_bridge.parse_command(task["text"])
+        if command:
+            reply = max_bridge.command_reply(
+                command, max_bridge.pending_count(INBOX))
+            try:
+                send_message(token, owner, reply)
+            except FeedbackError as exc:
+                log(f"не удалось ответить на /{command}: {exc}")
+        else:
+            queued.append(task)
+
+    if queued:
+        max_bridge.append_tasks(INBOX, queued)
+        log(f"принято заданий: {len(queued)}")
         if ack:
-            for task in tasks:
+            for task in queued:
                 short = task["text"].replace("\n", " ")[:120]
                 try:
                     send_message(
@@ -92,7 +112,7 @@ def poll_once(token: str, owner: str, state_path: Path, ack: bool) -> int:
     if new_marker and new_marker != marker:
         state["marker"] = new_marker
         max_bridge.save_state(state_path, state)
-    return len(tasks)
+    return len(queued)
 
 
 def main() -> int:

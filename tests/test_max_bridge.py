@@ -110,5 +110,56 @@ class SplitMessageTests(unittest.TestCase):
         self.assertEqual(max_bridge.split_message("   "), [])
 
 
+class CommandTests(unittest.TestCase):
+    def test_parse_command(self) -> None:
+        self.assertEqual(max_bridge.parse_command("/task"), "task")
+        self.assertEqual(max_bridge.parse_command("/status@bot"), "status")
+        self.assertEqual(max_bridge.parse_command("/TASK текст"), "task")
+        self.assertEqual(max_bridge.parse_command("просто текст"), "")
+        self.assertEqual(max_bridge.parse_command("/"), "")
+
+    def test_task_command_explains_how_to_send(self) -> None:
+        text = max_bridge.command_reply("task", 0)
+        self.assertIn("сообщением", text)
+
+    def test_status_command_reports_pending(self) -> None:
+        self.assertIn("нет", max_bridge.command_reply("status", 0).lower())
+        self.assertIn("3", max_bridge.command_reply("status", 3))
+
+    def test_help_and_unknown(self) -> None:
+        self.assertIn("/task", max_bridge.command_reply("help", 0))
+        self.assertIn("/task", max_bridge.command_reply("start", 0))
+        self.assertIn("Неизвестная", max_bridge.command_reply("zzz", 0))
+
+    def test_pending_count(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "max-tasks.md"
+            self.assertEqual(max_bridge.pending_count(path), 0)
+            max_bridge.append_tasks(path, [
+                {"id": "1", "text": "a"},
+                {"id": "2", "text": "b"},
+            ])
+            self.assertEqual(max_bridge.pending_count(path), 2)
+
+    def test_bot_commands_list(self) -> None:
+        names = [item["name"] for item in max_bridge.BOT_COMMANDS]
+        self.assertEqual(names, ["task", "status", "help"])
+
+
+class StartedTests(unittest.TestCase):
+    def test_owner_started(self) -> None:
+        payload = {"updates": [
+            {"update_type": "bot_started", "user": {"user_id": 36091126}},
+        ]}
+        self.assertTrue(max_bridge.extract_started(payload, "36091126"))
+
+    def test_other_user_started_ignored(self) -> None:
+        payload = {"updates": [
+            {"update_type": "bot_started", "user": {"user_id": 1}},
+        ]}
+        self.assertFalse(max_bridge.extract_started(payload, "36091126"))
+        self.assertFalse(max_bridge.extract_started({"updates": []}, "36091126"))
+
+
 if __name__ == "__main__":
     unittest.main()

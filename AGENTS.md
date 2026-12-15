@@ -24,7 +24,7 @@
 | `scanner_diag.py` | Диагностика сканера |
 | `feedback.py` | Отправка отчётов в MAX / на сервер отчётности (чистая логика, без Tk) |
 | `feedback_server/` | Сервер отчётности: принимает отчёт, пересылает в MAX (токен MAX хранится на сервере). Запуск: `MAX_TOKEN=... MAX_USER_ID=... FEEDBACK_KEY=... python server.py` |
-| `max_bridge.py`, `tools/max_poller.py`, `tools/max_reply.py` | Приём заданий из MAX: поллер long-polling пишет сообщения владельца в `inbox/max-tasks.md` (в git не идёт), ответ в MAX — `python tools\max_reply.py "текст"` |
+| `max_bridge.py`, `tools/max_poller.py`, `tools/max_reply.py`, `tools/max_commands.py` | Приём заданий из MAX: поллер long-polling пишет сообщения владельца в `inbox/max-tasks.md` (в git не идёт), команды меню бота /task /status /help регистрирует `max_commands.py`, ответ в MAX — `python tools\max_reply.py "текст"` |
 | `updater.py` / `updater_helper.py` | Самообновление через `update.json` на GitHub |
 | `version.py` / `version_info.txt` | Единый источник версии `APP_VERSION` |
 | `build_exe.ps1` | Сборка EXE (PyInstaller); подписывает `DCTools.exe` и `updater_helper.exe`, встроенный смоук-тест обновления; поддерживает `-FeedbackTokenFile`/`-FeedbackIdFile` для встраивания токена MAX и ID получателя |
