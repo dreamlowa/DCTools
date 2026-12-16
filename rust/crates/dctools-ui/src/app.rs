@@ -6,8 +6,9 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::Duration;
 
 use dctools_core::{
-    DateFormat, Separator, describe_ais, normalize_date, parse_csv_codes, parse_date,
-    split_zint_compatible, validate_date_today, write_codes_csv, zint_data_for_label,
+    DateFormat, FULL_CODE_MIN_SIDE_MM, GS, Separator, describe_ais, normalize_date,
+    normalize_separators, parse_csv_codes, parse_date, split_zint_compatible, validate_date_today,
+    write_codes_csv, zint_data_for_label,
 };
 use dctools_labels::{
     CodePos, LabelItem, PageCode, SheetOptions, Zint, generate_codes_pdf, generate_sheet_pdf,
@@ -26,6 +27,10 @@ use crate::settings::{Settings, settings_path, shared_config_path};
 use crate::theme::{self, Skin};
 
 const SIZES: &[&str] = &["15 × 15", "20 × 20", "25 × 25", "30 × 20"];
+
+/// Сколько секунд показывать красный алерт даты и зелёное «Исправлено!».
+const DATE_ALERT_TTL: Duration = Duration::from_secs(8);
+const DATE_FIXED_TTL: Duration = Duration::from_secs(4);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
@@ -97,6 +102,11 @@ struct LabelsState {
     /// Пользователь менял формат даты в комбо: зелёное «Исправлено!»
     /// показывается только после смены формата + корректной даты.
     date_format_changed: bool,
+    /// Алерт даты скрыт до следующей правки поля (таймаут, переход вкладки,
+    /// открытие модалки или клик в шапке).
+    date_alert_suppressed: bool,
+    date_alert_message: Option<String>,
+    date_alert_deadline: Option<std::time::Instant>,
     code_pos: CodePos,
     dm_cache: HashMap<String, egui::TextureHandle>,
 }
@@ -133,6 +143,9 @@ impl Default for LabelsState {
             exp_date_error: String::new(),
             date_alert_active: false,
             date_format_changed: false,
+            date_alert_suppressed: false,
+            date_alert_message: None,
+            date_alert_deadline: None,
             code_pos: CodePos::Center,
             dm_cache: HashMap::new(),
         }
@@ -440,6 +453,7 @@ pub struct DctoolsApp {
     progress: Option<ProgressModal>,
     load_job: Option<Receiver<LoadMessage>>,
     merge_job: Option<Receiver<MergeMessage>>,
+    last_tab: Tab,
 }
 
 impl DctoolsApp {
@@ -509,6 +523,7 @@ impl DctoolsApp {
             progress: None,
             load_job: None,
             merge_job: None,
+            last_tab: Tab::Labels,
         };
         if app.auto_theme {
             app.apply_auto_theme(&cc.egui_ctx);
@@ -2112,9 +2127,18 @@ impl eframe::App for DctoolsApp {
         }
         let palette = self.skin.palette();
 
+        if self.last_tab != self.tab {
+            self.dismiss_date_alert();
+            self.last_tab = self.tab;
+        }
+        if self.modal_open() {
+            self.dismiss_date_alert();
+        }
+        let header_alert = self.header_alert(ctx, &palette);
+
         let mut action: Option<MenuAction> = None;
 
-        egui::TopBottomPanel::top("header")
+        let header_output = egui::TopBottomPanel::top("header")
             .frame(
                 egui::Frame::new()
                     .fill(palette.panel)
@@ -2340,9 +2364,27 @@ impl eframe::App for DctoolsApp {
                             theme::apply(ctx, self.skin);
                             let _ = self.current_settings().save(&settings_path());
                         }
+                        if let Some((message, color)) = header_alert.as_ref() {
+                            ui.add_space(10.0);
+                            let max_width = (ui.available_width() - 4.0).clamp(140.0, 560.0);
+                            ui.scope(|ui| {
+                                ui.set_max_width(max_width);
+                                let _ = date_alert_badge(ui, &palette, message, *color);
+                            });
+                        }
                     });
                 });
             });
+        let header_clicked = ctx.input(|input| {
+            input.pointer.any_click()
+                && input
+                    .pointer
+                    .interact_pos()
+                    .is_some_and(|pos| header_output.response.rect.contains(pos))
+        });
+        if header_clicked {
+            self.dismiss_date_alert();
+        }
 
         egui::SidePanel::left("nav")
             .resizable(false)
@@ -2428,9 +2470,7 @@ impl eframe::App for DctoolsApp {
                     });
             });
 
-        // Глобальный алерт ПОВЕРХ всех панелей: неверная дата / исправлено.
-        self.draw_date_alert_overlay(ctx, &palette);
-
+        let had_action = action.is_some();
         match action {
             Some(MenuAction::OpenCsv) => {
                 if let Some(path) = rfd::FileDialog::new()
@@ -2480,6 +2520,9 @@ impl eframe::App for DctoolsApp {
             Some(MenuAction::About) => self.show_about = true,
             Some(MenuAction::Quit) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             None => {}
+        }
+        if had_action {
+            self.dismiss_date_alert();
         }
 
         if self.show_source_files {
@@ -3576,59 +3619,85 @@ fn scanner_diag_window(
 }
 
 impl DctoolsApp {
-    /// Глобальный алерт ПОВЕРХ всех панелей: красный при ошибке даты,
-    /// зелёный «Исправлено!» — пока пользователь не начал править поле.
-    fn draw_date_alert_overlay(&self, ctx: &egui::Context, palette: &theme::Palette) {
-        let err = if !self.labels.prod_date_error.is_empty() {
-            Some(format!(
-                "Дата производства: {}",
-                self.labels.prod_date_error
-            ))
-        } else if !self.labels.exp_date_error.is_empty() {
-            Some(format!("Годен до: {}", self.labels.exp_date_error))
-        } else {
-            None
-        };
-        if let Some(msg) = err {
-            let color = palette.danger;
-            let fill = color.gamma_multiply(0.16);
-            self.paint_date_alert(ctx, &msg, color, fill);
-        } else if self.labels.date_alert_active && self.labels.date_format_changed {
-            let color = palette.success;
-            let fill = color.gamma_multiply(0.16);
-            self.paint_date_alert(ctx, "Исправлено!", color, fill);
-        }
+    /// Скрывает алерт даты до следующей правки поля или смены формата.
+    fn dismiss_date_alert(&mut self) {
+        self.labels.date_alert_suppressed = true;
+        self.labels.date_alert_message = None;
+        self.labels.date_alert_deadline = None;
     }
 
-    fn paint_date_alert(
-        &self,
+    fn modal_open(&self) -> bool {
+        self.show_about
+            || self.show_feedback
+            || self.updates.open
+            || self.show_print_report
+            || self.show_scanner_diag
+            || self.show_source_files
+            || self.progress.is_some()
+    }
+
+    /// Текст и цвет плашки в свободной области шапки: ошибка/исправление даты
+    /// приоритетнее, иначе предупреждение о мелкой этикетке для полного кода.
+    fn header_alert(
+        &mut self,
         ctx: &egui::Context,
-        msg: &str,
-        color: egui::Color32,
-        fill: egui::Color32,
-    ) {
-        egui::Area::new(egui::Id::new("date_alert_overlay"))
-            .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-190.0, 84.0))
-            .order(egui::Order::Foreground)
-            .show(ctx, |ui| {
-                egui::Frame::new()
-                    .fill(fill)
-                    .stroke(egui::Stroke::new(1.0_f32, color))
-                    .corner_radius(egui::CornerRadius::same(10))
-                    .inner_margin(egui::Margin::symmetric(16, 10))
-                    .show(ui, |ui| {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label(egui::RichText::new("⚠").size(16.0).color(color));
-                            ui.label(
-                                egui::RichText::new(format!(
-                                    "{msg} — введите правильную дату или измените формат"
-                                ))
-                                .color(color)
-                                .strong(),
-                            );
-                        });
-                    });
-            });
+        palette: &theme::Palette,
+    ) -> Option<(String, egui::Color32)> {
+        if self.modal_open() {
+            return None;
+        }
+        if let Some((message, color, ttl)) = self.date_alert(palette) {
+            if !self.labels.date_alert_suppressed {
+                let now = std::time::Instant::now();
+                if self.labels.date_alert_message.as_deref() != Some(message.as_str())
+                    || self.labels.date_alert_deadline.is_none()
+                {
+                    self.labels.date_alert_message = Some(message.clone());
+                    self.labels.date_alert_deadline = Some(now + ttl);
+                }
+                let deadline = self.labels.date_alert_deadline.unwrap_or(now + ttl);
+                if now >= deadline {
+                    self.dismiss_date_alert();
+                } else {
+                    ctx.request_repaint_after(deadline.saturating_duration_since(now));
+                    return Some((message, color));
+                }
+            }
+        } else {
+            self.labels.date_alert_message = None;
+            self.labels.date_alert_deadline = None;
+            self.labels.date_alert_suppressed = false;
+        }
+        if self.tab == Tab::Labels && full_code_size_warning(&self.labels.size, &self.labels.codes)
+        {
+            return Some((
+                "Для полного кода (с AI 92) рекомендуемый размер этикетки — от 20×20 мм: меньше может не считаться сканером.".to_string(),
+                egui::Color32::from_rgb(210, 153, 34),
+            ));
+        }
+        None
+    }
+
+    /// Текст и цвет алерта даты: красный при ошибке, зелёный «Исправлено!» —
+    /// пока пользователь не начал править поле. Возвращает время жизни плашки.
+    fn date_alert(&self, palette: &theme::Palette) -> Option<(String, egui::Color32, Duration)> {
+        if !self.labels.prod_date_error.is_empty() {
+            Some((
+                format!("Дата производства: {}", self.labels.prod_date_error),
+                palette.danger,
+                DATE_ALERT_TTL,
+            ))
+        } else if !self.labels.exp_date_error.is_empty() {
+            Some((
+                format!("Годен до: {}", self.labels.exp_date_error),
+                palette.danger,
+                DATE_ALERT_TTL,
+            ))
+        } else if self.labels.date_alert_active && self.labels.date_format_changed {
+            Some(("Исправлено!".to_string(), palette.success, DATE_FIXED_TTL))
+        } else {
+            None
+        }
     }
 
     fn output_dir(&self) -> &PathBuf {
@@ -3747,7 +3816,11 @@ impl DctoolsApp {
             let mut pick_source: u8 = 0;
             let mut clear_source = false;
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("Источник:").strong().color(palette.text));
+                ui.label(
+                    egui::RichText::new("Источник:")
+                        .strong()
+                        .color(palette.text),
+                );
                 let field_w = (ui.available_width() - 250.0).max(140.0);
                 let source_clicked = self.source_field_ui(ui, &palette, field_w);
                 clear_source = choose_source_buttons(ui, &mut pick_source, &palette);
@@ -3778,29 +3851,13 @@ impl DctoolsApp {
                         }
                     });
             });
-            let (label_w, label_h) = parse_label_size(&self.labels.size);
-            if label_w.min(label_h) < dctools_core::FULL_CODE_MIN_SIDE_MM {
-                let amber = egui::Color32::from_rgb(210, 153, 34);
-                egui::Frame::new()
-                    .fill(amber.gamma_multiply(0.14))
-                    .stroke(egui::Stroke::new(1.0_f32, amber))
-                    .corner_radius(egui::CornerRadius::same(8))
-                    .inner_margin(egui::Margin::symmetric(10, 6))
-                    .show(ui, |ui| {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label(egui::RichText::new("⚠").size(14.0).color(amber));
-                            ui.label(
-                                egui::RichText::new(
-                                    "Для полного кода (с AI 92) рекомендуемый размер этикетки — от 20×20 мм: меньше может не считаться сканером.",
-                                )
-                                .small()
-                                .color(amber),
-                            );
-                        });
-                    });
-            }
-
             ui.add_space(6.0);
+            let date_snapshot = (
+                self.labels.production_date.clone(),
+                self.labels.expiry.clone(),
+                self.labels.prod_format,
+                self.labels.exp_format,
+            );
             let date_w = date_field_width(ui);
             egui::Grid::new("label_fields")
                 .num_columns(5)
@@ -3837,10 +3894,7 @@ impl DctoolsApp {
                         let extra = if !self.labels.production_date.trim().is_empty()
                             && !self.labels.expiry.trim().is_empty()
                             && let (Some(prod), Some(exp)) = (
-                                parse_date(
-                                    &self.labels.production_date,
-                                    self.labels.prod_format,
-                                ),
+                                parse_date(&self.labels.production_date, self.labels.prod_format),
                                 parse_date(&self.labels.expiry, self.labels.exp_format),
                             )
                             && exp < prod
@@ -3880,6 +3934,18 @@ impl DctoolsApp {
                     font_size_combo(ui, &mut self.labels.font_batch, "font_batch");
                     ui.end_row();
                 });
+            if date_snapshot
+                != (
+                    self.labels.production_date.clone(),
+                    self.labels.expiry.clone(),
+                    self.labels.prod_format,
+                    self.labels.exp_format,
+                )
+            {
+                self.labels.date_alert_suppressed = false;
+                self.labels.date_alert_message = None;
+                self.labels.date_alert_deadline = None;
+            }
             ui.horizontal(|ui| {
                 ui.label("Код, пт:");
                 font_size_combo(ui, &mut self.labels.font_pt, "font_code");
@@ -4410,6 +4476,61 @@ fn choose_source_buttons(ui: &mut egui::Ui, pick: &mut u8, palette: &theme::Pale
     }
 
     icon_button(ui, "trash", palette.danger, "Очистить источник")
+}
+
+/// Полный DataMatrix: в коде есть AI 92 (цифровая подпись), а не только
+/// короткий код идентификации 01+GTIN+21+серия.
+fn has_full_datamatrix(codes: &[String]) -> bool {
+    codes.iter().any(|code| {
+        normalize_separators(code)
+            .split(GS)
+            .any(|part| part.starts_with("92"))
+    })
+}
+
+/// Предупреждение о размере нужно только для полного кода и этикетки
+/// меньше 20×20 мм.
+fn full_code_size_warning(size: &str, codes: &[String]) -> bool {
+    let (label_w, label_h) = parse_label_size(size);
+    label_w.min(label_h) < FULL_CODE_MIN_SIDE_MM && has_full_datamatrix(codes)
+}
+
+/// Плашка алерта даты в шапке: непрозрачная смесь фона панели и акцента,
+/// чтобы текст не просвечивал сквозь подложку.
+fn alert_fill(panel: egui::Color32, accent: egui::Color32) -> egui::Color32 {
+    let mix = |a: u8, b: u8| -> u8 {
+        (f32::from(a) + (f32::from(b) - f32::from(a)) * 0.22).round() as u8
+    };
+    egui::Color32::from_rgb(
+        mix(panel.r(), accent.r()),
+        mix(panel.g(), accent.g()),
+        mix(panel.b(), accent.b()),
+    )
+}
+
+fn date_alert_badge(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    message: &str,
+    color: egui::Color32,
+) -> egui::Response {
+    let frame = egui::Frame::new()
+        .fill(alert_fill(palette.panel, color))
+        .stroke(egui::Stroke::new(1.0_f32, color))
+        .corner_radius(egui::CornerRadius::same(8))
+        .inner_margin(egui::Margin::symmetric(10, 4))
+        .show(ui, |ui| {
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(format!("⚠ {message}"))
+                        .size(12.5)
+                        .strong()
+                        .color(color),
+                )
+                .wrap(),
+            );
+        });
+    frame.response
 }
 
 /// Пункт меню с иконкой слева: hover захватывает всю строку (как кнопки
@@ -5746,5 +5867,77 @@ mod tests {
         }
 
         assert_eq!(text, "01.05.2026");
+    }
+
+    #[test]
+    fn header_alert_badge_is_compact() {
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(980.0, 700.0));
+        let palette = theme::Skin::Sapphire.palette();
+        let mut badge_rect = egui::Rect::NOTHING;
+        let mut panel_rect = egui::Rect::NOTHING;
+        let _ = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ctx| {
+                let output = egui::TopBottomPanel::top("header").show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label("DC Tools");
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label("skin");
+                            ui.add_space(10.0);
+                            let max_width = (ui.available_width() - 4.0).clamp(140.0, 560.0);
+                            ui.scope(|ui| {
+                                ui.set_max_width(max_width);
+                                badge_rect = date_alert_badge(
+                                    ui,
+                                    &palette,
+                                    "Дата производства: Год 5050 выглядит нереалистичным — проверьте год (например 2026)",
+                                    palette.danger,
+                                )
+                                .rect;
+                            });
+                        });
+                    });
+                });
+                panel_rect = output.response.rect;
+            },
+        );
+        assert!(
+            badge_rect.height() < 40.0,
+            "плашка слишком высокая: {badge_rect:?}"
+        );
+        assert!(
+            badge_rect.width() <= 560.0,
+            "плашка не влезает в шапку: {badge_rect:?}"
+        );
+        assert!(panel_rect.height() < 40.0, "шапка выросла: {panel_rect:?}");
+    }
+
+    #[test]
+    fn full_code_size_warning_depends_on_code_and_label_size() {
+        let full = format!("010880334803571821ABC{GS}91KEY{GS}92SIG");
+        let full_slash = "010880334803571821ABC/91KEY/92SIG".to_string();
+        let short = "010880334803571821ABC".to_string();
+
+        assert!(full_code_size_warning(
+            "15 × 15",
+            std::slice::from_ref(&full)
+        ));
+        assert!(full_code_size_warning(
+            "15 × 15",
+            std::slice::from_ref(&full_slash)
+        ));
+        assert!(!full_code_size_warning(
+            "15 × 15",
+            std::slice::from_ref(&short)
+        ));
+        assert!(!full_code_size_warning(
+            "20 × 20",
+            std::slice::from_ref(&full)
+        ));
+        assert!(!full_code_size_warning("15 × 15", &[]));
     }
 }

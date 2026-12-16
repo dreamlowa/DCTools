@@ -1,5 +1,5 @@
 {
-  "version": "2.0.6",
-  "url": "https://github.com/dreamlowa/DCTools/releases/download/v2.0.6-rust/dctools-rust_setup.exe",
-  "notes": "Иконки Lucide в пунктах верхнего меню «Файл», «Инструменты» и «Справка»; ховер пунктов на всю строку; расширен реестр иконок для тем."
+  "version": "2.0.7",
+  "url": "https://github.com/dreamlowa/DCTools/releases/download/v2.0.7-rust/dctools-rust_setup.exe",
+  "notes": "Алерты и предупреждения перенесены в свободную область шапки с единым шрифтом; предупреждение о размере — только для полного DataMatrix на этикетке меньше 20×20 мм; алерты исчезают по таймауту, при смене вкладки, открытии модалки или клике в меню."
 }
