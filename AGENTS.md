@@ -32,7 +32,8 @@
 | `.github/workflows/ci.yml` | CI: автотесты на push, автосборка при теге |
 | `tests/` | Юнит-тесты (unittest): `test_gui.py` (в т.ч. `SelectTabTests` — переключение вкладок, стартовая страница), `test_converter_utils.py`, `test_converter.py`, `test_label_dates.py`, `test_label_specs.py`, `test_updater.py`, `test_feedback.py`, `test_feedback_advanced.py`, `test_feedback_server.py`, `test_scanner.py`, `test_config_files.py`, `test_max_setup.py` |
 | `tools/update_smoke_test.py` | Смоук-тест обновления: helper реально заменяет EXE и запускает его |
-| `rust/` | Rust-workspace: `crates/dctools-core` (GS1, даты, коды ЧЗ), CI `.github/workflows/rust.yml` |
+| `rust/` | Rust-workspace: `crates/dctools-core` (GS1, даты, коды ЧЗ), `dctools-ui` (интерфейс, обновления), CI `.github/workflows/rust.yml` |
+| `rust/publish_binary.ps1` | Сборка и публикация бинарной (не релизной) версии `DCTools-rust.exe` + `update-binary.json` в ветку `rust-binary` без установщика и GitHub Release |
 | `docs/chat-history.md` | Журнал запросов и результатов: дополнять каждое сообщение |
 | `.prettierrc.json`, `rustfmt.toml`, `.editorconfig` | Единый стиль: Prettier + rustfmt |
 
@@ -57,6 +58,11 @@
   GitHub Release после каждой правки). Правки проверять бинарным запуском;
   релиз собирать в конце дня или по явному запросу пользователя. Исключение —
   разово выпущенный 2.0.7.
+- Бинарная (не релизная) сборка обновляется через приложение без установщика и
+  GitHub Release: `rust\publish_binary.ps1` собирает EXE с `DCTOOLS_BUILD_ID`
+  и публикует его с `update-binary.json` в ветку `rust-binary`; версия такой
+  сборки показывается как `<версия>-binary.<id>` с пометкой «Бинарная сборка ·
+  не релиз».
 - Проверочные команды для MultiTool (fmt/clippy/test) завершать явным кодом
   возврата: после каждого `cargo ...` сохранять `$LASTEXITCODE` и в конце
   `if (...) { exit 1 } else { exit 0 }`. Иначе Windows PowerShell 5.1 при

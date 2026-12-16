@@ -53,6 +53,12 @@ pub struct UpdateInfo {
     pub url: String,
     #[serde(default)]
     pub notes: String,
+    /// Канал обновления: пусто/`release` — установщик, `binary` — готовая EXE.
+    #[serde(default)]
+    pub kind: String,
+    /// Идентификатор бинарной сборки (например, `20261216-143000`).
+    #[serde(default)]
+    pub build: String,
 }
 
 /// Итог проверки: нужно ли обновляться.
@@ -62,6 +68,8 @@ pub struct UpdateCheck {
     pub remote: Version,
     pub download_url: String,
     pub notes: String,
+    pub kind: String,
+    pub build: String,
 }
 
 impl UpdateCheck {
@@ -91,6 +99,8 @@ pub fn parse_update_json(current: &str, json: &str) -> Result<UpdateCheck, Updat
         remote: Version::parse(&info.version)?,
         download_url: info.url,
         notes: info.notes,
+        kind: info.kind,
+        build: info.build,
     })
 }
 
@@ -128,6 +138,15 @@ mod tests {
         assert!(check.is_newer());
         assert_eq!(check.download_url, "https://example/DCTools.exe");
         assert_eq!(check.notes, "размеры");
+    }
+
+    #[test]
+    fn parses_binary_channel_fields() {
+        let json = r#"{"kind":"binary","version":"2.0.7","build":"20261216-143000","url":"https://example/DCTools-rust.exe","notes":"пункт"}"#;
+        let check = parse_update_json("2.0.7", json).unwrap();
+        assert_eq!(check.kind, "binary");
+        assert_eq!(check.build, "20261216-143000");
+        assert_eq!(check.download_url, "https://example/DCTools-rust.exe");
     }
 
     #[test]

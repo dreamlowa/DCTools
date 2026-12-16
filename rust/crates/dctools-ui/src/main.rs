@@ -10,6 +10,17 @@ mod theme;
 mod update;
 
 pub(crate) const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+/// Идентификатор бинарной сборки (пусто у релизной версии).
+pub(crate) const BUILD_ID: &str = env!("DCTOOLS_BUILD_ID");
+
+/// Версия для показа: у бинарной сборки добавляется суффикс `-binary.<id>`.
+pub(crate) fn display_version() -> String {
+    if BUILD_ID.is_empty() {
+        APP_VERSION.to_string()
+    } else {
+        format!("{APP_VERSION}-binary.{BUILD_ID}")
+    }
+}
 
 fn icon() -> Option<eframe::egui::IconData> {
     let bytes = include_bytes!("../../../../icons/dc-tools-2-256.png");
@@ -23,7 +34,7 @@ fn icon() -> Option<eframe::egui::IconData> {
 }
 
 fn main() -> eframe::Result<()> {
-    let title = format!("DCTools {APP_VERSION} · Rust · ветка rust");
+    let title = format!("DC Tools {} · Rust · ветка rust", display_version());
     let mut viewport = eframe::egui::ViewportBuilder::default()
         .with_inner_size([980.0, 680.0])
         .with_min_inner_size([760.0, 520.0])

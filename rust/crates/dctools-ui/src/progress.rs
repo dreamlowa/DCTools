@@ -22,41 +22,40 @@ pub fn modal_logical_size(ctx: &egui::Context) -> egui::Vec2 {
     egui::vec2(MODAL_SIZE[0], MODAL_SIZE[1]) / pixels_per_point
 }
 
-fn modal_content_id(id: &'static str) -> egui::Id {
-    egui::Id::new((id, "content_size"))
-}
-
-fn modal_used_id(id: &'static str) -> egui::Id {
-    egui::Id::new((id, "content_used"))
-}
-
-/// Размер содержимого модалки: 570×427 минус рамка и заголовок окна.
+/// Размер содержимого модалки: 570×427 минус рамка и (если есть) стандартный
+/// заголовок окна.
 ///
 /// egui 0.31 при `resizable(false)` берёт наружный размер окна из размера
-/// содержимого, поэтому `fixed_size` сам по себе окно не распирает.
-fn modal_content_size(ctx: &egui::Context, title: &str) -> egui::Vec2 {
+/// содержимого, поэтому `fixed_size` сам по себе окно не распирает. Размер
+/// содержимого вычисляется один раз из целевого размера, без итерационной
+/// подгонки: иначе контент шире окна (например, широкая строка кнопок)
+/// заставлял бы цикл бесконечно уменьшать содержимое до отрицательных величин.
+fn modal_content_size(ctx: &egui::Context, title: &str, has_title_bar: bool) -> egui::Vec2 {
     let target = modal_logical_size(ctx);
     let style = ctx.style();
     let frame = egui::Frame::window(&style);
     let inner_margin = frame.inner_margin.sum();
     let total_margin = frame.total_margin().sum();
-    let title_text = egui::RichText::new(title);
-    let title_height = ctx
-        .fonts(|fonts| title_text.font_height(fonts, &style))
-        .max(style.spacing.interact_size.y)
-        + inner_margin.y;
-    let chrome = egui::vec2(
-        total_margin.x,
-        total_margin.y + title_height + frame.stroke.width,
-    );
+    let chrome_y = if has_title_bar {
+        let title_text = egui::RichText::new(title);
+        let title_height = ctx
+            .fonts(|fonts| title_text.font_height(fonts, &style))
+            .max(style.spacing.interact_size.y)
+            + inner_margin.y;
+        total_margin.y + title_height + frame.stroke.width
+    } else {
+        total_margin.y
+    };
+    let chrome = egui::vec2(total_margin.x, chrome_y);
     (target - chrome).max(egui::vec2(120.0, 80.0))
 }
 
 /// Единая модалка проекта: 570×427 физ. px, по центру, фиксированный размер.
 ///
 /// egui 0.31 при `resizable(false)` берёт наружный размер окна из размера
-/// содержимого, поэтому содержимое распирается до 570×427, а расхождение
-/// (рамка и заголовок) подгоняется автоматически до точного размера.
+/// содержимого, поэтому содержимое должно ровно заполнять 570×427 за вычетом
+/// рамки и заголовка. Широкие элементы (кнопки) внутри модалки нужно
+/// располагать так, чтобы они помещались в эту ширину.
 pub fn show_modal<R>(
     ctx: &egui::Context,
     id: &'static str,
@@ -65,16 +64,11 @@ pub fn show_modal<R>(
     add_contents: impl FnOnce(&mut egui::Ui) -> R,
 ) -> Option<R> {
     let target = modal_logical_size(ctx);
-    let size_id = modal_content_id(id);
-    let used_id = modal_used_id(id);
-    let content = ctx
-        .data(|data| data.get_temp::<egui::Vec2>(size_id))
-        .unwrap_or_else(|| modal_content_size(ctx, title));
-    let used = ctx.data(|data| data.get_temp::<egui::Vec2>(used_id));
-    let top_pad = used
-        .map(|used| ((content.y - used.y).max(0.0) * 0.35).max(0.0))
-        .unwrap_or(0.0);
     let has_open = open.is_some();
+    // Свой заголовок: цветная шапка с отступами и видимым крестиком закрытия
+    // (стандартный близ-крестик egui не имеет видимого hover-эффекта).
+    let has_title_bar = !has_open;
+    let content = modal_content_size(ctx, title, has_title_bar);
 
     let mut window = egui::Window::new(title.to_owned())
         .id(egui::Id::new(id))
@@ -85,83 +79,93 @@ pub fn show_modal<R>(
     if let Some(flag) = open.as_deref_mut() {
         window = window.open(flag);
     }
-    // Убираем стандартный заголовок, чтобы рисовать свой крестик с ховером
-    // (стандартный близ-крестик egui не имеет видимого hover-эффекта).
     if has_open {
         window = window.title_bar(false);
     }
     let mut close_clicked = false;
     let response = window.show(ctx, |ui| {
         ui.set_min_size(content);
+        ui.set_max_width(content.x);
+        let content_top = ui.cursor().min.y;
         if has_open {
-            ui.set_max_width(content.x);
-            ui.horizontal(|ui| {
-                ui.label(egui::RichText::new(title).strong());
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let x_size = egui::vec2(26.0, 24.0);
-                    let (rect, _) = ui.allocate_exact_size(x_size, egui::Sense::click());
-                    let hovered = ui.rect_contains_pointer(rect);
-                    let p = ui.visuals();
-                    if hovered {
-                        ui.painter().rect_filled(
-                            rect,
-                            egui::CornerRadius::same(7),
-                            p.widgets.hovered.weak_bg_fill,
-                        );
-                    }
-                    if let Some(image) = crate::theme::icon(
-                        "x",
-                        if hovered {
-                            egui::Color32::from_rgb(0xef, 0x44, 0x44)
-                        } else {
-                            p.text_color()
-                        },
-                        14.0,
-                    ) {
-                        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(rect), |ui| {
-                            ui.centered_and_justified(|ui| {
-                                ui.add(image);
-                            });
+            let header_fill = ui.visuals().faint_bg_color;
+            let header_stroke = ui.visuals().window_stroke.color;
+            egui::Frame::new()
+                .fill(header_fill)
+                .stroke(egui::Stroke::new(1.0_f32, header_stroke))
+                .corner_radius(egui::CornerRadius::same(10))
+                .inner_margin(egui::Margin::symmetric(14, 10))
+                .show(ui, |ui| {
+                    let inner_width = ui.available_width();
+                    ui.set_min_width(inner_width);
+                    ui.horizontal(|ui| {
+                        ui.add_space(2.0);
+                        ui.label(egui::RichText::new(title).strong().size(15.0));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let x_size = egui::vec2(28.0, 26.0);
+                            let (rect, _) = ui.allocate_exact_size(x_size, egui::Sense::click());
+                            let hovered = ui.rect_contains_pointer(rect);
+                            let p = ui.visuals();
+                            if hovered {
+                                ui.painter().rect_filled(
+                                    rect,
+                                    egui::CornerRadius::same(7),
+                                    p.widgets.hovered.weak_bg_fill,
+                                );
+                            }
+                            let color = if hovered {
+                                egui::Color32::from_rgb(0xef, 0x44, 0x44)
+                            } else {
+                                p.text_color()
+                            };
+                            if let Some(image) = crate::theme::icon("x", color, 16.0) {
+                                ui.allocate_new_ui(egui::UiBuilder::new().max_rect(rect), |ui| {
+                                    ui.centered_and_justified(|ui| {
+                                        ui.add(image);
+                                    });
+                                });
+                            } else {
+                                ui.painter().text(
+                                    rect.center(),
+                                    egui::Align2::CENTER_CENTER,
+                                    "×",
+                                    egui::FontId::proportional(18.0),
+                                    color,
+                                );
+                            }
+                            let response = ui.interact(
+                                rect,
+                                ui.id().with("modal_close_x"),
+                                egui::Sense::click(),
+                            );
+                            let clicked = response.clicked();
+                            response.clone().on_hover_text("Закрыть");
+                            if hovered {
+                                response.on_hover_cursor(egui::CursorIcon::PointingHand);
+                            }
+                            if clicked {
+                                close_clicked = true;
+                            }
                         });
-                    }
-                    let response =
-                        ui.interact(rect, ui.id().with("modal_close_x"), egui::Sense::click());
-                    let clicked = response.clicked();
-                    response.clone().on_hover_text("Закрыть");
-                    if hovered {
-                        response.on_hover_cursor(egui::CursorIcon::PointingHand);
-                    }
-                    if clicked {
-                        close_clicked = true;
-                    }
+                    });
                 });
-            });
-            ui.add_space(6.0);
+            ui.add_space(10.0);
         }
+        let used = (ui.cursor().min.y - content_top).max(0.0);
+        let body_height = (content.y - used).max(80.0);
+        let body_width = (content.x - 28.0).max(80.0);
         let result = ui.vertical_centered(|ui| {
-            ui.add_space(top_pad);
-            ui.set_max_width(content.x - 24.0);
-            add_contents(ui)
+            ui.allocate_ui_with_layout(
+                egui::vec2(body_width, body_height),
+                egui::Layout::top_down(egui::Align::Center),
+                |ui| add_contents(ui),
+            )
         });
-        let used_size = result.response.rect.size();
-        ctx.data_mut(|data| {
-            data.insert_temp(used_id, used_size);
-        });
-        result.inner
+        result.inner.inner
     });
     if close_clicked {
         if let Some(flag) = open {
             *flag = false;
-        }
-    }
-    if let Some(inner) = &response {
-        let actual = inner.response.rect.size();
-        let delta = target - actual;
-        if delta.x.abs() > 0.5 || delta.y.abs() > 0.5 {
-            ctx.data_mut(|data| {
-                data.insert_temp(size_id, content + delta);
-            });
-            ctx.request_repaint();
         }
     }
     response.and_then(|inner| inner.inner)

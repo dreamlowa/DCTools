@@ -299,6 +299,7 @@ fn svg_source(name: &str) -> Option<&'static str> {
         "tag" => include_str!("../../../../ui/assets/lucide/tag.svg"),
         "trash" => include_str!("../../../../ui/assets/lucide/trash.svg"),
         "upload" => include_str!("../../../../ui/assets/lucide/upload.svg"),
+        "x" => include_str!("../../../../ui/assets/lucide/x.svg"),
         "zap" => include_str!("../../../../ui/assets/lucide/zap.svg"),
         _ => return None,
     })
@@ -333,6 +334,12 @@ pub fn logo(size: f32) -> egui::Image<'static> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn close_icon_is_registered() {
+        assert!(svg_source("x").is_some());
+        assert!(icon("x", egui::Color32::WHITE, 14.0).is_some());
+    }
 
     #[test]
     fn applies_style_to_both_theme_slots() {
