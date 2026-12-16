@@ -2250,14 +2250,23 @@ impl eframe::App for DctoolsApp {
                         for skin in Skin::ALL {
                             let active = self.skin == skin;
                             let label = skin.title();
-                            let clicked = if let Some(icon) =
-                                theme::icon(skin.icon(), palette.text, 15.0)
-                            {
-                                ui.add(egui::Button::image_and_text(icon, label).selected(active))
+                            let corner = egui::CornerRadius::same(8);
+                            let clicked =
+                                if let Some(icon) = theme::icon(skin.icon(), palette.text, 15.0) {
+                                    ui.add(
+                                        egui::Button::image_and_text(icon, label)
+                                            .selected(active)
+                                            .corner_radius(corner),
+                                    )
                                     .clicked()
-                            } else {
-                                ui.selectable_label(active, label).clicked()
-                            };
+                                } else {
+                                    ui.add(
+                                        egui::Button::new(label)
+                                            .selected(active)
+                                            .corner_radius(corner),
+                                    )
+                                    .clicked()
+                                };
                             if clicked {
                                 action = Some(MenuAction::SetSkin(skin));
                                 ui.close_menu();
@@ -2265,21 +2274,27 @@ impl eframe::App for DctoolsApp {
                         }
                         ui.separator();
                         let auto_icon = theme::icon("clock", palette.text, 15.0);
+                        let corner = egui::CornerRadius::same(8);
                         let auto_clicked = if let Some(icon) = auto_icon {
                             ui.add(
                                 egui::Button::image_and_text(icon, "Авто-тема")
-                                    .selected(self.auto_theme),
+                                    .selected(self.auto_theme)
+                                    .corner_radius(corner),
                             )
                             .on_hover_text(
                                 "Авто-тема (по времени суток): ночью — тёмная, днём — светлая",
                             )
                             .clicked()
                         } else {
-                            ui.selectable_label(self.auto_theme, "Авто-тема")
-                                .on_hover_text(
-                                    "Авто-тема (по времени суток): ночью — тёмная, днём — светлая",
-                                )
-                                .clicked()
+                            ui.add(
+                                egui::Button::new("Авто-тема")
+                                    .selected(self.auto_theme)
+                                    .corner_radius(corner),
+                            )
+                            .on_hover_text(
+                                "Авто-тема (по времени суток): ночью — тёмная, днём — светлая",
+                            )
+                            .clicked()
                         };
                         if auto_clicked {
                             action = Some(MenuAction::ToggleAutoTheme);

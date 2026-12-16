@@ -33,7 +33,7 @@ pub fn modal_logical_size(ctx: &egui::Context) -> egui::Vec2 {
 fn modal_content_size(ctx: &egui::Context, title: &str, has_title_bar: bool) -> egui::Vec2 {
     let target = modal_logical_size(ctx);
     let style = ctx.style();
-    let frame = egui::Frame::window(&style);
+    let frame = modal_frame(ctx, has_title_bar);
     let inner_margin = frame.inner_margin.sum();
     let total_margin = frame.total_margin().sum();
     let chrome_y = if has_title_bar {
@@ -48,6 +48,17 @@ fn modal_content_size(ctx: &egui::Context, title: &str, has_title_bar: bool) -> 
     };
     let chrome = egui::vec2(total_margin.x, chrome_y);
     (target - chrome).max(egui::vec2(120.0, 80.0))
+}
+
+/// Рамка окна модалки: у окон со своим заголовком нет внешнего отступа, чтобы
+/// цветная шапка и разделительная линия шли от края до края.
+fn modal_frame(ctx: &egui::Context, has_title_bar: bool) -> egui::Frame {
+    let frame = egui::Frame::window(&ctx.style());
+    if has_title_bar {
+        frame
+    } else {
+        frame.inner_margin(egui::Margin::same(0))
+    }
 }
 
 /// Единая модалка проекта: 570×427 физ. px, по центру, фиксированный размер.
@@ -75,6 +86,7 @@ pub fn show_modal<R>(
         .collapsible(false)
         .resizable(false)
         .fixed_size(target)
+        .frame(modal_frame(ctx, has_title_bar))
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]);
     if let Some(flag) = open.as_deref_mut() {
         window = window.open(flag);
@@ -89,66 +101,36 @@ pub fn show_modal<R>(
         let content_top = ui.cursor().min.y;
         if has_open {
             let header_fill = ui.visuals().faint_bg_color;
-            let header_stroke = ui.visuals().window_stroke.color;
-            egui::Frame::new()
+            let header_line = ui.visuals().window_stroke.color;
+            let window_radius = ui.visuals().window_corner_radius;
+            let top_radius = egui::CornerRadius {
+                nw: window_radius.nw.saturating_sub(1),
+                ne: window_radius.ne.saturating_sub(1),
+                sw: 0,
+                se: 0,
+            };
+            let header = egui::Frame::new()
                 .fill(header_fill)
-                .stroke(egui::Stroke::new(1.0_f32, header_stroke))
-                .corner_radius(egui::CornerRadius::same(10))
-                .inner_margin(egui::Margin::symmetric(14, 10))
+                .corner_radius(top_radius)
+                .inner_margin(egui::Margin::symmetric(16, 8))
                 .show(ui, |ui| {
                     let inner_width = ui.available_width();
                     ui.set_min_width(inner_width);
                     ui.horizontal(|ui| {
-                        ui.add_space(2.0);
                         ui.label(egui::RichText::new(title).strong().size(15.0));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let x_size = egui::vec2(28.0, 26.0);
-                            let (rect, _) = ui.allocate_exact_size(x_size, egui::Sense::click());
-                            let hovered = ui.rect_contains_pointer(rect);
-                            let p = ui.visuals();
-                            if hovered {
-                                ui.painter().rect_filled(
-                                    rect,
-                                    egui::CornerRadius::same(7),
-                                    p.widgets.hovered.weak_bg_fill,
-                                );
-                            }
-                            let color = if hovered {
-                                egui::Color32::from_rgb(0xef, 0x44, 0x44)
-                            } else {
-                                p.text_color()
-                            };
-                            if let Some(image) = crate::theme::icon("x", color, 16.0) {
-                                ui.allocate_new_ui(egui::UiBuilder::new().max_rect(rect), |ui| {
-                                    ui.centered_and_justified(|ui| {
-                                        ui.add(image);
-                                    });
-                                });
-                            } else {
-                                ui.painter().text(
-                                    rect.center(),
-                                    egui::Align2::CENTER_CENTER,
-                                    "×",
-                                    egui::FontId::proportional(18.0),
-                                    color,
-                                );
-                            }
-                            let response = ui.interact(
-                                rect,
-                                ui.id().with("modal_close_x"),
-                                egui::Sense::click(),
-                            );
-                            let clicked = response.clicked();
-                            response.clone().on_hover_text("Закрыть");
-                            if hovered {
-                                response.on_hover_cursor(egui::CursorIcon::PointingHand);
-                            }
-                            if clicked {
+                            if close_x_button(ui) {
                                 close_clicked = true;
                             }
                         });
                     });
                 });
+            let header_rect = header.response.rect;
+            ui.painter().hline(
+                header_rect.x_range(),
+                header_rect.max.y,
+                egui::Stroke::new(1.0_f32, header_line),
+            );
             ui.add_space(10.0);
         }
         let used = (ui.cursor().min.y - content_top).max(0.0);
@@ -169,6 +151,50 @@ pub fn show_modal<R>(
         }
     }
     response.and_then(|inner| inner.inner)
+}
+
+/// Крестик закрытия в едином стиле: без красной иконки, при наведении —
+/// закруглённая рамка с акцентным цветом, как у обычных кнопок окна.
+fn close_x_button(ui: &mut egui::Ui) -> bool {
+    let size = egui::vec2(26.0, 26.0);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    let hovered = response.hovered() || response.is_pointer_button_down_on();
+    let visuals = ui.style().interact(&response);
+    if hovered {
+        ui.painter().rect(
+            rect,
+            egui::CornerRadius::same(7),
+            visuals.weak_bg_fill,
+            visuals.bg_stroke,
+            egui::StrokeKind::Inside,
+        );
+    }
+    let color = if hovered {
+        visuals.bg_stroke.color
+    } else {
+        ui.visuals().text_color()
+    };
+    if let Some(image) = crate::theme::icon("x", color, 15.0) {
+        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(rect), |ui| {
+            ui.centered_and_justified(|ui| {
+                ui.add(image);
+            });
+        });
+    } else {
+        ui.painter().text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            "×",
+            egui::FontId::proportional(17.0),
+            color,
+        );
+    }
+    let clicked = response.clicked();
+    let response = response.on_hover_text("Закрыть");
+    if hovered {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    }
+    clicked
 }
 
 /// Флаги паузы и отмены, общие для фоновой задачи и окна прогресса.
@@ -465,38 +491,7 @@ impl ProgressModal {
         // Крестик закрытия в правом верхнем углу: во время операции — отмена,
         // после завершения — закрыть окно.
         ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
-            let x_size = egui::vec2(26.0, 26.0);
-            let (rect, _) = ui.allocate_exact_size(x_size, egui::Sense::click());
-            let hovered = ui.rect_contains_pointer(rect);
-            if hovered {
-                ui.painter()
-                    .rect_filled(rect, egui::CornerRadius::same(7), palette.card_alt);
-            }
-            if let Some(image) = crate::theme::icon(
-                "x",
-                if hovered {
-                    palette.danger
-                } else {
-                    palette.muted
-                },
-                14.0,
-            ) {
-                ui.allocate_new_ui(egui::UiBuilder::new().max_rect(rect), |ui| {
-                    ui.centered_and_justified(|ui| {
-                        ui.add(image);
-                    });
-                });
-            }
-            let response =
-                ui.interact(rect, ui.id().with("progress_close_x"), egui::Sense::click());
-            let clicked = response.clicked();
-            response.clone().on_hover_text("Закрыть");
-            if hovered {
-                response
-                    .clone()
-                    .on_hover_cursor(egui::CursorIcon::PointingHand);
-            }
-            if clicked {
+            if close_x_button(ui) {
                 if self.finished {
                     self.visible = false;
                     self.close_requested = true;
