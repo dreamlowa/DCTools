@@ -18,6 +18,7 @@ updater_helper.spec
 signing/
 feedback_token.txt
 feedback_user_id.txt
+inbox/
 .multitool/
 design_variants.html
 
@@ -28,5 +29,5 @@ _backup/
 rust/target/
 target/
 
-# pdfium (скачивается локально)
+# pdfium (пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ)
 rust/vendor/pdfium/

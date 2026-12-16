@@ -24,6 +24,8 @@
 | `scanner_diag.py` | Диагностика сканера |
 | `feedback.py` | Отправка отчётов в MAX / на сервер отчётности (чистая логика, без Tk) |
 | `feedback_server/` | Сервер отчётности: принимает отчёт, пересылает в MAX (токен MAX хранится на сервере). Запуск: `MAX_TOKEN=... MAX_USER_ID=... FEEDBACK_KEY=... python server.py` |
+| `max_bridge.py`, `tools/max_poller.py`, `tools/max_reply.py`, `tools/max_deliver.py`, `tools/max_commands.py` | Приём заданий из MAX: поллер long-polling пишет сообщения владельца в `inbox/max-tasks.md` (в git не идёт), команды меню бота /task /status /help регистрирует `max_commands.py`, ответ в MAX — `python tools\max_reply.py "текст"`, доставка в MultiTool — `max_deliver.py` |
+| `rust_release.py` | Ссылка на установщик Rust-версии из `update-rust.json` |
 | `updater.py` / `updater_helper.py` | Самообновление через `update.json` на GitHub |
 | `version.py` / `version_info.txt` | Единый источник версии `APP_VERSION` |
 | `build_exe.ps1` | Сборка EXE (PyInstaller); подписывает `DCTools.exe` и `updater_helper.exe`, встроенный смоук-тест обновления; поддерживает `-FeedbackTokenFile`/`-FeedbackIdFile` для встраивания токена MAX и ID получателя |
@@ -41,6 +43,21 @@
 - Rust-часть: `cargo test --manifest-path rust\Cargo.toml`, стиль —
   `cargo fmt --manifest-path rust\Cargo.toml --all`; CI гоняет fmt/clippy/test.
 - Каждое сообщение пользователя фиксируется в `docs/chat-history.md`.
+- Задания из MAX пишутся в `inbox/max-tasks.md` (поллер `tools\max_poller.py`,
+  запускается при входе в систему) и дублируются в чат MultiTool через
+  UI-автоматизацию `tools\max_deliver.py`. Вложения (скриншоты, файлы)
+  скачиваются в `inbox/files/` и указываются в тексте задания. В начале сессии
+  проверять `inbox/max-tasks.md`: задания со статусом «новое» выполнить, ответ
+  отправить в MAX командой `python tools\max_reply.py "текст"` (или `--file`),
+  статус поменять на «выполнено».
+- Файлы MAX-моста (`max_bridge.py`, `tools\max_*.py`, `rust_release.py`) есть
+  во всех рабочих ветках (`main`, `rust`); при переносах/слияниях их не удалять.
+  Рабочая копия по умолчанию — `rust` (см. `BRANCHES.md`).
+- Проверочные команды для MultiTool (fmt/clippy/test) завершать явным кодом
+  возврата: после каждого `cargo ...` сохранять `$LASTEXITCODE` и в конце
+  `if (...) { exit 1 } else { exit 0 }`. Иначе Windows PowerShell 5.1 при
+  `2>&1 | Select-String` со stderr cargo выдаёт код 1, и MultiTool ставит
+  ходу статус «Проверка не пройдена».
 - Запуск: `python main.py`. Тесты: `python -m unittest discover -s tests -v`.
 - На приветствие пользователя («привет») — обязательный чек-ин: просмотреть
   память/AGENTS.md на незавершённые задачи, сделать `git fetch` + `git status`,
