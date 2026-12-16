@@ -46,6 +46,30 @@ impl Available {
             self.version.clone()
         }
     }
+
+    /// Ключ пропуска версии: релиз — по версии, тестовая сборка — по версии и build.
+    #[must_use]
+    pub(crate) fn skip_key(&self) -> String {
+        if self.is_binary() {
+            format!("binary:{}:{}", self.version, self.build.trim())
+        } else {
+            format!("release:{}", self.version)
+        }
+    }
+}
+
+/// Выбирает доступное обновление (релиз приоритетнее) с учётом пропуска.
+pub(crate) fn offered_update(
+    result: &CheckResult,
+    skipped_update: Option<&str>,
+) -> Option<Available> {
+    let candidate = result.release.clone().or_else(|| result.binary.clone())?;
+    let key = candidate.skip_key();
+    if skipped_update == Some(key.as_str()) {
+        None
+    } else {
+        Some(candidate)
+    }
 }
 
 /// Итог проверки: релизное обновление, бинарная сборка и заметки версии.
@@ -304,6 +328,55 @@ pub(crate) fn file_name(url: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn skip_key_depends_on_channel_and_build() {
+        let release = Available {
+            version: "2.0.8".to_string(),
+            url: "u".to_string(),
+            notes: String::new(),
+            kind: "release".to_string(),
+            build: String::new(),
+        };
+        let binary = Available {
+            version: "2.0.7".to_string(),
+            url: "u".to_string(),
+            notes: String::new(),
+            kind: "binary".to_string(),
+            build: "20261216-161119".to_string(),
+        };
+        assert_eq!(release.skip_key(), "release:2.0.8");
+        assert_eq!(binary.skip_key(), "binary:2.0.7:20261216-161119");
+    }
+
+    #[test]
+    fn skipped_update_is_hidden_until_new_version_or_build() {
+        let binary = Available {
+            version: "2.0.7".to_string(),
+            url: "u".to_string(),
+            notes: String::new(),
+            kind: "binary".to_string(),
+            build: "20261216-161119".to_string(),
+        };
+        let result = CheckResult {
+            release: None,
+            binary: Some(binary.clone()),
+            latest_notes: String::new(),
+        };
+        assert_eq!(offered_update(&result, None), Some(binary.clone()));
+        let skipped = binary.skip_key();
+        assert_eq!(offered_update(&result, Some(&skipped)), None);
+        let newer = Available {
+            build: "20261216-170000".to_string(),
+            ..binary
+        };
+        let newer_result = CheckResult {
+            release: None,
+            binary: Some(newer.clone()),
+            latest_notes: String::new(),
+        };
+        assert_eq!(offered_update(&newer_result, Some(&skipped)), Some(newer));
+    }
 
     #[test]
     fn binary_build_is_newer_by_version_or_build_id() {

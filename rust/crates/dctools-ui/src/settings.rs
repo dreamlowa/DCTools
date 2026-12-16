@@ -19,6 +19,8 @@ pub struct Settings {
     pub auto_theme: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recent_files: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skipped_update: Option<String>,
 }
 
 /// Значения, которые берём из общего конфига Python-версии.
@@ -148,6 +150,7 @@ mod tests {
             skin: Some("aurora".to_string()),
             auto_theme: true,
             recent_files: vec![r"C:\Users\me\Downloads\codes.csv".to_string()],
+            skipped_update: Some("binary:2.0.7:20261216-161119".to_string()),
         };
         settings.save(&path).expect("сохранение");
         assert_eq!(Settings::load(&path), settings);
@@ -214,6 +217,7 @@ mod tests {
             skin: None,
             auto_theme: false,
             recent_files: Vec::new(),
+            skipped_update: None,
         }
         .save(&rust)
         .expect("файл");

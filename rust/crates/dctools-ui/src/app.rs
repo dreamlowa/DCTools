@@ -352,6 +352,7 @@ impl Default for UpdatesState {
 /// Действия из окна обновления.
 enum UpdateAction {
     Download { install: bool, binary: bool },
+    Skip,
     Recheck,
     OpenFolder(PathBuf),
 }
@@ -451,6 +452,7 @@ pub struct DctoolsApp {
     scanner_diag_text: Option<String>,
     watch: WatchState,
     recent_files: Vec<String>,
+    skipped_update: Option<String>,
     show_source_files: bool,
     progress: Option<ProgressModal>,
     load_job: Option<Receiver<LoadMessage>>,
@@ -521,6 +523,7 @@ impl DctoolsApp {
             scanner_diag_text: None,
             watch: WatchState::default(),
             recent_files: saved.recent_files,
+            skipped_update: saved.skipped_update,
             show_source_files: false,
             progress: None,
             load_job: None,
@@ -541,6 +544,7 @@ impl DctoolsApp {
             skin: Some(self.skin.key().to_string()),
             auto_theme: self.auto_theme,
             recent_files: self.recent_files.clone(),
+            skipped_update: self.skipped_update.clone(),
         }
     }
 
@@ -2299,7 +2303,7 @@ impl eframe::App for DctoolsApp {
                             action = Some(MenuAction::CheckUpdates);
                             ui.close_menu();
                         }
-                        if menu_item(ui, "download", "Скачать установщик…").clicked()
+                        if menu_item(ui, "download", "Скачать обновление вручную…").clicked()
                         {
                             action = Some(MenuAction::DownloadInstaller);
                             ui.close_menu();
@@ -2871,13 +2875,16 @@ impl DctoolsApp {
             Message::Checked(Ok(result)) => {
                 let result = *result;
                 self.updates.latest_notes = result.latest_notes.clone();
-                if let Some(available) = result.release.or(result.binary) {
+                if let Some(available) =
+                    crate::update::offered_update(&result, self.skipped_update.as_deref())
+                {
                     self.updates.phase = UpdatePhase::Available(Box::new(available.clone()));
                     if self.updates.want_installer {
                         self.updates.want_installer = false;
                         self.start_update_download(&available.url, false, available.is_binary());
                     }
                 } else {
+                    self.updates.want_installer = false;
                     self.updates.phase = UpdatePhase::UpToDate;
                 }
             }
@@ -3016,7 +3023,7 @@ impl DctoolsApp {
                             ui.label(
                                 egui::RichText::new(if binary {
                                     format!(
-                                        "Доступна бинарная версия {}.",
+                                        "Доступна тестовая сборка {}.",
                                         available.display_version()
                                     )
                                 } else {
@@ -3025,15 +3032,17 @@ impl DctoolsApp {
                                 .strong()
                                 .size(15.0),
                             );
-                            if binary {
-                                ui.label(
-                                    egui::RichText::new("Бинарная сборка · не релиз")
-                                        .small()
-                                        .color(palette.accent),
-                                );
-                            }
+                            ui.label(
+                                egui::RichText::new(if binary {
+                                    "Тестовая сборка · не релиз"
+                                } else {
+                                    "Релиз"
+                                })
+                                .small()
+                                .color(palette.accent),
+                            );
                             ui.add_space(8.0);
-                            let notes_max = (ui.available_height() - 88.0).max(90.0);
+                            let notes_max = (ui.available_height() - 70.0).max(90.0);
                             draw_update_notes(
                                 ui,
                                 palette,
@@ -3041,34 +3050,17 @@ impl DctoolsApp {
                                 "update_notes_available",
                                 notes_max,
                             );
-                            let gap = (ui.available_height() - 60.0).max(6.0);
+                            let gap = (ui.available_height() - 34.0).max(6.0);
                             ui.add_space(gap);
-                            ui.vertical(|ui| {
-                                if ui
-                                    .button(if binary {
-                                        "Скачать и заменить бинарник"
-                                    } else {
-                                        "Скачать и установить"
-                                    })
-                                    .clicked()
-                                {
+                            ui.horizontal(|ui| {
+                                if ui.button("Обновить").clicked() {
                                     action = Some(UpdateAction::Download {
                                         install: true,
                                         binary,
                                     });
                                 }
-                                if ui
-                                    .button(if binary {
-                                        "Скачать бинарник в «Загрузки»"
-                                    } else {
-                                        "Скачать установщик в «Загрузки»"
-                                    })
-                                    .clicked()
-                                {
-                                    action = Some(UpdateAction::Download {
-                                        install: false,
-                                        binary,
-                                    });
+                                if ui.button("Пропустить эту версию").clicked() {
+                                    action = Some(UpdateAction::Skip);
                                 }
                             });
                         }
@@ -3077,7 +3069,7 @@ impl DctoolsApp {
                             let label = if crate::BUILD_ID.is_empty() {
                                 format!("Установлена последняя версия: {version}.")
                             } else {
-                                format!("Установлена последняя бинарная версия: {version}.")
+                                format!("Установлена последняя тестовая сборка: {version}.")
                             };
                             ui.label(egui::RichText::new(label).strong().size(15.0));
                             ui.add_space(8.0);
@@ -3106,10 +3098,10 @@ impl DctoolsApp {
                             } else {
                                 0.0
                             };
-                            ui.label(if *binary {
-                                "Скачиваю бинарник…"
-                            } else if *install {
+                            ui.label(if *install {
                                 "Скачиваю обновление…"
+                            } else if *binary {
+                                "Скачиваю тестовую сборку…"
                             } else {
                                 "Скачиваю установщик…"
                             });
@@ -3134,7 +3126,7 @@ impl DctoolsApp {
                             });
                             if *binary {
                                 ui.label(
-                                    egui::RichText::new("Бинарная сборка · не релиз")
+                                    egui::RichText::new("Тестовая сборка · не релиз")
                                         .small()
                                         .color(palette.accent),
                                 );
@@ -3172,6 +3164,17 @@ impl DctoolsApp {
                 if let UpdatePhase::Available(available) = &self.updates.phase {
                     let url = available.url.clone();
                     self.start_update_download(&url, install, binary);
+                }
+            }
+            Some(UpdateAction::Skip) => {
+                if let UpdatePhase::Available(available) = &self.updates.phase {
+                    let key = available.skip_key();
+                    let version = available.display_version();
+                    self.skipped_update = Some(key);
+                    let _ = self.current_settings().save(&settings_path());
+                    self.updates.phase = UpdatePhase::Idle;
+                    self.updates.open = false;
+                    self.set_status(format!("Версия {version} пропущена"), false);
                 }
             }
             Some(UpdateAction::Recheck) => self.start_update_check(),
@@ -6125,22 +6128,22 @@ mod tests {
                                 body_size,
                                 egui::Layout::top_down(egui::Align::Min),
                                 |ui| {
-                                    ui.label("Доступна бинарная версия 2.0.7-binary.test.");
-                                    ui.label("Бинарная сборка · не релиз");
+                                    ui.label("Доступна тестовая сборка 2.0.7-binary.test.");
+                                    ui.label("Тестовая сборка · не релиз");
                                     ui.add_space(8.0);
-                                    let notes_max = (ui.available_height() - 88.0).max(90.0);
+                                    let notes_max = (ui.available_height() - 70.0).max(90.0);
                                     draw_update_notes(
                                         ui,
                                         &palette,
-                                        "1. Крестик закрытия теперь виден во всех модальных окнах; шапка модалки выделена цветом, заголовок с отступами.\n2. В «Обновлении» список «Что нового» стал крупнее, выше и пронумерован; кнопки перенесены вниз без пустого пространства.\n3. Предупреждение о размере показывается только для полного DataMatrix (AI 92) на этикетке меньше 20×20 мм; алерты скрываются по таймауту и при действиях.\n4. Бинарные сборки обновляются через приложение без установщика и релиза; версия помечается как binary.\n5. После обновления приложение перезапускается автоматически.",
+                                        "1. Крестик закрытия теперь виден во всех модальных окнах; шапка модалки выделена цветом, заголовок с отступами.\n2. В «Обновлении» список «Что нового» стал крупнее, выше и пронумерован; кнопки перенесены вниз без пустого пространства.\n3. Предупреждение о размере показывается только для полного DataMatrix (AI 92) на этикетке меньше 20×20 мм; алерты скрываются по таймауту и при действиях.\n4. Тестовые сборки обновляются через приложение без установщика и релиза; версия помечается как binary.\n5. После обновления приложение перезапускается автоматически.",
                                         "probe_notes",
                                         notes_max,
                                     );
-                                    let gap = (ui.available_height() - 60.0).max(6.0);
+                                    let gap = (ui.available_height() - 34.0).max(6.0);
                                     ui.add_space(gap);
-                                    ui.vertical(|ui| {
-                                        let _ = ui.button("Скачать и заменить бинарник");
-                                        let _ = ui.button("Скачать бинарник в «Загрузки»");
+                                    ui.horizontal(|ui| {
+                                        let _ = ui.button("Обновить");
+                                        let _ = ui.button("Пропустить эту версию");
                                     });
                                 },
                             )
