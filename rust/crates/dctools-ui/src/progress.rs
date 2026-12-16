@@ -254,6 +254,21 @@ pub enum ProgressUnit {
     Bytes,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FileEntryStatus {
+    Done,
+    Current,
+    Error,
+    Canceled,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct FileEntry {
+    file: String,
+    status: FileEntryStatus,
+    reason: Option<String>,
+}
+
 pub struct ProgressModal {
     pub title: String,
     pub operation: String,
@@ -265,6 +280,7 @@ pub struct ProgressModal {
     pub files_done: usize,
     pub files_total: usize,
     pub errors: Vec<OperationError>,
+    files: Vec<FileEntry>,
     pub current_file: String,
     pub summary: String,
     pub visible: bool,
@@ -300,6 +316,7 @@ impl ProgressModal {
             files_done: 0,
             files_total: 0,
             errors: Vec::new(),
+            files: Vec::new(),
             current_file: String::new(),
             summary: String::new(),
             visible: true,
@@ -317,6 +334,46 @@ impl ProgressModal {
         }
     }
 
+    fn base_file_name(current: &str) -> &str {
+        current
+            .split(" — страница ")
+            .next()
+            .unwrap_or(current)
+            .trim()
+    }
+
+    fn mark_current_done(&mut self) {
+        if let Some(entry) = self.files.last_mut()
+            && entry.status == FileEntryStatus::Current
+        {
+            entry.status = FileEntryStatus::Done;
+        }
+    }
+
+    fn sync_file_entry(&mut self, current: &str) {
+        let base = Self::base_file_name(current);
+        if base.is_empty() {
+            self.mark_current_done();
+            return;
+        }
+        if let Some(last) = self.files.last_mut() {
+            if last.status == FileEntryStatus::Current {
+                if last.file == base {
+                    return;
+                }
+                last.status = FileEntryStatus::Done;
+            }
+            if last.file == base && last.status == FileEntryStatus::Done {
+                return;
+            }
+        }
+        self.files.push(FileEntry {
+            file: base.to_string(),
+            status: FileEntryStatus::Current,
+            reason: None,
+        });
+    }
+
     pub fn update_files(&mut self, done: usize, total: usize, current: impl Into<String>) {
         self.files_done = done;
         self.files_total = total;
@@ -324,7 +381,9 @@ impl ProgressModal {
             self.done = done as u64;
             self.total = total as u64;
         }
-        self.current_file = current.into();
+        let current = current.into();
+        self.current_file = current.clone();
+        self.sync_file_entry(&current);
     }
 
     pub fn update_bytes(&mut self, received: u64, total: u64) {
@@ -339,10 +398,23 @@ impl ProgressModal {
     }
 
     pub fn add_error(&mut self, file: impl Into<String>, reason: impl Into<String>) {
+        let file = file.into();
+        let reason = reason.into();
         self.errors.push(OperationError {
-            file: file.into(),
-            reason: reason.into(),
+            file: file.clone(),
+            reason: reason.clone(),
         });
+        let base = Self::base_file_name(&file).to_string();
+        if let Some(entry) = self.files.iter_mut().rev().find(|entry| entry.file == base) {
+            entry.status = FileEntryStatus::Error;
+            entry.reason = Some(reason);
+        } else {
+            self.files.push(FileEntry {
+                file: base,
+                status: FileEntryStatus::Error,
+                reason: Some(reason),
+            });
+        }
     }
 
     pub fn toggle_pause(&mut self) {
@@ -388,6 +460,15 @@ impl ProgressModal {
         self.paused_at = None;
         if self.total > 0 {
             self.done = self.done.min(self.total);
+        }
+        for entry in &mut self.files {
+            if entry.status == FileEntryStatus::Current {
+                entry.status = if canceled {
+                    FileEntryStatus::Canceled
+                } else {
+                    FileEntryStatus::Done
+                };
+            }
         }
     }
 
@@ -575,11 +656,14 @@ impl ProgressModal {
         });
 
         ui.add_space(2.0);
-        ui.add(
-            egui::ProgressBar::new(self.fraction())
-                .show_percentage()
-                .animate(!self.paused && !self.finished),
+        let percent = (self.fraction() * 100.0).round() as i32;
+        ui.label(
+            egui::RichText::new(format!("Выполнено: {percent}%"))
+                .small()
+                .strong(),
         );
+        ui.add_space(1.0);
+        draw_progress_bar(ui, self.fraction(), palette);
         if !self.summary.is_empty() {
             ui.add_space(1.0);
             let color = if self.canceled {
@@ -602,10 +686,18 @@ impl ProgressModal {
         }
 
         ui.add_space(2.0);
+        let done_files = self
+            .files
+            .iter()
+            .filter(|entry| entry.status == FileEntryStatus::Done)
+            .count();
         ui.label(
-            egui::RichText::new(format!("Файлы с ошибками ({}):", self.errors.len()))
-                .small()
-                .strong(),
+            egui::RichText::new(format!(
+                "Ход обработки файлов (готово {done_files}, ошибок {}):",
+                self.errors.len()
+            ))
+            .small()
+            .strong(),
         );
         egui::Frame::new()
             .fill(palette.card_alt)
@@ -615,32 +707,49 @@ impl ProgressModal {
             .show(ui, |ui| {
                 ui.set_min_height(90.0);
                 ui.set_max_height(90.0);
-                egui::ScrollArea::vertical()
-                    .id_salt("operation_progress_errors")
-                    .auto_shrink([false, false])
-                    .max_height(82.0)
-                    .show(ui, |ui| {
-                        if self.errors.is_empty() {
-                            ui.label(
-                                egui::RichText::new("Ошибок нет")
-                                    .small()
-                                    .color(palette.muted),
-                            );
-                        } else {
-                            for (index, error) in self.errors.iter().enumerate() {
-                                ui.label(
-                                    egui::RichText::new(format!(
-                                        "{}. {} — {}",
-                                        index + 1,
-                                        error.file,
-                                        error.reason
-                                    ))
-                                    .monospace()
-                                    .small(),
+                if self.files.is_empty() {
+                    ui.label(
+                        egui::RichText::new("Файлов пока нет")
+                            .small()
+                            .color(palette.muted),
+                    );
+                } else {
+                    let row_height = 18.0;
+                    let total_rows = self.files.len();
+                    egui::ScrollArea::vertical()
+                        .id_salt("operation_progress_files")
+                        .auto_shrink([false, false])
+                        .max_height(82.0)
+                        .stick_to_bottom(true)
+                        .show_rows(ui, row_height, total_rows, |ui, row_range| {
+                            ui.spacing_mut().item_spacing.y = 0.0;
+                            for index in row_range {
+                                let entry = &self.files[index];
+                                let (prefix, color, strong) = match entry.status {
+                                    FileEntryStatus::Done => ("Готово: ", palette.text, false),
+                                    FileEntryStatus::Current => ("Сейчас: ", palette.accent, true),
+                                    FileEntryStatus::Error => ("Ошибка: ", palette.danger, true),
+                                    FileEntryStatus::Canceled => {
+                                        ("Отменено: ", palette.muted, false)
+                                    }
+                                };
+                                let line = if let Some(reason) = &entry.reason {
+                                    format!("{prefix}{} — {reason}", entry.file)
+                                } else {
+                                    format!("{prefix}{}", entry.file)
+                                };
+                                let mut rich = egui::RichText::new(&line).small().color(color);
+                                if strong {
+                                    rich = rich.strong();
+                                }
+                                let response = ui.add_sized(
+                                    [ui.available_width(), row_height],
+                                    egui::Label::new(rich).truncate(),
                                 );
+                                response.on_hover_text(line);
                             }
-                        }
-                    });
+                        });
+                }
             });
 
         ui.add_space(4.0);
@@ -698,6 +807,115 @@ pub fn format_bytes(bytes: u64) -> String {
     }
 }
 
+/// Тёмно-зелёный градиент заполненной части шкалы загрузки.
+fn progress_gradient(palette: &Palette) -> (egui::Color32, egui::Color32) {
+    if palette.dark {
+        (
+            egui::Color32::from_rgb(0x2a, 0x5d, 0x43),
+            egui::Color32::from_rgb(0x3d, 0x7f, 0x5c),
+        )
+    } else {
+        (
+            egui::Color32::from_rgb(0x2f, 0x6e, 0x50),
+            egui::Color32::from_rgb(0x47, 0x91, 0x6c),
+        )
+    }
+}
+
+fn mix_color(a: egui::Color32, b: egui::Color32, t: f32) -> egui::Color32 {
+    let mix = |x: u8, y: u8| (f32::from(x) + (f32::from(y) - f32::from(x)) * t).round() as u8;
+    egui::Color32::from_rgba_unmultiplied(
+        mix(a.r(), b.r()),
+        mix(a.g(), b.g()),
+        mix(a.b(), b.b()),
+        mix(a.a(), b.a()),
+    )
+}
+
+fn paint_rounded_gradient(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    radius: f32,
+    start: egui::Color32,
+    end: egui::Color32,
+) {
+    if rect.width() <= 0.0 || rect.height() <= 0.0 {
+        return;
+    }
+    let radius = radius.min(rect.width() / 2.0).min(rect.height() / 2.0);
+    let segments = 6;
+    let corners = [
+        (
+            egui::pos2(rect.left() + radius, rect.top() + radius),
+            180.0_f32,
+        ),
+        (
+            egui::pos2(rect.right() - radius, rect.top() + radius),
+            270.0_f32,
+        ),
+        (
+            egui::pos2(rect.right() - radius, rect.bottom() - radius),
+            0.0_f32,
+        ),
+        (
+            egui::pos2(rect.left() + radius, rect.bottom() - radius),
+            90.0_f32,
+        ),
+    ];
+    let mut points = Vec::with_capacity(4 * (segments + 1));
+    for (center, start_angle) in corners {
+        for step in 0..=segments {
+            let angle = (start_angle + 90.0 * step as f32 / segments as f32).to_radians();
+            points.push(egui::pos2(
+                center.x + radius * angle.cos(),
+                center.y + radius * angle.sin(),
+            ));
+        }
+    }
+    let color_at = |x: f32| {
+        let t = ((x - rect.left()) / rect.width()).clamp(0.0, 1.0);
+        mix_color(start, end, t)
+    };
+    let mut mesh = egui::epaint::Mesh::default();
+    mesh.colored_vertex(rect.center(), mix_color(start, end, 0.5));
+    for point in &points {
+        mesh.colored_vertex(*point, color_at(point.x));
+    }
+    for index in 0..points.len() {
+        let next = (index + 1) % points.len();
+        mesh.add_triangle(0, index as u32 + 1, next as u32 + 1);
+    }
+    painter.add(egui::Shape::mesh(mesh));
+}
+
+fn draw_progress_bar(ui: &mut egui::Ui, progress: f32, palette: &Palette) {
+    let width = ui.available_size_before_wrap().x.max(96.0);
+    let height = ui.spacing().interact_size.y.max(18.0);
+    let (outer_rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
+    if !ui.is_rect_visible(outer_rect) {
+        return;
+    }
+    let radius = 8.0;
+    ui.painter().rect_filled(
+        outer_rect,
+        egui::CornerRadius::same(radius as u8),
+        palette.field,
+    );
+    let progress = progress.clamp(0.0, 1.0);
+    if progress <= 0.0 {
+        return;
+    }
+    let filled_width = (outer_rect.width() * progress)
+        .max(2.0)
+        .min(outer_rect.width());
+    let fill_rect = egui::Rect::from_min_size(
+        outer_rect.min,
+        egui::vec2(filled_width, outer_rect.height()),
+    );
+    let (start, end) = progress_gradient(palette);
+    paint_rounded_gradient(ui.painter(), fill_rect, radius, start, end);
+}
+
 /// Скорость в байтах в секунду.
 pub fn format_speed(bytes_per_second: f64) -> String {
     if !bytes_per_second.is_finite() || bytes_per_second <= 0.0 {
@@ -740,6 +958,42 @@ mod tests {
         assert_eq!(modal.errors.len(), 1);
         assert_eq!(modal.summary, "Готово: 1 из 4");
         assert_eq!(modal.remaining(), Some(Duration::ZERO));
+    }
+
+    #[test]
+    fn progress_modal_tracks_file_list_and_error_color() {
+        let mut modal = ProgressModal::start(
+            "Добавление файлов",
+            "Добавление",
+            ProgressUnit::Files,
+            2,
+            OperationControl::new(),
+        );
+        modal.update_files(0, 2, r"D:\in\a.csv");
+        modal.update_files(1, 2, r"D:\in\b.pdf");
+        modal.update_files(1, 2, r"D:\in\b.pdf — страница 2/5");
+        modal.add_error(r"D:\in\b.pdf", "повреждён");
+        assert_eq!(modal.files.len(), 2);
+        assert_eq!(modal.files[0].status, FileEntryStatus::Done);
+        assert_eq!(modal.files[1].status, FileEntryStatus::Error);
+        assert_eq!(modal.files[1].reason.as_deref(), Some("повреждён"));
+        modal.finish("Готово с ошибкой", false);
+        assert_eq!(modal.files[1].status, FileEntryStatus::Error);
+    }
+
+    #[test]
+    fn progress_fill_is_dark_green_gradient() {
+        for skin in crate::theme::Skin::ALL {
+            let palette = skin.palette();
+            let (start, end) = progress_gradient(&palette);
+            for color in [start, end] {
+                assert!(
+                    color.g() > color.r() && color.g() > color.b() && color.g() < 180,
+                    "цвет шкалы должен быть тёмно-зелёным: {color:?}"
+                );
+            }
+            assert_ne!(start, end);
+        }
     }
 
     #[test]

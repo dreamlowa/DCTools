@@ -2838,7 +2838,7 @@ impl DctoolsApp {
             0,
             control.clone(),
         );
-        modal.files_total = 1;
+        modal.update_files(0, 1, crate::update::file_name(url));
         self.progress = Some(modal);
         self.updates.open = false;
         self.updates.phase = UpdatePhase::Downloading {
@@ -2973,7 +2973,12 @@ impl DctoolsApp {
                                 format!("Не удалось запустить установщик: {err}")
                             };
                             if let Some(modal) = self.progress.as_mut() {
-                                modal.add_error(path.display().to_string(), message.clone());
+                                let label = if modal.current_file.is_empty() {
+                                    path.display().to_string()
+                                } else {
+                                    modal.current_file.clone()
+                                };
+                                modal.add_error(label, message.clone());
                             }
                             self.updates.phase = UpdatePhase::Error(message.clone());
                             self.updates.open = true;
@@ -3006,7 +3011,12 @@ impl DctoolsApp {
             }
             Message::Failed(err) => {
                 if let Some(modal) = self.progress.as_mut() {
-                    modal.add_error("Загрузка обновления", err.clone());
+                    let label = if modal.current_file.is_empty() {
+                        "Загрузка обновления".to_string()
+                    } else {
+                        modal.current_file.clone()
+                    };
+                    modal.add_error(label, err.clone());
                 }
                 self.updates.phase = UpdatePhase::Error(err.clone());
                 self.updates.open = true;
