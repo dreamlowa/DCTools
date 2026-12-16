@@ -13,6 +13,9 @@ use thiserror::Error;
 
 pub use pdfium_render::prelude::Pdfium;
 
+/// Максимальная сторона растра страницы: защищает от гигантских страниц и OOM.
+const MAX_RENDER_SIDE: i32 = 4096;
+
 #[derive(Debug, Error)]
 pub enum PdfCodesError {
     #[error("не удалось открыть pdfium: {0}")]
@@ -21,6 +24,8 @@ pub enum PdfCodesError {
     Pdf(String),
     #[error("не удалось отрисовать страницу {0}")]
     Render(usize),
+    #[error("операция отменена")]
+    Canceled,
 }
 
 /// Найденные на странице коды.
@@ -48,6 +53,15 @@ pub fn bind_pdfium(library: &Path) -> Result<&'static Pdfium, PdfCodesError> {
         .map_err(|err| PdfCodesError::Pdfium(err.clone()))
 }
 
+/// Ширина растра страницы для заданного DPI, ограниченная разумным максимумом.
+fn target_render_width(width_pt: f32, dpi: u32) -> i32 {
+    let dpi = u16::try_from(dpi).unwrap_or(300);
+    let width = ((width_pt.max(1.0) / 72.0) * f32::from(dpi))
+        .round()
+        .max(1.0) as i32;
+    width.min(MAX_RENDER_SIDE)
+}
+
 /// Распознаёт коды на всех страницах PDF.
 ///
 /// `dpi` — плотность рендера; 300 совпадает с настройками Python-версии.
@@ -56,26 +70,61 @@ pub fn decode_pdf_codes(
     path: &Path,
     dpi: u32,
 ) -> Result<Vec<PageCodes>, PdfCodesError> {
+    decode_pdf_codes_with_control(pdfium, path, dpi, || false, |_, _| {})
+}
+
+/// Распознаёт коды с проверкой отмены и уведомлением о начале каждой страницы.
+///
+/// `is_canceled` вызывается перед началом страницы и после рендера/распознавания,
+/// поэтому большие PDF можно прервать между страницами. `on_page` получает номер
+/// страницы (с 1) и общее количество страниц.
+pub fn decode_pdf_codes_with_control<C, P>(
+    pdfium: &Pdfium,
+    path: &Path,
+    dpi: u32,
+    is_canceled: C,
+    mut on_page: P,
+) -> Result<Vec<PageCodes>, PdfCodesError>
+where
+    C: Fn() -> bool,
+    P: FnMut(usize, usize),
+{
     let _guard = crate::PDFIUM_LOCK
         .lock()
         .unwrap_or_else(|err| err.into_inner());
+    if is_canceled() {
+        return Err(PdfCodesError::Canceled);
+    }
     let document = pdfium
         .load_pdf_from_file(path, None)
         .map_err(|err| PdfCodesError::Pdf(err.to_string()))?;
+    if is_canceled() {
+        return Err(PdfCodesError::Canceled);
+    }
 
-    let mut result = Vec::new();
-    for (index, page) in document.pages().iter().enumerate() {
+    let pages = document.pages();
+    let total_pages = pages.len() as usize;
+    let mut result = Vec::with_capacity(total_pages);
+    for (index, page) in pages.iter().enumerate() {
+        if is_canceled() {
+            return Err(PdfCodesError::Canceled);
+        }
+        on_page(index + 1, total_pages);
         let width_pt = page.width().value.max(1.0);
-        let target_width = ((width_pt / 72.0) * f32::from(u16::try_from(dpi).unwrap_or(300)))
-            .round()
-            .max(1.0) as i32;
-        let config = PdfRenderConfig::new().set_target_width(target_width);
+        let target_width = target_render_width(width_pt, dpi);
+        let config = PdfRenderConfig::new()
+            .set_target_width(target_width)
+            .set_maximum_width(MAX_RENDER_SIDE)
+            .set_maximum_height(MAX_RENDER_SIDE);
 
         let image = page
             .render_with_config(&config)
             .map_err(|_| PdfCodesError::Render(index + 1))?
             .as_image()
             .map_err(|_| PdfCodesError::Render(index + 1))?;
+        if is_canceled() {
+            return Err(PdfCodesError::Canceled);
+        }
 
         let mut codes: Vec<String> = Vec::new();
         if let Ok(found) = rxing::helpers::detect_multiple_in_image(image) {
@@ -88,11 +137,29 @@ pub fn decode_pdf_codes(
                 }
             }
         }
+        if is_canceled() {
+            return Err(PdfCodesError::Canceled);
+        }
 
         result.push(PageCodes {
             page: index + 1,
             codes,
         });
     }
+    if is_canceled() {
+        return Err(PdfCodesError::Canceled);
+    }
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn caps_render_width_for_huge_pages() {
+        assert_eq!(target_render_width(595.0, 300), 2479);
+        assert_eq!(target_render_width(1_000_000.0, 300), MAX_RENDER_SIDE);
+        assert_eq!(target_render_width(0.0, 300), 4);
+    }
 }

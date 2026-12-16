@@ -14,7 +14,9 @@ use dctools_labels::{
     CodePos, LabelItem, PageCode, SheetOptions, Zint, generate_codes_pdf, generate_sheet_pdf,
 };
 use dctools_pdf::merge::{MergeItem, merge_pdf_pages, pdf_page_count};
-use dctools_pdf::recognize::{bind_pdfium, decode_pdf_codes};
+use dctools_pdf::recognize::{
+    PdfCodesError, bind_pdfium, decode_pdf_codes, decode_pdf_codes_with_control,
+};
 use eframe::egui;
 
 use chrono::Datelike;
@@ -3277,14 +3279,43 @@ fn load_codes_worker(
             "pdf" => {
                 pdf_count += 1;
                 match pdfium {
-                    Some(pdfium) => match decode_pdf_codes(pdfium, path, 300) {
-                        Ok(pages) => {
-                            file_codes = pages.into_iter().flat_map(|page| page.codes).collect();
+                    Some(pdfium) => {
+                        let page_control = control.clone();
+                        let result = decode_pdf_codes_with_control(
+                            pdfium,
+                            path,
+                            300,
+                            || !page_control.wait_if_paused(),
+                            |page_no, page_total| {
+                                let completed_pages = page_no.saturating_sub(1) as u64;
+                                let pages_total = page_total.max(1) as u64;
+                                let partial =
+                                    file_size.saturating_mul(completed_pages) / pages_total;
+                                let current = if page_total > 0 {
+                                    format!("{display} — страница {page_no}/{page_total}")
+                                } else {
+                                    display.clone()
+                                };
+                                let _ = sender.send(LoadMessage::Progress {
+                                    done: processed,
+                                    total,
+                                    current,
+                                    bytes_done: bytes_done.saturating_add(partial.min(file_size)),
+                                    bytes_total,
+                                });
+                            },
+                        );
+                        match result {
+                            Ok(pages) => {
+                                file_codes =
+                                    pages.into_iter().flat_map(|page| page.codes).collect();
+                            }
+                            Err(PdfCodesError::Canceled) => {}
+                            Err(err) => {
+                                file_error = Some(format!("не удалось прочитать PDF: {err}"));
+                            }
                         }
-                        Err(err) => {
-                            file_error = Some(format!("не удалось прочитать PDF: {err}"));
-                        }
-                    },
+                    }
                     None => {
                         file_error =
                             Some("не найден pdfium.dll или не удалось его загрузить".to_string());
@@ -3318,6 +3349,23 @@ fn load_codes_worker(
             }
         }
 
+        if control.is_canceled() {
+            let _ = sender.send(LoadMessage::Finished(LoadResult {
+                canceled: true,
+                codes: Vec::new(),
+                paths,
+                folder_hint,
+                skipped,
+                csv_count,
+                pdf_count,
+                img_count,
+                with_codes,
+                processed_files: processed,
+                failed_files: failed,
+                total_files: total,
+            }));
+            return;
+        }
         if let Some(reason) = file_error {
             failed += 1;
             let _ = sender.send(LoadMessage::Error {

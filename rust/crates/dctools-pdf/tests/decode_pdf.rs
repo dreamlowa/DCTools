@@ -6,7 +6,9 @@
 
 use std::path::{Path, PathBuf};
 
-use dctools_pdf::recognize::{bind_pdfium, decode_pdf_codes};
+use dctools_pdf::recognize::{
+    PdfCodesError, bind_pdfium, decode_pdf_codes, decode_pdf_codes_with_control,
+};
 
 fn fixture_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
@@ -59,4 +61,55 @@ fn decodes_datamatrix_codes_from_pdf() {
         "010460708953534521Zc9Rt7mNs2B4".to_string(),
     ];
     assert_eq!(all, expected);
+}
+
+#[test]
+fn reports_page_progress_and_honors_cancellation() {
+    let Some(library) = pdfium_library() else {
+        eprintln!(
+            "pdfium.dll не найден; тест пропущен (DCTOOLS_PDFIUM или rust/vendor/pdfium/bin)"
+        );
+        return;
+    };
+    let pdfium = bind_pdfium(&library).expect("pdfium должен подключаться");
+    let fixture = fixture_dir().join("sample-3-codes.pdf");
+    assert!(
+        fixture.exists(),
+        "фикстура должна существовать: {fixture:?}"
+    );
+
+    let mut seen = Vec::new();
+    let pages = decode_pdf_codes_with_control(
+        pdfium,
+        &fixture,
+        300,
+        || false,
+        |page, total| seen.push((page, total)),
+    )
+    .expect("PDF читается");
+    assert!(!pages.is_empty());
+    assert_eq!(seen.first(), Some(&(1, pages.len())));
+    assert_eq!(seen.last(), Some(&(pages.len(), pages.len())));
+
+    let canceled = std::cell::Cell::new(false);
+    let mut started = Vec::new();
+    let error = decode_pdf_codes_with_control(
+        pdfium,
+        &fixture,
+        300,
+        || canceled.get(),
+        |page, total| {
+            started.push((page, total));
+            if page == 1 {
+                canceled.set(true);
+            }
+        },
+    )
+    .expect_err("после отмены распознавание должно прерваться");
+    assert!(matches!(error, PdfCodesError::Canceled));
+    assert_eq!(
+        started.len(),
+        1,
+        "после отмены страницы не должны начинаться"
+    );
 }
