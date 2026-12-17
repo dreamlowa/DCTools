@@ -601,3 +601,22 @@ raw-манифест отвечает 200, EXE запускается с заг�
 `2.0.8-binary.20261217-113056` (ветка `rust-binary`, коммит `6acc538`),
 raw-манифест отвечает 200, EXE запускается с заголовком
 `DC Tools 2.0.8-binary.20261217-113056 · Rust · ветка rust`.
+
+## 2026-12-17 — Иконки вкладок и заглушка DataMatrix в предпросмотре
+Запросы пользователя: заменить иконки вкладок — «Этикетки DataMatrix» на
+`mdi:data-matrix-scan`, «Быстрый DataMatrix» на `libre-gui-datamatrix`,
+«Этикетка» на `barcode`; в предпросмотре этикетки заменить кривую заглушку
+DataMatrix на `mdi:data-matrix-edit`, занимающую ту же адаптивную область,
+что и реальный код. Сделано: добавлены и подключены SVG `data-matrix-scan`,
+`libre-datamatrix`, `data-matrix-edit`, `qr-code`; обновлены оба списка
+вкладок (меню «Инструменты» и навигация). В `label_preview` геометрия
+квадрата DataMatrix вынесена в `label_preview_dm_rect`; заглушка рисуется
+иконкой `data-matrix-edit` в том же `dm_rect` и масштабируется от размера
+этикетки и положения кода (по центру / слева / справа). Добавлены тесты
+`edit_icon_is_registered` и `label_placeholder_uses_same_dm_rect_as_real_code`.
+Проверки: `cargo fmt`, `cargo clippy` чисто, тесты `dctools-ui` 43/43.
+Опубликованы тестовые сборки `2.0.8-binary.20261217-123804` (иконки вкладок)
+и `2.0.8-binary.20261217-125404` (заглушка DataMatrix + иконки вкладок);
+ветка `rust-binary`, коммит `ad23f09`, raw-манифест отвечает 200, EXE
+запускается с заголовком `DC Tools 2.0.8-binary.20261217-125404 · Rust ·
+ветка rust`.

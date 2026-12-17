@@ -280,6 +280,12 @@ fn svg_source(name: &str) -> Option<&'static str> {
         }
         "contrast" => include_str!("../../../../ui/assets/lucide/contrast.svg"),
         "clock" => include_str!("../../../../ui/assets/lucide/clock.svg"),
+        "data-matrix-edit" => {
+            include_str!("../../../../ui/assets/data-matrix-edit.svg")
+        }
+        "data-matrix-scan" => {
+            include_str!("../../../../ui/assets/data-matrix-scan.svg")
+        }
         "datamatrix" => include_str!("../../../../ui/assets/datamatrix.svg"),
         "download" => include_str!("../../../../ui/assets/lucide/download.svg"),
         "file-spreadsheet" => include_str!("../../../../ui/assets/lucide/file-spreadsheet.svg"),
@@ -288,12 +294,14 @@ fn svg_source(name: &str) -> Option<&'static str> {
         "folder" => include_str!("../../../../ui/assets/lucide/folder.svg"),
         "folder-open" => include_str!("../../../../ui/assets/lucide/folder-open.svg"),
         "grid-2x2" => include_str!("../../../../ui/assets/lucide/grid-2x2.svg"),
+        "libre-datamatrix" => include_str!("../../../../ui/assets/libre-datamatrix.svg"),
         "lightbulb" => include_str!("../../../../ui/assets/lucide/lightbulb.svg"),
         "list" => include_str!("../../../../ui/assets/lucide/list.svg"),
         "moon" => include_str!("../../../../ui/assets/lucide/moon.svg"),
         "pencil" => include_str!("../../../../ui/assets/lucide/pencil.svg"),
         "power" => include_str!("../../../../ui/assets/lucide/power.svg"),
         "printer" => include_str!("../../../../ui/assets/lucide/printer.svg"),
+        "qr-code" => include_str!("../../../../ui/assets/qr-code.svg"),
         "refresh-cw" => include_str!("../../../../ui/assets/lucide/refresh-cw.svg"),
         "save" => include_str!("../../../../ui/assets/lucide/save.svg"),
         "scan-line" => include_str!("../../../../ui/assets/lucide/scan-line.svg"),
@@ -344,6 +352,12 @@ mod tests {
     fn close_icon_is_registered() {
         assert!(svg_source("x").is_some());
         assert!(icon("x", egui::Color32::WHITE, 14.0).is_some());
+    }
+
+    #[test]
+    fn edit_icon_is_registered() {
+        assert!(svg_source("data-matrix-edit").is_some());
+        assert!(icon("data-matrix-edit", egui::Color32::WHITE, 24.0).is_some());
     }
 
     #[test]

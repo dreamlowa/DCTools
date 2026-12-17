@@ -2372,9 +2372,9 @@ impl eframe::App for DctoolsApp {
                     });
                     ui.menu_button("Инструменты", |ui| {
                         for (tab, icon, label) in [
-                            (Tab::Labels, "barcode", "Этикетки DataMatrix"),
-                            (Tab::Single, "tag", "Этикетка"),
-                            (Tab::Quick, "zap", "Быстрый DataMatrix"),
+                            (Tab::Labels, "data-matrix-scan", "Этикетки DataMatrix"),
+                            (Tab::Single, "barcode", "Этикетка"),
+                            (Tab::Quick, "libre-datamatrix", "Быстрый DataMatrix"),
                             (Tab::PdfToCsv, "file-spreadsheet", "PDF → CSV"),
                             (Tab::Merge, "files", "Объединение PDF"),
                             (Tab::Converter, "arrow-left-right", "Конвертер"),
@@ -2588,9 +2588,9 @@ impl eframe::App for DctoolsApp {
             .show(ctx, |ui| {
                 ui.add_space(2.0);
                 let items = [
-                    (Tab::Labels, "barcode", "Этикетки DataMatrix"),
-                    (Tab::Single, "tag", "Этикетка"),
-                    (Tab::Quick, "zap", "Быстрый DataMatrix"),
+                    (Tab::Labels, "data-matrix-scan", "Этикетки DataMatrix"),
+                    (Tab::Single, "barcode", "Этикетка"),
+                    (Tab::Quick, "libre-datamatrix", "Быстрый DataMatrix"),
                     (Tab::Scanner, "scan-line", "Сканер"),
                     (Tab::PdfToCsv, "file-spreadsheet", "PDF → CSV"),
                     (Tab::Merge, "files", "Объединение PDF"),
@@ -5772,6 +5772,31 @@ fn wrap_preview(text: &str, max_chars: usize) -> Vec<String> {
     lines
 }
 
+/// Квадратная область DataMatrix в предпросмотре этикетки — одна и та же
+/// для реального кода и для заглушки-иконки.
+fn label_preview_dm_rect(inner: egui::Rect, code_pos: CodePos) -> (egui::Rect, f32) {
+    let side = matches!(code_pos, CodePos::Left | CodePos::Right);
+    let dm_size = if side {
+        (inner.width() * 0.52).min(inner.height() * 0.9).max(24.0)
+    } else {
+        (inner.width() * 0.42).min(inner.height() * 0.45).max(24.0)
+    };
+    let dm_x = match code_pos {
+        CodePos::Left => inner.left(),
+        CodePos::Right => inner.right() - dm_size,
+        CodePos::Center => inner.left() + (inner.width() - dm_size) / 2.0,
+    };
+    let dm_y = if side {
+        inner.center().y - dm_size / 2.0
+    } else {
+        inner.top()
+    };
+    (
+        egui::Rect::from_min_size(egui::pos2(dm_x, dm_y), egui::vec2(dm_size, dm_size)),
+        dm_size,
+    )
+}
+
 fn label_preview(
     ui: &mut egui::Ui,
     palette: &theme::Palette,
@@ -5851,22 +5876,7 @@ fn label_preview(
     };
     let side = matches!(code_pos, CodePos::Left | CodePos::Right);
     let gap = 6.0 * 0.3528 * px_per_mm;
-    let dm_size = if side {
-        (inner.width() * 0.52).min(inner.height() * 0.9).max(24.0)
-    } else {
-        (inner.width() * 0.42).min(inner.height() * 0.45).max(24.0)
-    };
-    let dm_x = match code_pos {
-        CodePos::Left => inner.left(),
-        CodePos::Right => inner.right() - dm_size,
-        CodePos::Center => inner.left() + (inner.width() - dm_size) / 2.0,
-    };
-    let dm_y = if side {
-        inner.center().y - dm_size / 2.0
-    } else {
-        inner.top()
-    };
-    let dm_rect = egui::Rect::from_min_size(egui::pos2(dm_x, dm_y), egui::vec2(dm_size, dm_size));
+    let (dm_rect, dm_size) = label_preview_dm_rect(inner, code_pos);
     let cell = dm_size / 8.0;
     if let Some(texture) = dm {
         ui.painter().image(
@@ -5875,6 +5885,14 @@ fn label_preview(
             egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
             egui::Color32::WHITE,
         );
+    } else if let Some(icon) = theme::icon("data-matrix-edit", palette.muted, dm_size) {
+        // Заглушка вместо DataMatrix: та же квадратная область dm_rect,
+        // что и у реального кода, поэтому размеры адаптивно совпадают.
+        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(dm_rect), |ui| {
+            ui.centered_and_justified(|ui| {
+                ui.add(icon);
+            });
+        });
     } else {
         for row in 0..8 {
             for col in 0..8 {
@@ -6681,6 +6699,26 @@ mod tests {
         assert!(text.contains("[FNC1]"));
         assert!(text.contains("[GS]"));
         assert!(text.contains("[повтор №1]"));
+    }
+
+    #[test]
+    fn label_placeholder_uses_same_dm_rect_as_real_code() {
+        let inner = egui::Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(300.0, 180.0));
+        let (center, center_size) = label_preview_dm_rect(inner, CodePos::Center);
+        assert_eq!(center.width(), center_size);
+        assert_eq!(center.height(), center_size);
+        assert_eq!(center.width(), center.height());
+        assert!((center.center().x - inner.center().x).abs() < 0.01);
+        assert_eq!(center.top(), inner.top());
+
+        let (left, left_size) = label_preview_dm_rect(inner, CodePos::Left);
+        let (right, right_size) = label_preview_dm_rect(inner, CodePos::Right);
+        assert_eq!(left_size, right_size);
+        assert_eq!(left.left(), inner.left());
+        assert_eq!(right.right(), inner.right());
+        assert!((left.center().y - inner.center().y).abs() < 0.01);
+        assert!((right.center().y - inner.center().y).abs() < 0.01);
+        assert!(left_size <= inner.width() && left_size <= inner.height());
     }
 
     #[test]
