@@ -15,6 +15,199 @@ use crate::theme::Palette;
 /// пикселях (как окно 7-Zip на скрине — 570 × 427).
 pub const MODAL_SIZE: [f32; 2] = [570.0, 427.0];
 
+/// Единый футер модалок: высота 52 px, кнопки 34 px, отступы 16/9 px.
+pub const MODAL_FOOTER_HEIGHT: f32 = 52.0;
+pub const MODAL_BUTTON_HEIGHT: f32 = 34.0;
+
+/// Типографика варианта 1 «Мягкая иерархия».
+pub const TEXT_TITLE_SIZE: f32 = 16.0;
+pub const TEXT_BODY_SIZE: f32 = 14.0;
+pub const TEXT_SMALL_SIZE: f32 = 12.5;
+pub const TEXT_NOTE_SIZE: f32 = 13.0;
+pub const TEXT_TOTAL_SIZE: f32 = 17.0;
+
+pub fn title_text(text: impl Into<String>) -> egui::RichText {
+    egui::RichText::new(text).size(TEXT_TITLE_SIZE).strong()
+}
+
+pub fn subtitle_text(text: impl Into<String>, palette: &Palette) -> egui::RichText {
+    egui::RichText::new(text)
+        .size(TEXT_SMALL_SIZE)
+        .color(palette.muted)
+}
+
+pub fn section_label_text(text: impl Into<String>, palette: &Palette) -> egui::RichText {
+    egui::RichText::new(text)
+        .size(TEXT_SMALL_SIZE)
+        .strong()
+        .color(palette.muted)
+}
+
+pub fn field_label_text(text: impl Into<String>, palette: &Palette) -> egui::RichText {
+    section_label_text(text, palette)
+}
+
+pub fn hint_text(text: impl Into<String>, palette: &Palette) -> egui::RichText {
+    egui::RichText::new(text)
+        .size(TEXT_SMALL_SIZE)
+        .color(palette.muted)
+}
+
+pub fn value_text(text: impl Into<String>) -> egui::RichText {
+    egui::RichText::new(text).size(TEXT_BODY_SIZE).strong()
+}
+
+pub fn note_text(text: impl Into<String>, palette: &Palette) -> egui::RichText {
+    egui::RichText::new(text)
+        .size(TEXT_NOTE_SIZE)
+        .color(palette.text)
+}
+
+pub fn mono_hint_text(text: impl Into<String>, palette: &Palette) -> egui::RichText {
+    egui::RichText::new(text)
+        .size(TEXT_SMALL_SIZE)
+        .monospace()
+        .color(palette.muted)
+}
+
+pub fn total_text(text: impl Into<String>, palette: &Palette) -> egui::RichText {
+    egui::RichText::new(text)
+        .size(TEXT_TOTAL_SIZE)
+        .strong()
+        .color(palette.accent)
+}
+
+fn alpha_color(color: egui::Color32, alpha: u8) -> egui::Color32 {
+    egui::Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha)
+}
+
+pub fn error_bg(palette: &Palette) -> egui::Color32 {
+    alpha_color(palette.danger, 30)
+}
+
+pub fn error_box(ui: &mut egui::Ui, palette: &Palette, text: &str) {
+    egui::Frame::new()
+        .fill(error_bg(palette))
+        .stroke(egui::Stroke::new(1.0_f32, alpha_color(palette.danger, 90)))
+        .corner_radius(8)
+        .inner_margin(egui::Margin::symmetric(10, 7))
+        .show(ui, |ui| {
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(text)
+                        .size(TEXT_NOTE_SIZE)
+                        .strong()
+                        .color(palette.danger),
+                )
+                .wrap(),
+            );
+        });
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ButtonKind {
+    Primary,
+    Secondary,
+    Ghost,
+}
+
+fn contrast_ink(background: egui::Color32) -> egui::Color32 {
+    let luminance = (f32::from(background.r()) * 0.2126
+        + f32::from(background.g()) * 0.7152
+        + f32::from(background.b()) * 0.0722)
+        / 255.0;
+    if luminance > 0.62 {
+        egui::Color32::from_rgb(0x11, 0x13, 0x18)
+    } else {
+        egui::Color32::WHITE
+    }
+}
+
+/// Кнопка единого стиля для модалок и разделов.
+pub fn style_button_response(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    label: &str,
+    kind: ButtonKind,
+    enabled: bool,
+) -> egui::Response {
+    let text_color = match kind {
+        ButtonKind::Primary => contrast_ink(palette.accent),
+        ButtonKind::Secondary => palette.text,
+        ButtonKind::Ghost => palette.muted,
+    };
+    let mut button = egui::Button::new(
+        egui::RichText::new(label)
+            .size(13.5)
+            .strong()
+            .color(text_color),
+    )
+    .min_size(egui::vec2(0.0, MODAL_BUTTON_HEIGHT))
+    .corner_radius(egui::CornerRadius::same(8));
+    button = match kind {
+        ButtonKind::Primary => button
+            .fill(palette.accent)
+            .stroke(egui::Stroke::new(1.0_f32, palette.accent)),
+        ButtonKind::Secondary => button
+            .fill(palette.card_alt)
+            .stroke(egui::Stroke::new(1.0_f32, palette.border)),
+        ButtonKind::Ghost => button
+            .fill(egui::Color32::TRANSPARENT)
+            .stroke(egui::Stroke::NONE),
+    };
+    ui.add_enabled(enabled, button)
+}
+
+pub fn style_button_enabled(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    label: &str,
+    kind: ButtonKind,
+    enabled: bool,
+) -> bool {
+    style_button_response(ui, palette, label, kind, enabled).clicked()
+}
+
+pub fn style_button(ui: &mut egui::Ui, palette: &Palette, label: &str, kind: ButtonKind) -> bool {
+    style_button_enabled(ui, palette, label, kind, true)
+}
+
+/// Фиксированный футер модалки (вариант B): линия сверху, все кнопки слева,
+/// основная кнопка первой, высота 52 px, отступы 16/9 px, зазор 8 px.
+pub fn modal_footer<R>(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    add_contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    let spacing = ui.spacing().item_spacing.y;
+    let remaining = (ui.available_height() - MODAL_FOOTER_HEIGHT - spacing).max(0.0);
+    if remaining > 0.0 {
+        ui.add_space(remaining);
+    }
+    let width = ui.available_width();
+    let (rect, _) =
+        ui.allocate_exact_size(egui::vec2(width, MODAL_FOOTER_HEIGHT), egui::Sense::hover());
+    ui.painter()
+        .rect_filled(rect, egui::CornerRadius::ZERO, palette.card_alt);
+    ui.painter().hline(
+        rect.x_range(),
+        rect.top(),
+        egui::Stroke::new(1.0_f32, palette.border),
+    );
+    let content_rect = rect.shrink2(egui::vec2(16.0, 9.0));
+    ui.allocate_new_ui(
+        egui::UiBuilder::new()
+            .max_rect(content_rect)
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        |ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(8.0, 0.0);
+            ui.spacing_mut().button_padding = egui::vec2(16.0, 0.0);
+            add_contents(ui)
+        },
+    )
+    .inner
+}
+
 /// Логический размер модального окна под текущий DPI (570×427 физ. px).
 #[must_use]
 pub fn modal_logical_size(ctx: &egui::Context) -> egui::Vec2 {
@@ -607,49 +800,47 @@ impl ProgressModal {
             self.files_done
         };
 
-        let small = |text: String| egui::RichText::new(text).small().monospace();
+        let stat_label = |text: &str| hint_text(text, palette);
         egui::Grid::new("operation_progress_stats")
             .num_columns(4)
-            .spacing([10.0, 1.0])
+            .spacing([10.0, 3.0])
             .show(ui, |ui| {
-                ui.label(egui::RichText::new("Прошло:").small());
-                ui.label(small(format_duration(elapsed)));
-                ui.label(egui::RichText::new("Всего:").small());
-                ui.label(small(total_bytes.clone()));
+                ui.label(stat_label("Прошло:"));
+                ui.label(value_text(format_duration(elapsed)));
+                ui.label(stat_label("Всего:"));
+                ui.label(value_text(total_bytes.clone()));
                 ui.end_row();
-                ui.label(egui::RichText::new("Осталось:").small());
-                ui.label(small(
+                ui.label(stat_label("Осталось:"));
+                ui.label(value_text(
                     remaining.map_or_else(|| "—".to_string(), format_duration),
                 ));
-                ui.label(egui::RichText::new("Скорость:").small());
-                ui.label(small(speed.map_or_else(|| "—".to_string(), format_speed)));
+                ui.label(stat_label("Скорость:"));
+                ui.label(value_text(
+                    speed.map_or_else(|| "—".to_string(), format_speed),
+                ));
                 ui.end_row();
-                ui.label(egui::RichText::new("Файлов:").small());
-                ui.label(small(format!("{files_done} / {files_total}")));
-                ui.label(egui::RichText::new("Размер:").small());
-                ui.label(small(format!("{done_bytes} / {total_bytes}")));
+                ui.label(stat_label("Файлов:"));
+                ui.label(value_text(format!("{files_done} / {files_total}")));
+                ui.label(stat_label("Размер:"));
+                ui.label(value_text(format!("{done_bytes} / {total_bytes}")));
                 ui.end_row();
-                ui.label(egui::RichText::new("Ошибок:").small());
-                ui.label(small(self.errors.len().to_string()));
-                ui.label(egui::RichText::new("Операция:").small());
-                ui.label(small(self.operation.clone()));
+                ui.label(stat_label("Ошибок:"));
+                ui.label(value_text(self.errors.len().to_string()));
+                ui.label(stat_label("Операция:"));
+                ui.label(value_text(self.operation.clone()));
                 ui.end_row();
             });
 
         ui.add_space(2.0);
         ui.horizontal(|ui| {
-            ui.label(
-                egui::RichText::new("Текущий файл:")
-                    .small()
-                    .color(palette.muted),
-            );
+            ui.label(hint_text("Текущий файл:", palette));
             let current = if self.current_file.is_empty() {
                 "—"
             } else {
                 self.current_file.as_str()
             };
-            let current_response = ui
-                .add(egui::Label::new(egui::RichText::new(current).small().monospace()).truncate());
+            let current_response =
+                ui.add(egui::Label::new(mono_hint_text(current, palette)).truncate());
             if !self.current_file.is_empty() {
                 current_response.on_hover_text(&self.current_file);
             }
@@ -659,7 +850,7 @@ impl ProgressModal {
         let percent = (self.fraction() * 100.0).round() as i32;
         ui.label(
             egui::RichText::new(format!("Выполнено: {percent}%"))
-                .small()
+                .size(TEXT_NOTE_SIZE)
                 .strong(),
         );
         ui.add_space(1.0);
@@ -676,7 +867,7 @@ impl ProgressModal {
             let summary_response = ui.add(
                 egui::Label::new(
                     egui::RichText::new(&self.summary)
-                        .small()
+                        .size(TEXT_NOTE_SIZE)
                         .strong()
                         .color(color),
                 )
@@ -691,14 +882,13 @@ impl ProgressModal {
             .iter()
             .filter(|entry| entry.status == FileEntryStatus::Done)
             .count();
-        ui.label(
-            egui::RichText::new(format!(
+        ui.label(section_label_text(
+            format!(
                 "Ход обработки файлов (готово {done_files}, ошибок {}):",
                 self.errors.len()
-            ))
-            .small()
-            .strong(),
-        );
+            ),
+            palette,
+        ));
         egui::Frame::new()
             .fill(palette.card_alt)
             .stroke(egui::Stroke::new(1.0_f32, palette.border))
@@ -708,11 +898,7 @@ impl ProgressModal {
                 ui.set_min_height(90.0);
                 ui.set_max_height(90.0);
                 if self.files.is_empty() {
-                    ui.label(
-                        egui::RichText::new("Файлов пока нет")
-                            .small()
-                            .color(palette.muted),
-                    );
+                    ui.label(hint_text("Файлов пока нет", palette));
                 } else {
                     let row_height = 18.0;
                     let total_rows = self.files.len();
@@ -738,44 +924,59 @@ impl ProgressModal {
                                 } else {
                                     format!("{prefix}{}", entry.file)
                                 };
-                                let mut rich = egui::RichText::new(&line).small().color(color);
+                                let mut rich = egui::RichText::new(&line)
+                                    .size(TEXT_SMALL_SIZE)
+                                    .color(color);
                                 if strong {
                                     rich = rich.strong();
                                 }
-                                let response = ui.add_sized(
-                                    [ui.available_width(), row_height],
-                                    egui::Label::new(rich).truncate(),
-                                );
+                                let response = if entry.status == FileEntryStatus::Error {
+                                    egui::Frame::new()
+                                        .fill(error_bg(palette))
+                                        .corner_radius(5)
+                                        .inner_margin(egui::Margin::symmetric(4, 0))
+                                        .show(ui, |ui| {
+                                            ui.add_sized(
+                                                [ui.available_width(), row_height],
+                                                egui::Label::new(rich).truncate(),
+                                            )
+                                        })
+                                        .inner
+                                } else {
+                                    ui.add_sized(
+                                        [ui.available_width(), row_height],
+                                        egui::Label::new(rich).truncate(),
+                                    )
+                                };
                                 response.on_hover_text(line);
                             }
                         });
                 }
             });
 
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
+        modal_footer(ui, palette, |ui| {
             if self.finished {
-                if ui.button("Открыть журнал").clicked() {
+                if style_button(ui, palette, "Открыть журнал", ButtonKind::Primary) {
                     self.open_journal_requested = true;
                     self.visible = false;
                 }
-                if ui.button("Закрыть").clicked() {
+                if style_button(ui, palette, "Закрыть", ButtonKind::Secondary) {
                     self.visible = false;
                     self.close_requested = true;
                 }
             } else if self.cancel_requested {
-                ui.add_enabled(false, egui::Button::new("Отмена…"));
-                ui.add_enabled(false, egui::Button::new("Пауза"));
+                let _ = style_button_enabled(ui, palette, "Пауза", ButtonKind::Primary, false);
+                let _ = style_button_enabled(ui, palette, "Отмена…", ButtonKind::Secondary, false);
             } else {
                 let pause_label = if self.paused {
                     "Продолжить"
                 } else {
                     "Пауза"
                 };
-                if ui.button(pause_label).clicked() {
+                if style_button(ui, palette, pause_label, ButtonKind::Primary) {
                     self.toggle_pause();
                 }
-                if ui.button("Отмена").clicked() {
+                if style_button(ui, palette, "Отмена", ButtonKind::Secondary) {
                     self.request_cancel();
                 }
             }
@@ -890,7 +1091,7 @@ fn paint_rounded_gradient(
 
 fn draw_progress_bar(ui: &mut egui::Ui, progress: f32, palette: &Palette) {
     let width = ui.available_size_before_wrap().x.max(96.0);
-    let height = ui.spacing().interact_size.y.max(18.0);
+    let height = 16.0;
     let (outer_rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
     if !ui.is_rect_visible(outer_rect) {
         return;
@@ -1083,6 +1284,61 @@ mod tests {
             "модалка должна быть 570×427, а не {}×{}",
             rect.width(),
             rect.height()
+        );
+    }
+
+    #[test]
+    fn modal_footer_places_buttons_left_with_same_height() {
+        let ctx = egui::Context::default();
+        let palette = crate::theme::Skin::default().palette();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(570.0, 427.0));
+        let mut rects: Vec<egui::Rect> = Vec::new();
+        for _ in 0..3 {
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        modal_footer(ui, &palette, |ui| {
+                            let first =
+                                style_button_response(ui, &palette, "A", ButtonKind::Primary, true);
+                            let second = style_button_response(
+                                ui,
+                                &palette,
+                                "B",
+                                ButtonKind::Secondary,
+                                true,
+                            );
+                            let third =
+                                style_button_response(ui, &palette, "C", ButtonKind::Ghost, true);
+                            rects = vec![first.rect, second.rect, third.rect];
+                        });
+                    });
+                },
+            );
+        }
+        assert_eq!(MODAL_FOOTER_HEIGHT, 52.0);
+        assert_eq!(MODAL_BUTTON_HEIGHT, 34.0);
+        assert_eq!(rects.len(), 3);
+        for rect in &rects {
+            assert!(
+                (rect.height() - MODAL_BUTTON_HEIGHT).abs() < 0.6,
+                "кнопка футера должна быть 34 px: {rect:?}"
+            );
+        }
+        assert!((rects[0].top() - rects[1].top()).abs() < 0.6);
+        assert!((rects[1].top() - rects[2].top()).abs() < 0.6);
+        assert!(rects[0].min.x < rects[1].min.x && rects[1].min.x < rects[2].min.x);
+        assert!(
+            rects[2].max.x < screen.width() / 2.0,
+            "кнопки должны быть прижаты влево: {rects:?}"
+        );
+        assert!(
+            ((rects[1].min.x - rects[0].max.x) - 8.0).abs() < 1.0
+                && ((rects[2].min.x - rects[1].max.x) - 8.0).abs() < 1.0,
+            "зазор между кнопками должен быть 8 px: {rects:?}"
         );
     }
 

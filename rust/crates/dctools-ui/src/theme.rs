@@ -215,16 +215,16 @@ pub fn apply(ctx: &egui::Context, skin: Skin) {
     widgets.open.fg_stroke = egui::Stroke::new(1.0_f32, p.text);
 
     style.spacing.item_spacing = egui::vec2(8.0, 6.0);
-    style.spacing.button_padding = egui::vec2(12.0, 7.0);
-    style.spacing.interact_size.y = 30.0;
+    style.spacing.button_padding = egui::vec2(14.0, 4.0);
+    style.spacing.interact_size.y = 34.0;
     style.text_styles = [
         (
             egui::TextStyle::Heading,
-            egui::FontId::new(17.0, egui::FontFamily::Proportional),
+            egui::FontId::new(16.0, egui::FontFamily::Proportional),
         ),
         (
             egui::TextStyle::Body,
-            egui::FontId::new(13.5, egui::FontFamily::Proportional),
+            egui::FontId::new(14.0, egui::FontFamily::Proportional),
         ),
         (
             egui::TextStyle::Button,
@@ -232,11 +232,11 @@ pub fn apply(ctx: &egui::Context, skin: Skin) {
         ),
         (
             egui::TextStyle::Small,
-            egui::FontId::new(11.5, egui::FontFamily::Proportional),
+            egui::FontId::new(12.5, egui::FontFamily::Proportional),
         ),
         (
             egui::TextStyle::Monospace,
-            egui::FontId::new(12.0, egui::FontFamily::Monospace),
+            egui::FontId::new(12.5, egui::FontFamily::Monospace),
         ),
     ]
     .into();

@@ -23,7 +23,10 @@ use chrono::Datelike;
 
 use crate::paths::{downloads_dir, pdfium_library, unique_path, zint_exe};
 use crate::progress::{
-    OperationControl, ProgressModal, ProgressUnit, format_bytes, format_duration,
+    ButtonKind, MODAL_BUTTON_HEIGHT, MODAL_FOOTER_HEIGHT, OperationControl, ProgressModal,
+    ProgressUnit, error_box, field_label_text, format_bytes, format_duration, hint_text,
+    modal_footer, mono_hint_text, note_text, section_label_text, style_button,
+    style_button_enabled, style_button_response, subtitle_text, title_text, total_text, value_text,
 };
 use crate::settings::{Settings, settings_path, shared_config_path};
 use crate::theme::{self, Skin};
@@ -368,6 +371,8 @@ enum UpdateAction {
     ApplyNow,
     /// Отложить установку скачанного обновления.
     ApplyLater,
+    /// Закрыть окно обновления.
+    Close,
 }
 
 /// Действия из модалки просмотра файлов источника.
@@ -1361,21 +1366,19 @@ impl DctoolsApp {
                         ui.add(
                             egui::Label::new(
                                 egui::RichText::new(code_journal_summary_line(journal))
+                                    .size(14.0)
                                     .strong()
                                     .color(summary_color),
                             )
                             .wrap(),
                         );
-                        ui.label(
-                            egui::RichText::new(
-                                "[FNC1] — начало GS1-кода, [GS] — разделитель групп (0x1D).",
-                            )
-                            .small()
-                            .color(palette.muted),
-                        );
+                        ui.label(hint_text(
+                            "[FNC1] — начало GS1-кода, [GS] — разделитель групп (0x1D).",
+                            palette,
+                        ));
                         ui.add_space(6.0);
-                        let footer = 40.0;
-                        let list_height = (ui.available_height() - footer).max(120.0);
+                        let list_height =
+                            (ui.available_height() - MODAL_FOOTER_HEIGHT - 8.0).max(120.0);
                         egui::Frame::new()
                             .fill(palette.card_alt)
                             .stroke(egui::Stroke::new(1.0_f32, palette.border))
@@ -1385,11 +1388,7 @@ impl DctoolsApp {
                                 ui.set_min_height(list_height);
                                 ui.set_max_height(list_height);
                                 if journal.entries.is_empty() {
-                                    ui.label(
-                                        egui::RichText::new("Коды не загружены.")
-                                            .small()
-                                            .color(palette.muted),
-                                    );
+                                    ui.label(hint_text("Коды не загружены.", palette));
                                 } else {
                                     egui::ScrollArea::vertical()
                                         .id_salt("code_journal_list")
@@ -1406,10 +1405,10 @@ impl DctoolsApp {
                                                     "{}. {}{repeat}",
                                                     entry.index, entry.shown
                                                 ))
-                                                .small()
+                                                .size(12.5)
                                                 .monospace();
                                                 if duplicate {
-                                                    head = head.color(palette.danger);
+                                                    head = head.color(palette.danger).strong();
                                                 }
                                                 ui.add(egui::Label::new(head).wrap());
                                                 ui.add(
@@ -1418,7 +1417,7 @@ impl DctoolsApp {
                                                             "   {}",
                                                             entry.description
                                                         ))
-                                                        .small()
+                                                        .size(12.5)
                                                         .color(palette.muted),
                                                     )
                                                     .wrap(),
@@ -1428,12 +1427,12 @@ impl DctoolsApp {
                                         });
                                 }
                             });
-                        ui.add_space(4.0);
-                        ui.horizontal(|ui| {
-                            if ui.button("Сохранить журнал").clicked() {
+                        modal_footer(ui, palette, |ui| {
+                            if style_button(ui, palette, "Сохранить журнал", ButtonKind::Primary)
+                            {
                                 save_clicked = true;
                             }
-                            if ui.button("Закрыть").clicked() {
+                            if style_button(ui, palette, "Закрыть", ButtonKind::Secondary) {
                                 close_clicked = true;
                             }
                         });
@@ -2721,27 +2720,34 @@ impl eframe::App for DctoolsApp {
         }
 
         if self.show_about {
+            let mut open_flag = self.show_about;
+            let mut close_clicked = false;
             crate::progress::show_modal(
                 ctx,
                 "modal_about",
                 "О программе",
-                Some(&mut self.show_about),
+                Some(&mut open_flag),
                 |ui| {
-                    ui.label(
-                        egui::RichText::new(format!("DC Tools {}", crate::display_version()))
-                            .strong(),
-                    );
-                    ui.label(
+                    ui.label(title_text(format!("DC Tools {}", crate::display_version())));
+                    ui.label(value_text(
                         "Rust-версия: этикетки DataMatrix, PDF → CSV, конвертер, сканер и журнал.",
-                    );
-                    ui.add_space(6.0);
-                    ui.label(
-                        egui::RichText::new("Ветка rust · сборка без Python-зависимостей")
-                            .small()
-                            .color(palette.muted),
-                    );
+                    ));
+                    ui.add_space(4.0);
+                    ui.label(subtitle_text(
+                        "Ветка rust · сборка без Python-зависимостей",
+                        &palette,
+                    ));
+                    modal_footer(ui, &palette, |ui| {
+                        if style_button(ui, &palette, "Закрыть", ButtonKind::Primary) {
+                            close_clicked = true;
+                        }
+                    });
                 },
             );
+            if close_clicked {
+                open_flag = false;
+            }
+            self.show_about = open_flag;
         }
 
         if self.show_feedback {
@@ -2751,20 +2757,23 @@ impl eframe::App for DctoolsApp {
                 "Сообщить об ошибке"
             };
             let mut open_flag = self.show_feedback;
+            let mut sent_ok = false;
+            let mut cancel_clicked = false;
             crate::progress::show_modal(ctx, "modal_feedback", title, Some(&mut open_flag), |ui| {
                 let body_size = egui::vec2(ui.available_width(), ui.available_height());
                 ui.allocate_ui_with_layout(
                         body_size,
                         egui::Layout::top_down(egui::Align::Min),
                         |ui| {
-                            let scroll_height = (ui.available_height() - 42.0).max(120.0);
+                            let scroll_height =
+                                (ui.available_height() - MODAL_FOOTER_HEIGHT - 40.0).max(120.0);
                             egui::ScrollArea::vertical()
                                 .id_salt("feedback_scroll")
                                 .auto_shrink([false, false])
                                 .max_height(scroll_height)
                                 .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label("Тема:");
+                    ui.label(field_label_text("Тема:", &palette));
                     egui::ComboBox::from_id_salt("feedback_topic")
                         .selected_text(&self.feedback_topic)
                         .show_ui(ui, |ui| {
@@ -2778,7 +2787,7 @@ impl eframe::App for DctoolsApp {
                         });
                 });
                 ui.add_space(6.0);
-                ui.label("Описание:");
+                ui.label(field_label_text("Описание:", &palette));
                 ui.add(
                     egui::TextEdit::multiline(&mut self.feedback_desc)
                         .desired_rows(5)
@@ -2787,60 +2796,47 @@ impl eframe::App for DctoolsApp {
                 );
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    ui.label("Имя:");
+                    ui.label(field_label_text("Имя:", &palette));
                     text_field(ui, &mut self.feedback_name, 120.0);
-                    ui.label("Почта:");
+                    ui.label(field_label_text("Почта:", &palette));
                     text_field(ui, &mut self.feedback_email, 160.0);
                 });
                 ui.horizontal(|ui| {
-                    ui.label("Телефон:");
+                    ui.label(field_label_text("Телефон:", &palette));
                     text_field(ui, &mut self.feedback_phone, 120.0);
-                    ui.label("Связаться со мной (необязательно)");
+                    ui.label(hint_text("Связаться со мной (необязательно)", &palette));
                 });
                 ui.add_space(6.0);
-                if ui.button("Прикрепить файл…").clicked()
+                if style_button(ui, &palette, "Прикрепить файл…", ButtonKind::Secondary)
                     && let Some(path) = rfd::FileDialog::new().pick_file()
                     && !self.feedback_attachments.contains(&path)
                 {
                     self.feedback_attachments.push(path);
                 }
                 if !self.feedback_attachments.is_empty() {
-                    ui.label(
-                        egui::RichText::new(
-                            self.feedback_attachments
-                                .iter()
-                                .map(|p| p.display().to_string())
-                                .collect::<Vec<_>>()
-                                .join("\n"),
-                        )
-                        .small()
-                        .color(palette.muted),
-                    );
+                    let paths = self
+                        .feedback_attachments
+                        .iter()
+                        .map(|p| p.display().to_string())
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    ui.add(egui::Label::new(mono_hint_text(paths, &palette)).wrap());
                 }
-                if !self.feedback_attachments.is_empty() && ui.button("Убрать последний").clicked()
+                if !self.feedback_attachments.is_empty()
+                    && style_button(ui, &palette, "Убрать последний", ButtonKind::Secondary)
                 {
                     self.feedback_attachments.pop();
                 }
                                 });
-                            ui.add_space(8.0);
                             let problems =
                                 dctools_feedback::validate_attachments(&self.feedback_attachments);
                             if !problems.is_empty() {
-                                ui.label(
-                                    egui::RichText::new(problems.join("\n"))
-                                        .color(palette.danger)
-                                        .small(),
-                                );
+                                error_box(ui, &palette, &problems.join("\n"));
                             }
-                            let gap = (ui.available_height() - 34.0).max(6.0);
-                            ui.add_space(gap);
-                            ui.horizontal(|ui| {
-                    if ui
-                        .add_enabled(
-                            !self.feedback_desc.trim().is_empty() && problems.is_empty(),
-                            egui::Button::new("Отправить"),
-                        )
-                        .clicked()
+                            let can_send =
+                                !self.feedback_desc.trim().is_empty() && problems.is_empty();
+                            modal_footer(ui, &palette, |ui| {
+                    if style_button_enabled(ui, &palette, "Отправить", ButtonKind::Primary, can_send)
                     {
                         let contact = [
                             self.feedback_contact.trim(),
@@ -2892,7 +2888,7 @@ impl eframe::App for DctoolsApp {
                                             format!("Отчёт отправлен в MAX ({sent} сообщений)"),
                                             false,
                                         );
-                                        self.show_feedback = false;
+                                        sent_ok = true;
                                         self.feedback_desc.clear();
                                         self.feedback_contact.clear();
                                         self.feedback_attachments.clear();
@@ -2910,17 +2906,22 @@ impl eframe::App for DctoolsApp {
                             }
                         }
                     }
-                    if ui.button("Отмена").clicked() {
-                        self.show_feedback = false;
-                        self.feedback_desc.clear();
-                        self.feedback_contact.clear();
-                        self.feedback_attachments.clear();
+                    if style_button(ui, &palette, "Отмена", ButtonKind::Secondary) {
+                        cancel_clicked = true;
                     }
-                });
+                            });
                         },
                     )
                     .inner
             });
+            if sent_ok || cancel_clicked {
+                open_flag = false;
+                if cancel_clicked {
+                    self.feedback_desc.clear();
+                    self.feedback_contact.clear();
+                    self.feedback_attachments.clear();
+                }
+            }
             self.show_feedback = open_flag;
         }
 
@@ -3174,34 +3175,34 @@ impl DctoolsApp {
                         UpdatePhase::Idle | UpdatePhase::Checking => {
                             ui.horizontal(|ui| {
                                 ui.spinner();
-                                ui.label("Проверяю обновления…");
+                                ui.label(value_text("Проверяю обновления…"));
+                            });
+                            modal_footer(ui, palette, |ui| {
+                                if style_button(ui, palette, "Закрыть", ButtonKind::Secondary)
+                                {
+                                    action = Some(UpdateAction::Close);
+                                }
                             });
                         }
                         UpdatePhase::Available(available) => {
                             let binary = available.is_binary();
-                            ui.label(
-                                egui::RichText::new(if binary {
-                                    format!(
-                                        "Доступна тестовая сборка {}.",
-                                        available.display_version()
-                                    )
-                                } else {
-                                    format!("Доступна версия {}.", available.version)
-                                })
-                                .strong()
-                                .size(15.0),
-                            );
+                            ui.label(title_text(if binary {
+                                format!("Доступна тестовая сборка {}.", available.display_version())
+                            } else {
+                                format!("Доступна версия {}.", available.version)
+                            }));
                             ui.label(
                                 egui::RichText::new(if binary {
                                     "Тестовая сборка · не релиз"
                                 } else {
                                     "Релиз"
                                 })
-                                .small()
+                                .size(12.5)
                                 .color(palette.accent),
                             );
                             ui.add_space(8.0);
-                            let notes_max = (ui.available_height() - 70.0).max(90.0);
+                            let notes_max =
+                                (ui.available_height() - MODAL_FOOTER_HEIGHT - 48.0).max(90.0);
                             draw_update_notes(
                                 ui,
                                 palette,
@@ -3209,16 +3210,20 @@ impl DctoolsApp {
                                 "update_notes_available",
                                 notes_max,
                             );
-                            let gap = (ui.available_height() - 34.0).max(6.0);
-                            ui.add_space(gap);
-                            ui.horizontal(|ui| {
-                                if ui.button("Обновить").clicked() {
+                            modal_footer(ui, palette, |ui| {
+                                if style_button(ui, palette, "Обновить", ButtonKind::Primary)
+                                {
                                     action = Some(UpdateAction::Download {
                                         install: true,
                                         binary,
                                     });
                                 }
-                                if ui.button("Пропустить эту версию").clicked() {
+                                if style_button(
+                                    ui,
+                                    palette,
+                                    "Пропустить эту версию",
+                                    ButtonKind::Secondary,
+                                ) {
                                     action = Some(UpdateAction::Skip);
                                 }
                             });
@@ -3230,9 +3235,10 @@ impl DctoolsApp {
                             } else {
                                 format!("Установлена последняя тестовая сборка: {version}.")
                             };
-                            ui.label(egui::RichText::new(label).strong().size(15.0));
+                            ui.label(title_text(label));
                             ui.add_space(8.0);
-                            let notes_max = (ui.available_height() - 70.0).max(90.0);
+                            let notes_max =
+                                (ui.available_height() - MODAL_FOOTER_HEIGHT - 48.0).max(90.0);
                             draw_update_notes(
                                 ui,
                                 palette,
@@ -3240,11 +3246,16 @@ impl DctoolsApp {
                                 "update_notes_uptodate",
                                 notes_max,
                             );
-                            let gap = (ui.available_height() - 34.0).max(6.0);
-                            ui.add_space(gap);
-                            if ui.button("Проверить снова").clicked() {
-                                action = Some(UpdateAction::Recheck);
-                            }
+                            modal_footer(ui, palette, |ui| {
+                                if style_button(ui, palette, "Проверить снова", ButtonKind::Primary)
+                                {
+                                    action = Some(UpdateAction::Recheck);
+                                }
+                                if style_button(ui, palette, "Закрыть", ButtonKind::Secondary)
+                                {
+                                    action = Some(UpdateAction::Close);
+                                }
+                            });
                         }
                         UpdatePhase::Downloading {
                             received,
@@ -3257,25 +3268,30 @@ impl DctoolsApp {
                             } else {
                                 0.0
                             };
-                            ui.label(if *install {
+                            ui.label(value_text(if *install {
                                 "Скачиваю обновление…"
                             } else if *binary {
                                 "Скачиваю тестовую сборку…"
                             } else {
                                 "Скачиваю установщик…"
-                            });
+                            }));
                             ui.add(egui::ProgressBar::new(fraction).show_percentage());
                             if *total > 0 {
-                                ui.label(
-                                    egui::RichText::new(format!(
+                                ui.label(hint_text(
+                                    format!(
                                         "{:.1} из {:.1} МБ",
                                         *received as f64 / 1_048_576.0,
                                         *total as f64 / 1_048_576.0
-                                    ))
-                                    .small()
-                                    .color(palette.muted),
-                                );
+                                    ),
+                                    palette,
+                                ));
                             }
+                            modal_footer(ui, palette, |ui| {
+                                if style_button(ui, palette, "Закрыть", ButtonKind::Secondary)
+                                {
+                                    action = Some(UpdateAction::Close);
+                                }
+                            });
                         }
                         UpdatePhase::Ready {
                             path,
@@ -3283,74 +3299,101 @@ impl DctoolsApp {
                             install,
                         } => {
                             if *install {
-                                ui.label(
-                                    egui::RichText::new("Скачивание обновления завершено.")
-                                        .strong()
-                                        .size(15.0),
-                                );
+                                ui.label(title_text("Скачивание обновления завершено."));
                                 if *binary {
                                     ui.label(
                                         egui::RichText::new("Тестовая сборка · не релиз")
-                                            .small()
+                                            .size(12.5)
                                             .color(palette.accent),
                                     );
                                 }
                                 ui.add_space(8.0);
-                                ui.label("Обновить сейчас и перезапустить программу?");
-                                ui.label("Можно отложить — файл останется скачанным.");
-                                ui.label(
-                                    egui::RichText::new(path.display().to_string())
-                                        .small()
-                                        .color(palette.muted),
+                                ui.label(value_text("Обновить сейчас и перезапустить программу?"));
+                                ui.label(note_text(
+                                    "Можно отложить — файл останется скачанным.",
+                                    palette,
+                                ));
+                                ui.add(
+                                    egui::Label::new(mono_hint_text(
+                                        path.display().to_string(),
+                                        palette,
+                                    ))
+                                    .wrap(),
                                 );
-                                let gap = (ui.available_height() - 64.0).max(6.0);
-                                ui.add_space(gap);
-                                ui.horizontal(|ui| {
-                                    if ui.button("Обновить сейчас").clicked() {
+                                modal_footer(ui, palette, |ui| {
+                                    if style_button(
+                                        ui,
+                                        palette,
+                                        "Обновить сейчас",
+                                        ButtonKind::Primary,
+                                    ) {
                                         action = Some(UpdateAction::ApplyNow);
                                     }
-                                    if ui.button("Обновить позже").clicked() {
+                                    if style_button(
+                                        ui,
+                                        palette,
+                                        "Обновить позже",
+                                        ButtonKind::Secondary,
+                                    ) {
                                         action = Some(UpdateAction::ApplyLater);
                                     }
-                                    if ui.button("Показать в папке").clicked() {
+                                    if style_button(
+                                        ui,
+                                        palette,
+                                        "Показать в папке",
+                                        ButtonKind::Ghost,
+                                    ) {
                                         action = Some(UpdateAction::OpenFolder(path.clone()));
                                     }
                                 });
                             } else {
-                                ui.label(if *binary {
+                                ui.label(title_text(if *binary {
                                     "Бинарник сохранён."
                                 } else {
                                     "Установщик сохранён."
-                                });
+                                }));
                                 if *binary {
                                     ui.label(
                                         egui::RichText::new("Тестовая сборка · не релиз")
-                                            .small()
+                                            .size(12.5)
                                             .color(palette.accent),
                                     );
                                 }
-                                ui.label(
-                                    egui::RichText::new(path.display().to_string())
-                                        .small()
-                                        .color(palette.muted),
+                                ui.add(
+                                    egui::Label::new(mono_hint_text(
+                                        path.display().to_string(),
+                                        palette,
+                                    ))
+                                    .wrap(),
                                 );
-                                let gap = (ui.available_height() - 34.0).max(6.0);
-                                ui.add_space(gap);
-                                if ui.button("Показать в папке").clicked() {
-                                    action = Some(UpdateAction::OpenFolder(path.clone()));
-                                }
+                                modal_footer(ui, palette, |ui| {
+                                    if style_button(
+                                        ui,
+                                        palette,
+                                        "Показать в папке",
+                                        ButtonKind::Primary,
+                                    ) {
+                                        action = Some(UpdateAction::OpenFolder(path.clone()));
+                                    }
+                                    if style_button(ui, palette, "Закрыть", ButtonKind::Secondary)
+                                    {
+                                        action = Some(UpdateAction::Close);
+                                    }
+                                });
                             }
                         }
                         UpdatePhase::Error(err) => {
-                            ui.label(
-                                egui::RichText::new(format!("Не удалось: {err}"))
-                                    .color(palette.danger),
-                            );
-                            let gap = (ui.available_height() - 34.0).max(6.0);
-                            ui.add_space(gap);
-                            if ui.button("Повторить").clicked() {
-                                action = Some(UpdateAction::Recheck);
-                            }
+                            error_box(ui, palette, &format!("Не удалось: {err}"));
+                            modal_footer(ui, palette, |ui| {
+                                if style_button(ui, palette, "Повторить", ButtonKind::Primary)
+                                {
+                                    action = Some(UpdateAction::Recheck);
+                                }
+                                if style_button(ui, palette, "Закрыть", ButtonKind::Secondary)
+                                {
+                                    action = Some(UpdateAction::Close);
+                                }
+                            });
                         }
                     },
                 )
@@ -3437,6 +3480,9 @@ impl DctoolsApp {
                     self.updates.open = false;
                     self.set_status("Обновление отложено — файл остаётся скачанным", false);
                 }
+            }
+            Some(UpdateAction::Close) => {
+                self.updates.open = false;
             }
             None => {}
         }
@@ -3874,6 +3920,7 @@ fn print_report_window(
 ) {
     let mut open_flag = *open;
     let mut close_after_save = false;
+    let mut footer_error: Option<String> = None;
     crate::progress::show_modal(
         ctx,
         "modal_print_report",
@@ -3881,88 +3928,121 @@ fn print_report_window(
         Some(&mut open_flag),
         |ui| {
             let Some(report) = report else {
-                ui.label("Файл журнала ещё не создан или за сегодня нет записей.");
+                ui.label(title_text("Отчёт о печати за день"));
+                ui.label(note_text(
+                    "Файл журнала ещё не создан или за сегодня нет записей.",
+                    palette,
+                ));
+                modal_footer(ui, palette, |ui| {
+                    if style_button(ui, palette, "Закрыть", ButtonKind::Primary) {
+                        close_after_save = true;
+                    }
+                });
                 return;
             };
-            ui.label(egui::RichText::new(format!("Отчёт о печати за {}", report.day)).strong());
-            ui.add_space(6.0);
-            ui.monospace(format!(
-                "Этикетки DataMatrix (ручная печать): {} шт.",
-                report.total_dm
-            ));
-            ui.monospace(format!(
-                "Этикетки DataMatrix (авто из папки): {} шт.",
-                report.total_auto
-            ));
-            ui.monospace(format!(
-                "Этикетки EAN-13 («Этикетка»): {} шт.",
-                report.total_ean
-            ));
-            ui.monospace(format!("ИТОГО напечатано этикеток: {} шт.", report.grand));
+            ui.label(title_text(format!("Отчёт о печати за {}", report.day)));
             ui.add_space(4.0);
-            ui.label(
-                egui::RichText::new(format!("Строк в журнале: {}", report.rows.len()))
-                    .small()
-                    .color(palette.muted),
-            );
-            ui.add_space(10.0);
-            if ui.button("Сохранить CSV…").clicked() {
-                if let Some(path) = rfd::FileDialog::new()
-                    .set_file_name(format!("отчёт_печать_{}.csv", report.day))
-                    .add_filter("CSV", &["csv"])
-                    .save_file()
-                {
-                    let mut content = "Время;Событие\n".to_string();
-                    content.push_str(&format!(
-                        "{};ИТОГО этикеток: {}\n",
-                        report.day, report.grand
-                    ));
-                    for (stamp, text) in &report.rows {
-                        content.push_str(&format!("{stamp};{text}\n"));
+            egui::Grid::new("print_report_stats")
+                .num_columns(4)
+                .spacing([14.0, 6.0])
+                .show(ui, |ui| {
+                    ui.label(hint_text("DataMatrix · ручная печать", palette));
+                    ui.label(value_text(format!("{} шт.", report.total_dm)));
+                    ui.label(hint_text("DataMatrix · авто из папки", palette));
+                    ui.label(value_text(format!("{} шт.", report.total_auto)));
+                    ui.end_row();
+                    ui.label(hint_text("EAN-13 «Этикетка»", palette));
+                    ui.label(value_text(format!("{} шт.", report.total_ean)));
+                    ui.label(hint_text("Строк в журнале", palette));
+                    ui.label(value_text(report.rows.len().to_string()));
+                    ui.end_row();
+                });
+            ui.add_space(4.0);
+            egui::Frame::new()
+                .fill(palette.accent_soft)
+                .stroke(egui::Stroke::new(1.0_f32, palette.border))
+                .corner_radius(8)
+                .inner_margin(egui::Margin::symmetric(10, 8))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            egui::RichText::new("Итого напечатано этикеток")
+                                .size(13.0)
+                                .strong(),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(total_text(format!("{} шт.", report.grand), palette));
+                        });
+                    });
+                });
+            modal_footer(ui, palette, |ui| {
+                if style_button(ui, palette, "Сохранить CSV…", ButtonKind::Primary) {
+                    if let Some(path) = rfd::FileDialog::new()
+                        .set_file_name(format!("отчёт_печать_{}.csv", report.day))
+                        .add_filter("CSV", &["csv"])
+                        .save_file()
+                    {
+                        let mut content = "Время;Событие\n".to_string();
+                        content.push_str(&format!(
+                            "{};ИТОГО этикеток: {}\n",
+                            report.day, report.grand
+                        ));
+                        for (stamp, text) in &report.rows {
+                            content.push_str(&format!("{stamp};{text}\n"));
+                        }
+                        match std::fs::write(&path, content) {
+                            Ok(()) => close_after_save = true,
+                            Err(err) => footer_error = Some(format!("Ошибка CSV: {err}")),
+                        }
                     }
-                    let _ = std::fs::write(&path, content);
+                }
+                if style_button(ui, palette, "Сохранить XLSX…", ButtonKind::Secondary) {
+                    if let Some(path) = rfd::FileDialog::new()
+                        .set_file_name(format!("отчёт_печать_{}.xlsx", report.day))
+                        .add_filter("Excel", &["xlsx"])
+                        .save_file()
+                    {
+                        let mut table = vec![
+                            vec![format!("Отчёт о печати за {}", report.day), String::new()],
+                            vec![String::new(), String::new()],
+                            vec![
+                                "Этикетки DataMatrix (ручная печать)".to_string(),
+                                report.total_dm.to_string(),
+                            ],
+                            vec![
+                                "Этикетки DataMatrix (авто из папки)".to_string(),
+                                report.total_auto.to_string(),
+                            ],
+                            vec!["Этикетки EAN-13".to_string(), report.total_ean.to_string()],
+                            vec!["ИТОГО этикеток".to_string(), report.grand.to_string()],
+                            vec![String::new(), String::new()],
+                            vec!["Время".to_string(), "Событие".to_string()],
+                        ];
+                        for (stamp, text) in &report.rows {
+                            table.push(vec![stamp.clone(), text.clone()]);
+                        }
+                        let saved = dctools_convert::write_rows(&table)
+                            .map_err(|err| err.to_string())
+                            .and_then(|bytes| {
+                                std::fs::write(&path, bytes).map_err(|err| err.to_string())
+                            });
+                        match saved {
+                            Ok(()) => close_after_save = true,
+                            Err(err) => footer_error = Some(format!("Ошибка XLSX: {err}")),
+                        }
+                    }
+                }
+                if style_button(ui, palette, "Закрыть", ButtonKind::Ghost) {
                     close_after_save = true;
                 }
-            }
-            if ui.button("Сохранить XLSX…").clicked() {
-                if let Some(path) = rfd::FileDialog::new()
-                    .set_file_name(format!("отчёт_печать_{}.xlsx", report.day))
-                    .add_filter("Excel", &["xlsx"])
-                    .save_file()
-                {
-                    let mut table = vec![
-                        vec![format!("Отчёт о печати за {}", report.day), String::new()],
-                        vec![String::new(), String::new()],
-                        vec![
-                            "Этикетки DataMatrix (ручная печать)".to_string(),
-                            report.total_dm.to_string(),
-                        ],
-                        vec![
-                            "Этикетки DataMatrix (авто из папки)".to_string(),
-                            report.total_auto.to_string(),
-                        ],
-                        vec!["Этикетки EAN-13".to_string(), report.total_ean.to_string()],
-                        vec!["ИТОГО этикеток".to_string(), report.grand.to_string()],
-                        vec![String::new(), String::new()],
-                        vec!["Время".to_string(), "Событие".to_string()],
-                    ];
-                    for (stamp, text) in &report.rows {
-                        table.push(vec![stamp.clone(), text.clone()]);
-                    }
-                    match dctools_convert::write_rows(&table) {
-                        Ok(bytes) => {
-                            let _ = std::fs::write(&path, bytes);
-                            close_after_save = true;
-                        }
-                        Err(err) => {
-                            ui.colored_label(
-                                palette.danger,
-                                format!("Не удалось сохранить XLSX: {err}"),
-                            );
-                        }
-                    }
+                if let Some(err) = footer_error.as_deref() {
+                    let response = ui.add(
+                        egui::Label::new(egui::RichText::new(err).size(12.0).color(palette.danger))
+                            .truncate(),
+                    );
+                    response.on_hover_text(err);
                 }
-            }
+            });
         },
     );
     if close_after_save {
@@ -3987,14 +4067,52 @@ fn scanner_diag_window(
         Some(&mut open_flag),
         |ui| {
             let Some(text) = text else {
-                ui.label("Отчёт ещё не собран.");
+                ui.label(note_text("Отчёт ещё не собран.", palette));
+                modal_footer(ui, palette, |ui| {
+                    if style_button(ui, palette, "Закрыть", ButtonKind::Primary) {
+                        close_after_save = true;
+                    }
+                });
                 return;
             };
             ui.horizontal(|ui| {
-                if ui.button("Копировать").clicked() {
+                ui.label(section_label_text("Отчёт диагностики", palette));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(hint_text(
+                        format!("Символов: {}", text.chars().count()),
+                        palette,
+                    ));
+                });
+            });
+            ui.add_space(4.0);
+            let scroll_height = (ui.available_height() - MODAL_FOOTER_HEIGHT - 8.0).max(80.0);
+            egui::Frame::new()
+                .fill(palette.card_alt)
+                .stroke(egui::Stroke::new(1.0_f32, palette.border))
+                .corner_radius(6)
+                .inner_margin(6)
+                .show(ui, |ui| {
+                    egui::ScrollArea::vertical()
+                        .id_salt("scanner_diag_scroll")
+                        .auto_shrink([false, false])
+                        .max_height((scroll_height - 12.0).max(60.0))
+                        .show(ui, |ui| {
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(text)
+                                        .size(12.5)
+                                        .monospace()
+                                        .color(palette.text),
+                                )
+                                .selectable(true),
+                            );
+                        });
+                });
+            modal_footer(ui, palette, |ui| {
+                if style_button(ui, palette, "Копировать", ButtonKind::Primary) {
                     ui.ctx().copy_text(text.to_string());
                 }
-                if ui.button("Сохранить…").clicked()
+                if style_button(ui, palette, "Сохранить…", ButtonKind::Secondary)
                     && let Some(path) = rfd::FileDialog::new()
                         .set_file_name("журнал_диагностики_сканера.txt")
                         .add_filter("Текст", &["txt"])
@@ -4003,21 +4121,10 @@ fn scanner_diag_window(
                 {
                     close_after_save = true;
                 }
-                ui.label(
-                    egui::RichText::new(format!("Символов: {}", text.chars().count()))
-                        .small()
-                        .color(palette.muted),
-                );
+                if style_button(ui, palette, "Закрыть", ButtonKind::Ghost) {
+                    close_after_save = true;
+                }
             });
-            ui.separator();
-            egui::ScrollArea::vertical()
-                .max_height((ui.available_height() - 4.0).max(80.0))
-                .show(ui, |ui| {
-                    ui.add(
-                        egui::Label::new(egui::RichText::new(text).small().monospace())
-                            .selectable(true),
-                    );
-                });
         },
     );
     if close_after_save {
@@ -4128,14 +4235,17 @@ impl DctoolsApp {
         let form_width = (available - 24.0).max(320.0);
         ui.heading("Этикетка");
         ui.add_space(6.0);
-        ui.label("Одна этикетка: заполните поля и укажите код маркировки.");
+        ui.label(subtitle_text(
+            "Одна этикетка: заполните поля и укажите код маркировки.",
+            &palette,
+        ));
         ui.add_space(6.0);
 
         ui.vertical(|ui| {
             ui.set_max_width(form_width);
             let field_w = (form_width - 460.0).clamp(140.0, 560.0);
             ui.horizontal(|ui| {
-                ui.label("Размер, мм:");
+                ui.label(field_label_text("Размер, мм:", &palette));
                 egui::ComboBox::from_id_salt("single_size")
                     .selected_text(self.single.size.clone())
                     .show_ui(ui, |ui| {
@@ -4150,22 +4260,22 @@ impl DctoolsApp {
                 .num_columns(2)
                 .spacing([12.0, 6.0])
                 .show(ui, |ui| {
-                    ui.label("Код маркировки:");
+                    ui.label(field_label_text("Код маркировки:", &palette));
                     text_field(ui, &mut self.single.code, field_w);
                     ui.end_row();
-                    ui.label("Наименование:");
+                    ui.label(field_label_text("Наименование:", &palette));
                     text_field(ui, &mut self.single.heading, field_w);
                     ui.end_row();
-                    ui.label("Цена / EAN:");
+                    ui.label(field_label_text("Цена / EAN:", &palette));
                     text_field(ui, &mut self.single.price, field_w);
                     ui.end_row();
-                    ui.label("Дата производства:");
+                    ui.label(field_label_text("Дата производства:", &palette));
                     text_field(ui, &mut self.single.production_date, field_w);
                     ui.end_row();
-                    ui.label("Годен до:");
+                    ui.label(field_label_text("Годен до:", &palette));
                     text_field(ui, &mut self.single.expiry, field_w);
                     ui.end_row();
-                    ui.label("Партия:");
+                    ui.label(field_label_text("Партия:", &palette));
                     let batch_w = field_w;
                     let batch_max = field_max_chars(ui, batch_w);
                     text_field_max(ui, &mut self.single.batch, batch_w, Some(batch_max));
@@ -4175,17 +4285,20 @@ impl DctoolsApp {
 
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                ui.label("Папка вывода:");
-                if ui.button("Выбрать…").clicked()
+                ui.label(field_label_text("Папка вывода:", &palette));
+                if style_button(ui, &palette, "Выбрать…", ButtonKind::Secondary)
                     && let Some(dir) = rfd::FileDialog::new().pick_folder()
                 {
                     self.single.output_dir = dir;
                 }
-                ui.label(self.single.output_dir.display().to_string());
+                ui.label(mono_hint_text(
+                    self.single.output_dir.display().to_string(),
+                    &palette,
+                ));
             });
 
             ui.add_space(12.0);
-            if ui.button("Сгенерировать PDF").clicked() {
+            if style_button(ui, &palette, "Сгенерировать PDF", ButtonKind::Primary) {
                 self.single_generate();
             }
         });
@@ -4224,11 +4337,7 @@ impl DctoolsApp {
             let mut pick_source: u8 = 0;
             let mut clear_source = false;
             ui.horizontal(|ui| {
-                ui.label(
-                    egui::RichText::new("Источник:")
-                        .strong()
-                        .color(palette.text),
-                );
+                ui.label(field_label_text("Источник:", &palette));
                 let field_w = (ui.available_width() - 250.0).max(140.0);
                 let source_clicked = self.source_field_ui(ui, &palette, field_w);
                 clear_source = choose_source_buttons(ui, &mut pick_source, &palette);
@@ -4250,7 +4359,7 @@ impl DctoolsApp {
 
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                ui.label("Размер, мм:");
+                ui.label(field_label_text("Размер, мм:", &palette));
                 egui::ComboBox::from_id_salt("label_size")
                     .selected_text(self.labels.size.clone())
                     .show_ui(ui, |ui| {
@@ -4271,7 +4380,7 @@ impl DctoolsApp {
                 .num_columns(5)
                 .spacing([12.0, 6.0])
                 .show(ui, |ui| {
-                    ui.label("Дата производства:");
+                    ui.label(field_label_text("Дата производства:", &palette));
                     ui.horizontal(|ui| {
                         let format = self.labels.prod_format;
                         let err = date_field(
@@ -4296,7 +4405,7 @@ impl DctoolsApp {
                     ui.checkbox(&mut self.labels.bold_date, "Жирн.");
                     font_size_combo(ui, &mut self.labels.font_date, "font_date");
                     ui.end_row();
-                    ui.label("Годен до:");
+                    ui.label(field_label_text("Годен до:", &palette));
                     ui.horizontal(|ui| {
                         let format = self.labels.exp_format;
                         let extra = if !self.labels.production_date.trim().is_empty()
@@ -4333,7 +4442,7 @@ impl DctoolsApp {
                     ui.checkbox(&mut self.labels.bold_expiry, "Жирн.");
                     font_size_combo(ui, &mut self.labels.font_expiry, "font_expiry");
                     ui.end_row();
-                    ui.label("Партия:");
+                    ui.label(field_label_text("Партия:", &palette));
                     let batch_w = date_w + 108.0 + 8.0;
                     let batch_max = field_max_chars(ui, batch_w);
                     text_field_max(ui, &mut self.labels.batch, batch_w, Some(batch_max));
@@ -4355,7 +4464,7 @@ impl DctoolsApp {
                 self.labels.date_alert_deadline = None;
             }
             ui.horizontal(|ui| {
-                ui.label("Код, пт:");
+                ui.label(field_label_text("Код, пт:", &palette));
                 font_size_combo(ui, &mut self.labels.font_pt, "font_code");
                 ui.checkbox(&mut self.labels.bold_code, "Код жирным");
             });
@@ -4363,33 +4472,45 @@ impl DctoolsApp {
 
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                ui.label("Папка вывода:");
-                if ui.button("Выбрать…").clicked()
+                ui.label(field_label_text("Папка вывода:", &palette));
+                if style_button(ui, &palette, "Выбрать…", ButtonKind::Secondary)
                     && let Some(dir) = rfd::FileDialog::new().pick_folder()
                 {
                     self.labels.output_dir = dir;
                 }
-                ui.label(self.labels.output_dir.display().to_string());
+                ui.label(mono_hint_text(
+                    self.labels.output_dir.display().to_string(),
+                    &palette,
+                ));
             });
 
             ui.add_space(12.0);
             ui.horizontal_wrapped(|ui| {
-                if ui
-                    .button("Сгенерировать PDF")
-                    .on_hover_text("Создать PDF-лист этикеток из загруженных кодов")
-                    .clicked()
+                if style_button_response(
+                    ui,
+                    &palette,
+                    "Сгенерировать PDF",
+                    ButtonKind::Primary,
+                    true,
+                )
+                .on_hover_text("Создать PDF-лист этикеток из загруженных кодов")
+                .clicked()
                 {
                     self.generate_labels();
                 }
-                if ui
-                    .button("Проверить коды")
-                    .on_hover_text("Сколько кодов загружено, есть ли повторы, какая длина")
-                    .clicked()
+                if style_button_response(
+                    ui,
+                    &palette,
+                    "Проверить коды",
+                    ButtonKind::Secondary,
+                    true,
+                )
+                .on_hover_text("Сколько кодов загружено, есть ли повторы, какая длина")
+                .clicked()
                 {
                     self.check_codes();
                 }
-                if ui
-                    .button("Журнал с КМ")
+                if style_button_response(ui, &palette, "Журнал с КМ", ButtonKind::Secondary, true)
                     .on_hover_text(
                         "Показать загруженные коды с FNC1/GS и статистикой; можно сохранить в файл",
                     )
@@ -4397,8 +4518,7 @@ impl DctoolsApp {
                 {
                     self.open_code_journal();
                 }
-                if ui
-                    .button("Отчёт о партии")
+                if style_button_response(ui, &palette, "Отчёт о партии", ButtonKind::Ghost, true)
                     .on_hover_text("Сохранить текстовый отчёт: параметры этикетки и статистику")
                     .clicked()
                 {
@@ -4407,16 +4527,18 @@ impl DctoolsApp {
             });
             ui.add_space(6.0);
             ui.horizontal_wrapped(|ui| {
-                if ui.button("Сохранить шаблон").clicked() {
+                if style_button(ui, &palette, "Сохранить шаблон", ButtonKind::Secondary)
+                {
                     self.save_template();
                 }
-                if ui.button("Загрузить шаблон").clicked() {
+                if style_button(ui, &palette, "Загрузить шаблон", ButtonKind::Secondary)
+                {
                     self.load_template();
                 }
-                if ui.button("Открыть папку").clicked() {
+                if style_button(ui, &palette, "Открыть папку", ButtonKind::Secondary) {
                     self.open_output_dir();
                 }
-                if ui.button("Печать").clicked() {
+                if style_button(ui, &palette, "Печать", ButtonKind::Ghost) {
                     self.print_last_pdf();
                 }
             });
@@ -4431,7 +4553,7 @@ impl DctoolsApp {
                 if square {
                     self.labels.code_pos = CodePos::Center;
                 }
-                ui.label("Код на этикетке:");
+                ui.label(field_label_text("Код на этикетке:", &palette));
                 // Не выпадающий список, а видимые варианты: без прокрутки
                 // и без «прыгающего» меню у нижнего края окна.
                 ui.selectable_value(&mut self.labels.code_pos, CodePos::Center, "по центру");
@@ -4440,37 +4562,29 @@ impl DctoolsApp {
                     ui.selectable_value(&mut self.labels.code_pos, CodePos::Right, "справа");
                 }
                 if square {
-                    ui.label(
-                        egui::RichText::new("на квадратной этикетке — только по центру")
-                            .small()
-                            .color(palette.muted),
-                    );
+                    ui.label(hint_text(
+                        "на квадратной этикетке — только по центру",
+                        &palette,
+                    ));
                 }
                 ui.add_space(16.0);
-                ui.label(
-                    egui::RichText::new(format!("Кодов в файле: {}", self.labels.codes.len()))
-                        .small()
-                        .color(palette.muted),
-                );
+                ui.label(hint_text(
+                    format!("Кодов в файле: {}", self.labels.codes.len()),
+                    &palette,
+                ));
             });
             ui.add_space(8.0);
             let size = self.labels.size.clone();
             let previews: Vec<String> = self.labels.codes.iter().take(30).cloned().collect();
             if previews.is_empty() {
-                ui.label(
-                    egui::RichText::new("Выберите файл с кодами (CSV или PDF)")
-                        .color(palette.muted),
-                );
+                ui.label(note_text("Выберите файл с кодами (CSV или PDF)", &palette));
                 ui.add_space(8.0);
                 label_preview(ui, &palette, &self.labels.preview(), preview_width, None);
                 ui.add_space(4.0);
-                ui.label(
-                    egui::RichText::new(
-                        "Образец этикетки без кодов — DataMatrix появится после загрузки CSV",
-                    )
-                    .small()
-                    .color(palette.muted),
-                );
+                ui.label(hint_text(
+                    "Образец этикетки без кодов — DataMatrix появится после загрузки CSV",
+                    &palette,
+                ));
             } else {
                 egui::Grid::new("labels_preview_grid")
                     .num_columns(2)
@@ -4487,11 +4601,7 @@ impl DctoolsApp {
                                     dm.as_ref(),
                                 );
                                 ui.add_space(4.0);
-                                ui.label(
-                                    egui::RichText::new(describe_ais(code))
-                                        .small()
-                                        .color(palette.muted),
-                                );
+                                ui.label(hint_text(describe_ais(code), &palette));
                             });
                             ui.end_row();
                         }
@@ -4511,7 +4621,10 @@ impl DctoolsApp {
         ui.vertical(|ui| {
             ui.set_max_width(form_width);
             let field_w = (form_width - 460.0).clamp(140.0, 560.0);
-            ui.label("Коды маркировки — по одному в строке:");
+            ui.label(field_label_text(
+                "Коды маркировки — по одному в строке:",
+                &palette,
+            ));
             ui.add(
                 egui::TextEdit::multiline(&mut self.quick.text)
                     .desired_rows(8)
@@ -4520,28 +4633,26 @@ impl DctoolsApp {
             );
 
             ui.add_space(6.0);
-            ui.label(
-                egui::RichText::new(
-                    "Каждый код печатается на отдельном листе A4 и занимает его целиком.",
-                )
-                .small(),
-            );
+            ui.label(hint_text(
+                "Каждый код печатается на отдельном листе A4 и занимает его целиком.",
+                &palette,
+            ));
 
             ui.add_space(6.0);
             egui::Grid::new("quick_fields")
                 .num_columns(2)
                 .spacing([12.0, 6.0])
                 .show(ui, |ui| {
-                    ui.label("Наименование:");
+                    ui.label(field_label_text("Наименование:", &palette));
                     text_field(ui, &mut self.quick.heading, field_w);
                     ui.end_row();
-                    ui.label("Дата производства:");
+                    ui.label(field_label_text("Дата производства:", &palette));
                     text_field(ui, &mut self.quick.production_date, field_w);
                     ui.end_row();
-                    ui.label("Годен до:");
+                    ui.label(field_label_text("Годен до:", &palette));
                     text_field(ui, &mut self.quick.expiry, field_w);
                     ui.end_row();
-                    ui.label("Партия:");
+                    ui.label(field_label_text("Партия:", &palette));
                     let batch_w = field_w;
                     let batch_max = field_max_chars(ui, batch_w);
                     text_field_max(ui, &mut self.quick.batch, batch_w, Some(batch_max));
@@ -4551,17 +4662,20 @@ impl DctoolsApp {
 
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                ui.label("Папка вывода:");
-                if ui.button("Выбрать…").clicked()
+                ui.label(field_label_text("Папка вывода:", &palette));
+                if style_button(ui, &palette, "Выбрать…", ButtonKind::Secondary)
                     && let Some(dir) = rfd::FileDialog::new().pick_folder()
                 {
                     self.quick.output_dir = dir;
                 }
-                ui.label(self.quick.output_dir.display().to_string());
+                ui.label(mono_hint_text(
+                    self.quick.output_dir.display().to_string(),
+                    &palette,
+                ));
             });
 
             ui.add_space(12.0);
-            if ui.button("Сгенерировать PDF").clicked() {
+            if style_button(ui, &palette, "Сгенерировать PDF", ButtonKind::Primary) {
                 self.quick_generate();
             }
         });
@@ -4589,30 +4703,32 @@ impl DctoolsApp {
     }
 
     fn pdf_ui(&mut self, ui: &mut egui::Ui) {
+        let palette = self.skin.palette();
         ui.heading("PDF → CSV");
         ui.add_space(6.0);
 
         ui.horizontal(|ui| {
-            ui.label("PDF:");
-            if ui.button("Выбрать…").clicked()
+            ui.label(field_label_text("PDF:", &palette));
+            if style_button(ui, &palette, "Выбрать…", ButtonKind::Secondary)
                 && let Some(path) = rfd::FileDialog::new()
                     .add_filter("PDF", &["pdf"])
                     .pick_file()
             {
                 self.pdf.pdf = Some(path);
             }
-            ui.label(
+            ui.label(mono_hint_text(
                 self.pdf
                     .pdf
                     .as_ref()
                     .map(|path| path.display().to_string())
                     .unwrap_or_else(|| "файл не выбран".to_string()),
-            );
+                &palette,
+            ));
         });
 
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            ui.label("Плотность, DPI:");
+            ui.label(field_label_text("Плотность, DPI:", &palette));
             egui::ComboBox::from_id_salt("dpi")
                 .selected_text(self.pdf.dpi.to_string())
                 .show_ui(ui, |ui| {
@@ -4624,17 +4740,25 @@ impl DctoolsApp {
 
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            ui.label("Папка вывода:");
-            if ui.button("Выбрать…").clicked()
+            ui.label(field_label_text("Папка вывода:", &palette));
+            if style_button(ui, &palette, "Выбрать…", ButtonKind::Secondary)
                 && let Some(dir) = rfd::FileDialog::new().pick_folder()
             {
                 self.pdf.output_dir = dir;
             }
-            ui.label(self.pdf.output_dir.display().to_string());
+            ui.label(mono_hint_text(
+                self.pdf.output_dir.display().to_string(),
+                &palette,
+            ));
         });
 
         ui.add_space(12.0);
-        if ui.button("Распознать и сохранить CSV").clicked() {
+        if style_button(
+            ui,
+            &palette,
+            "Распознать и сохранить CSV",
+            ButtonKind::Primary,
+        ) {
             self.convert_pdf();
         }
     }
@@ -4645,21 +4769,24 @@ impl DctoolsApp {
         ui.add_space(6.0);
 
         ui.horizontal(|ui| {
-            if ui.button("Добавить PDF…").clicked()
+            if style_button(ui, &palette, "Добавить PDF…", ButtonKind::Primary)
                 && let Some(paths) = rfd::FileDialog::new()
                     .add_filter("PDF", &["pdf"])
                     .pick_files()
             {
                 self.merge.files.extend(paths);
             }
-            if ui.button("Очистить список").clicked() {
+            if style_button(ui, &palette, "Очистить список", ButtonKind::Secondary) {
                 self.merge.files.clear();
             }
         });
 
         ui.add_space(6.0);
         if self.merge.files.is_empty() {
-            ui.label("Файлы не добавлены — порядок в списке станет порядком страниц.");
+            ui.label(hint_text(
+                "Файлы не добавлены — порядок в списке станет порядком страниц.",
+                &palette,
+            ));
         }
         let mut remove: Option<usize> = None;
         let mut edit: Option<usize> = None;
@@ -4686,28 +4813,32 @@ impl DctoolsApp {
 
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            ui.label("Папка вывода:");
-            if ui.button("Выбрать…").clicked()
+            ui.label(field_label_text("Папка вывода:", &palette));
+            if style_button(ui, &palette, "Выбрать…", ButtonKind::Secondary)
                 && let Some(dir) = rfd::FileDialog::new().pick_folder()
             {
                 self.merge.output_dir = dir;
             }
-            ui.label(self.merge.output_dir.display().to_string());
+            ui.label(mono_hint_text(
+                self.merge.output_dir.display().to_string(),
+                &palette,
+            ));
         });
 
         ui.add_space(12.0);
-        if ui.button("Объединить PDF").clicked() {
+        if style_button(ui, &palette, "Объединить PDF", ButtonKind::Primary) {
             self.merge_pdfs();
         }
     }
 
     fn scanner_ui(&mut self, ui: &mut egui::Ui) {
+        let palette = self.skin.palette();
         ui.heading("Сканер");
         ui.add_space(6.0);
 
         ui.horizontal(|ui| {
-            ui.label("COM-порт:");
-            if ui.button("Обновить").clicked() {
+            ui.label(field_label_text("COM-порт:", &palette));
+            if style_button(ui, &palette, "Обновить", ButtonKind::Secondary) {
                 self.scanner.ports = dctools_scan::available_ports()
                     .into_iter()
                     .map(|port| port.port_name)
@@ -4732,7 +4863,7 @@ impl DctoolsApp {
                     }
                 });
 
-            ui.label("Скорость:");
+            ui.label(field_label_text("Скорость:", &palette));
             egui::ComboBox::from_id_salt("scanner_baud")
                 .selected_text(self.scanner.baud.to_string())
                 .show_ui(ui, |ui| {
@@ -4745,13 +4876,18 @@ impl DctoolsApp {
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             let connected = self.scanner.scanner.is_some();
-            if !connected && ui.button("Подключить").clicked() {
+            if !connected && style_button(ui, &palette, "Подключить", ButtonKind::Primary)
+            {
                 self.scanner_connect();
             }
-            if connected && ui.button("Отключить").clicked() {
+            if connected && style_button(ui, &palette, "Отключить", ButtonKind::Secondary)
+            {
                 self.scanner_disconnect();
             }
-            ui.label(format!("Получено кодов: {}", self.scanner.codes.len()));
+            ui.label(value_text(format!(
+                "Получено кодов: {}",
+                self.scanner.codes.len()
+            )));
         });
 
         ui.add_space(8.0);
@@ -4761,7 +4897,7 @@ impl DctoolsApp {
 
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            if ui.button("Сохранить CSV…").clicked()
+            if style_button(ui, &palette, "Сохранить CSV…", ButtonKind::Primary)
                 && let Some(path) = rfd::FileDialog::new()
                     .set_file_name("коды.csv")
                     .add_filter("CSV", &["csv"])
@@ -4775,10 +4911,11 @@ impl DctoolsApp {
                     Err(err) => self.set_status(format!("Ошибка записи CSV: {err}"), true),
                 }
             }
-            if ui.button("Очистить").clicked() {
+            if style_button(ui, &palette, "Очистить", ButtonKind::Secondary) {
                 self.scanner.codes.clear();
             }
-            if ui.button("Журнал диагностики…").clicked() {
+            if style_button(ui, &palette, "Журнал диагностики…", ButtonKind::Secondary)
+            {
                 self.scanner_diag_text = Some(dctools_scan::collect_diagnostic());
                 self.show_scanner_diag = true;
             }
@@ -4786,27 +4923,33 @@ impl DctoolsApp {
     }
 
     fn journal_ui(&mut self, ui: &mut egui::Ui) {
+        let palette = self.skin.palette();
         ui.heading("Журнал");
         ui.add_space(6.0);
         if self.journal.is_empty() {
-            ui.label("Пока нет записей — операции будут появляться здесь.");
+            ui.label(hint_text(
+                "Пока нет записей — операции будут появляться здесь.",
+                &palette,
+            ));
             return;
         }
         for line in self.journal.iter().rev() {
-            ui.label(egui::RichText::new(line).small().monospace());
+            ui.add(egui::Label::new(mono_hint_text(line, &palette)).wrap());
         }
     }
 
     fn converter_ui(&mut self, ui: &mut egui::Ui) {
+        let palette = self.skin.palette();
         ui.heading("Конвертер");
         ui.add_space(6.0);
-        ui.label(
+        ui.label(subtitle_text(
             "30 конверсий как в Python-версии: PDF, Word, Excel, HTML, Markdown, CSV, PNG и JPG.",
-        );
+            &palette,
+        ));
         ui.add_space(6.0);
 
         ui.horizontal(|ui| {
-            ui.label("Конверсия:");
+            ui.label(field_label_text("Конверсия:", &palette));
             egui::ComboBox::from_id_salt("conv_pair")
                 .selected_text(self.converter.pair.label())
                 .width((ui.available_width() - 160.0).clamp(200.0, 420.0))
@@ -4819,45 +4962,54 @@ impl DctoolsApp {
 
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            ui.label("Файл:");
-            if ui.button("Выбрать…").clicked()
+            ui.label(field_label_text("Файл:", &palette));
+            if style_button(ui, &palette, "Выбрать…", ButtonKind::Secondary)
                 && let Some(path) = rfd::FileDialog::new()
                     .add_filter("Входной файл", &[self.converter.pair.input_extension()])
                     .pick_file()
             {
                 self.converter.input = Some(path);
             }
-            ui.label(
+            ui.label(mono_hint_text(
                 self.converter
                     .input
                     .as_ref()
                     .map(|path| path.display().to_string())
                     .unwrap_or_else(|| "файл не выбран".to_string()),
-            );
+                &palette,
+            ));
         });
 
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            ui.label("Папка вывода:");
-            if ui.button("Выбрать…").clicked()
+            ui.label(field_label_text("Папка вывода:", &palette));
+            if style_button(ui, &palette, "Выбрать…", ButtonKind::Secondary)
                 && let Some(dir) = rfd::FileDialog::new().pick_folder()
             {
                 self.converter.output_dir = dir;
             }
-            ui.label(self.converter.output_dir.display().to_string());
+            ui.label(mono_hint_text(
+                self.converter.output_dir.display().to_string(),
+                &palette,
+            ));
         });
 
-        ui.add_space(6.0);
-        ui.label(
-            egui::RichText::new(format!(
-                "Результат: {}",
-                self.converter.pair.output_extension()
-            ))
-            .small(),
-        );
+        ui.add_space(8.0);
+        let result_ext = self.converter.pair.output_extension();
+        egui::Frame::new()
+            .fill(palette.accent_soft)
+            .stroke(egui::Stroke::new(1.0_f32, palette.border))
+            .corner_radius(8)
+            .inner_margin(egui::Margin::symmetric(11, 9))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(hint_text("Результат", &palette));
+                    ui.label(total_text(result_ext, &palette));
+                });
+            });
 
         ui.add_space(12.0);
-        if ui.button("Конвертировать").clicked() {
+        if style_button(ui, &palette, "Конвертировать", ButtonKind::Primary) {
             self.convert_file();
         }
     }
@@ -4866,28 +5018,40 @@ impl DctoolsApp {
 /// Одна кнопка выбора источника — «Выбрать…» с пунктами «Файлы…» и «Папка…».
 /// Нажатие выставляет `pick`: 1 — файлы, 2 — папка.
 fn choose_source_buttons(ui: &mut egui::Ui, pick: &mut u8, palette: &theme::Palette) -> bool {
-    let file_btn = if let Some(icon) = theme::icon("file-text", ui.visuals().text_color(), 16.0) {
-        ui.add(egui::Button::image(icon).min_size(egui::vec2(32.0, 32.0)))
+    let file_clicked = if let Some(icon) = theme::icon("file-text", palette.text, 16.0) {
+        ui.add(
+            egui::Button::image(icon)
+                .min_size(egui::vec2(34.0, 34.0))
+                .corner_radius(egui::CornerRadius::same(8))
+                .fill(palette.card_alt)
+                .stroke(egui::Stroke::new(1.0_f32, palette.border)),
+        )
+        .on_hover_text("CSV/TXT, PDF или изображения (PNG/JPG/BMP/WebP)")
+        .clicked()
     } else {
-        ui.add(egui::Button::new("Файлы").min_size(egui::vec2(32.0, 32.0)))
+        style_button_response(ui, palette, "Файлы", ButtonKind::Secondary, true)
+            .on_hover_text("CSV/TXT, PDF или изображения (PNG/JPG/BMP/WebP)")
+            .clicked()
     };
-    let file_clicked = file_btn.clicked();
-    file_btn
-        .clone()
-        .on_hover_text("CSV/TXT, PDF или изображения (PNG/JPG/BMP/WebP)");
     if file_clicked {
         *pick = 1;
     }
 
-    let folder_btn = if let Some(icon) = theme::icon("folder", ui.visuals().text_color(), 16.0) {
-        ui.add(egui::Button::image(icon).min_size(egui::vec2(32.0, 32.0)))
+    let folder_clicked = if let Some(icon) = theme::icon("folder", palette.text, 16.0) {
+        ui.add(
+            egui::Button::image(icon)
+                .min_size(egui::vec2(34.0, 34.0))
+                .corner_radius(egui::CornerRadius::same(8))
+                .fill(palette.card_alt)
+                .stroke(egui::Stroke::new(1.0_f32, palette.border)),
+        )
+        .on_hover_text("Папка целиком: все CSV/TXT/PDF и изображения рекурсивно")
+        .clicked()
     } else {
-        ui.add(egui::Button::new("Папка").min_size(egui::vec2(32.0, 32.0)))
+        style_button_response(ui, palette, "Папка", ButtonKind::Secondary, true)
+            .on_hover_text("Папка целиком: все CSV/TXT/PDF и изображения рекурсивно")
+            .clicked()
     };
-    let folder_clicked = folder_btn.clicked();
-    folder_btn
-        .clone()
-        .on_hover_text("Папка целиком: все CSV/TXT/PDF и изображения рекурсивно");
     if folder_clicked {
         *pick = 2;
     }
@@ -5061,7 +5225,7 @@ fn draw_update_notes(
     id_salt: &str,
     max_height: f32,
 ) {
-    ui.label(egui::RichText::new("Что нового:").strong().size(15.0));
+    ui.label(section_label_text("Что нового:", palette));
     ui.add_space(4.0);
     egui::ScrollArea::vertical()
         .id_salt(id_salt)
@@ -5072,7 +5236,7 @@ fn draw_update_notes(
                 ui.add(
                     egui::Label::new(
                         egui::RichText::new(format!("{}. {item}", index + 1))
-                            .size(13.5)
+                            .size(crate::progress::TEXT_NOTE_SIZE)
                             .color(palette.text),
                     )
                     .wrap(),
@@ -5258,37 +5422,31 @@ impl DctoolsApp {
             Some(&mut open),
             |ui| {
                 ui.horizontal(|ui| {
-                    if ui.button("Добавить файлы…").clicked() {
-                        action = Some(SourceFilesAction::AddFiles);
-                    }
-                    if ui.button("Добавить папку…").clicked() {
-                        action = Some(SourceFilesAction::AddFolder);
-                    }
-                    if !self.labels.source_files.is_empty() && ui.button("Очистить").clicked()
-                    {
-                        action = Some(SourceFilesAction::Clear);
-                    }
+                    ui.label(section_label_text("Файлы источника", palette));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(hint_text(
+                            format!("Файлов: {}", self.labels.source_files.len()),
+                            palette,
+                        ));
+                    });
                 });
-                ui.add_space(6.0);
+                ui.add_space(4.0);
+                let list_height = (ui.available_height() - MODAL_FOOTER_HEIGHT - 8.0).max(120.0);
                 egui::Frame::new()
                     .fill(palette.card_alt)
                     .stroke(egui::Stroke::new(1.0_f32, palette.border))
                     .corner_radius(6)
-                    .inner_margin(4)
+                    .inner_margin(6)
                     .show(ui, |ui| {
-                        ui.set_min_height(180.0);
-                        ui.set_max_height(200.0);
+                        ui.set_min_height(list_height);
+                        ui.set_max_height(list_height);
                         egui::ScrollArea::vertical()
                             .id_salt("source_files_scroll")
                             .auto_shrink([false, false])
-                            .max_height(190.0)
+                            .max_height((list_height - 12.0).max(80.0))
                             .show(ui, |ui| {
                                 if self.labels.source_files.is_empty() {
-                                    ui.label(
-                                        egui::RichText::new("Файлы не выбраны")
-                                            .small()
-                                            .color(palette.muted),
-                                    );
+                                    ui.label(hint_text("Файлы не выбраны", palette));
                                 } else {
                                     let files = self.labels.source_files.clone();
                                     let mut remove: Option<usize> = None;
@@ -5298,14 +5456,16 @@ impl DctoolsApp {
                                                 .file_name()
                                                 .map(|n| n.to_string_lossy().to_string())
                                                 .unwrap_or_else(|| path.display().to_string());
-                                            ui.label(
-                                                egui::RichText::new(format!("{}.", index + 1))
-                                                    .small()
-                                                    .color(palette.muted),
-                                            );
+                                            ui.label(mono_hint_text(
+                                                format!("{}.", index + 1),
+                                                palette,
+                                            ));
                                             ui.add(
                                                 egui::Label::new(
-                                                    egui::RichText::new(&name).small().monospace(),
+                                                    egui::RichText::new(&name)
+                                                        .size(12.5)
+                                                        .monospace()
+                                                        .color(palette.text),
                                                 )
                                                 .truncate(),
                                             )
@@ -5322,18 +5482,23 @@ impl DctoolsApp {
                                 }
                             });
                     });
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    ui.label(
-                        egui::RichText::new(format!("Файлов: {}", self.labels.source_files.len()))
-                            .small()
-                            .color(palette.muted),
-                    );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button("Закрыть").clicked() {
-                            action = Some(SourceFilesAction::Close);
-                        }
-                    });
+                modal_footer(ui, palette, |ui| {
+                    if style_button(ui, palette, "Добавить файлы…", ButtonKind::Primary)
+                    {
+                        action = Some(SourceFilesAction::AddFiles);
+                    }
+                    if style_button(ui, palette, "Добавить папку…", ButtonKind::Secondary)
+                    {
+                        action = Some(SourceFilesAction::AddFolder);
+                    }
+                    if style_button(ui, palette, "Закрыть", ButtonKind::Secondary) {
+                        action = Some(SourceFilesAction::Close);
+                    }
+                    if !self.labels.source_files.is_empty()
+                        && style_button(ui, palette, "Очистить", ButtonKind::Ghost)
+                    {
+                        action = Some(SourceFilesAction::Clear);
+                    }
                 });
             },
         );
@@ -5672,7 +5837,7 @@ fn text_field_max(ui: &mut egui::Ui, text: &mut String, width: f32, max: Option<
         egui::TextEdit::singleline(text)
             .desired_width(width)
             .clip_text(true)
-            .min_size(egui::vec2(width, 30.0)),
+            .min_size(egui::vec2(width, MODAL_BUTTON_HEIGHT)),
     );
 }
 
@@ -5681,7 +5846,7 @@ fn text_field(ui: &mut egui::Ui, text: &mut String, width: f32) {
         egui::TextEdit::singleline(text)
             .desired_width(width)
             .clip_text(true)
-            .min_size(egui::vec2(width, 30.0)),
+            .min_size(egui::vec2(width, MODAL_BUTTON_HEIGHT)),
     );
 }
 
