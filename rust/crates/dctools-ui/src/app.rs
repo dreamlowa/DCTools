@@ -2472,16 +2472,17 @@ impl eframe::App for DctoolsApp {
                     ui.add_enabled(false, egui::Button::new("Сканер"))
                         .on_hover_text("Сканер — в разработке");
                     ui.menu_button("Справка", |ui| {
-                        if ui.button("Сообщить об ошибке…").clicked() {
+                        if menu_item(ui, "bug", "Сообщить об ошибке…").clicked() {
                             action = Some(MenuAction::Feedback);
                             ui.close_menu();
                         }
-                        if ui.button("Предложить улучшение…").clicked() {
+                        if menu_item(ui, "lightbulb", "Предложить улучшение…").clicked()
+                        {
                             action = Some(MenuAction::FeedbackSuggestion);
                             ui.close_menu();
                         }
                         ui.separator();
-                        if menu_item(ui, "circle-question-mark", "Проверить обновления…").clicked()
+                        if menu_item(ui, "refresh-cw", "Проверить обновления…").clicked()
                         {
                             action = Some(MenuAction::CheckUpdates);
                             ui.close_menu();
@@ -2492,7 +2493,8 @@ impl eframe::App for DctoolsApp {
                             ui.close_menu();
                         }
                         ui.separator();
-                        if menu_item(ui, "grid-2x2", "О программе").clicked() {
+                        if menu_item(ui, "circle-question-mark", "О программе").clicked()
+                        {
                             action = Some(MenuAction::About);
                             ui.close_menu();
                         }
