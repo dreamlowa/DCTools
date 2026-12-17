@@ -25,14 +25,16 @@ use crate::paths::{downloads_dir, pdfium_library, unique_path, zint_exe};
 use crate::progress::{
     ButtonKind, MODAL_BUTTON_HEIGHT, MODAL_FOOTER_HEIGHT, OperationControl, ProgressModal,
     ProgressUnit, error_box, field_label_text, format_bytes, format_duration, hint_text,
-    icon_toggle, labeled_field, modal_footer, mono_hint_text, note_text, section_label_text,
-    style_button, style_button_enabled, style_button_response, subtitle_text, title_text,
-    total_text, value_text,
+    icon_combo, icon_toggle, labeled_field, modal_footer, mono_hint_text, note_text,
+    section_label_text, style_button, style_button_enabled, style_button_response, subtitle_text,
+    title_text, total_text, value_text,
 };
 use crate::settings::{Settings, settings_path, shared_config_path};
 use crate::theme::{self, Skin};
 
 const SIZES: &[&str] = &["15 × 15", "20 × 20", "25 × 25", "30 × 20"];
+const DATE_FORMAT_FIELD_WIDTH: f32 = 132.0;
+const FONT_SIZE_FIELD_WIDTH: f32 = 112.0;
 
 /// Сколько секунд показывать красный алерт даты и зелёное «Исправлено!».
 const DATE_ALERT_TTL: Duration = Duration::from_secs(8);
@@ -4345,12 +4347,14 @@ impl DctoolsApp {
             let mut pick_source: u8 = 0;
             let mut clear_source = false;
             labeled_field(ui, &palette, "Источник", form_width, |ui| {
-                let field_w = (ui.available_width() - 150.0).max(140.0);
-                let source_clicked = self.source_field_ui(ui, &palette, field_w);
-                clear_source = choose_source_buttons(ui, &mut pick_source, &palette);
-                if source_clicked {
-                    self.show_source_files = true;
-                }
+                ui.horizontal(|ui| {
+                    let field_w = (ui.available_width() - 340.0).max(140.0);
+                    let source_clicked = self.source_field_ui(ui, &palette, field_w);
+                    clear_source = choose_source_buttons(ui, &mut pick_source, &palette);
+                    if source_clicked {
+                        self.show_source_files = true;
+                    }
+                });
             });
             if pick_source == 1 {
                 self.add_codes_files();
@@ -4370,8 +4374,8 @@ impl DctoolsApp {
             let gap = ui.spacing().item_spacing.x;
             let date_min_w = date_field_width(ui);
             let size_w = (form_width * 0.22).clamp(140.0, 200.0);
-            let date_col_w = ((form_width - size_w - gap * 2.0) / 2.0).max(230.0);
-            let format_w = 16.0 + 4.0 + 108.0;
+            let date_col_w = ((form_width - size_w - gap * 2.0) / 2.0).max(240.0);
+            let format_w = DATE_FORMAT_FIELD_WIDTH;
             let date_w = (date_col_w - format_w - gap).clamp(date_min_w, 240.0);
 
             ui.horizontal_top(|ui| {
@@ -4515,19 +4519,24 @@ impl DctoolsApp {
                 ui.vertical(|ui| {
                     let code_w = (form_width - date_col_w - gap).max(220.0);
                     ui.set_width(code_w);
-                    labeled_field(ui, &palette, "Код, пт", 136.0, |ui| {
+                    labeled_field(ui, &palette, "Код, пт", FONT_SIZE_FIELD_WIDTH, |ui| {
                         font_size_combo(ui, &palette, &mut self.labels.font_pt, "font_code");
                     });
-                    ui.horizontal(|ui| {
-                        ui.checkbox(&mut self.labels.show_code, "Печатать код под меткой");
-                        icon_toggle(
-                            ui,
-                            &palette,
-                            &mut self.labels.bold_code,
-                            "bold",
-                            "Ж",
-                            "Жирный шрифт кода",
-                        );
+                    ui.horizontal_top(|ui| {
+                        labeled_field(ui, &palette, " ", 200.0, |ui| {
+                            ui.add_space(8.0);
+                            ui.checkbox(&mut self.labels.show_code, "Печатать код под меткой");
+                        });
+                        labeled_field(ui, &palette, " ", MODAL_BUTTON_HEIGHT, |ui| {
+                            icon_toggle(
+                                ui,
+                                &palette,
+                                &mut self.labels.bold_code,
+                                "bold",
+                                "Ж",
+                                "Жирный шрифт кода",
+                            );
+                        });
                     });
                 });
             });
@@ -4783,6 +4792,14 @@ impl DctoolsApp {
 
         labeled_field(ui, &palette, "PDF", form_width, |ui| {
             ui.horizontal(|ui| {
+                let text = self
+                    .pdf
+                    .pdf
+                    .as_ref()
+                    .map(|path| path.display().to_string())
+                    .unwrap_or_else(|| "файл не выбран".to_string());
+                let field_w = (ui.available_width() - 112.0).max(80.0);
+                path_frame(ui, &palette, &text, field_w);
                 if style_button(ui, &palette, "Выбрать…", ButtonKind::Secondary)
                     && let Some(path) = rfd::FileDialog::new()
                         .add_filter("PDF", &["pdf"])
@@ -4790,15 +4807,6 @@ impl DctoolsApp {
                 {
                     self.pdf.pdf = Some(path);
                 }
-                let text = self
-                    .pdf
-                    .pdf
-                    .as_ref()
-                    .map(|path| path.display().to_string())
-                    .unwrap_or_else(|| "файл не выбран".to_string());
-                let response =
-                    ui.add(egui::Label::new(mono_hint_text(text.clone(), &palette)).truncate());
-                response.on_hover_text(text);
             });
         });
 
@@ -5039,6 +5047,14 @@ impl DctoolsApp {
 
         labeled_field(ui, &palette, "Файл", form_width, |ui| {
             ui.horizontal(|ui| {
+                let text = self
+                    .converter
+                    .input
+                    .as_ref()
+                    .map(|path| path.display().to_string())
+                    .unwrap_or_else(|| "файл не выбран".to_string());
+                let field_w = (ui.available_width() - 112.0).max(80.0);
+                path_frame(ui, &palette, &text, field_w);
                 if style_button(ui, &palette, "Выбрать…", ButtonKind::Secondary)
                     && let Some(path) = rfd::FileDialog::new()
                         .add_filter("Входной файл", &[self.converter.pair.input_extension()])
@@ -5046,15 +5062,6 @@ impl DctoolsApp {
                 {
                     self.converter.input = Some(path);
                 }
-                let text = self
-                    .converter
-                    .input
-                    .as_ref()
-                    .map(|path| path.display().to_string())
-                    .unwrap_or_else(|| "файл не выбран".to_string());
-                let response =
-                    ui.add(egui::Label::new(mono_hint_text(text.clone(), &palette)).truncate());
-                response.on_hover_text(text);
             });
         });
 
@@ -5098,21 +5105,44 @@ fn text_style_options(
     font_id: &str,
 ) {
     ui.horizontal_top(|ui| {
-        ui.vertical(|ui| {
-            ui.add_space(25.0);
+        labeled_field(ui, palette, " ", 68.0, |ui| {
+            ui.add_space(8.0);
             ui.checkbox(show, "Показ.");
         });
-        ui.vertical(|ui| {
-            ui.add_space(17.0);
+        labeled_field(ui, palette, " ", MODAL_BUTTON_HEIGHT, |ui| {
             icon_toggle(ui, palette, bold, "bold", "Ж", "Жирный шрифт");
         });
-        labeled_field(ui, palette, "Шрифт", 108.0, |ui| {
+        labeled_field(ui, palette, "Шрифт", FONT_SIZE_FIELD_WIDTH, |ui| {
             font_size_combo(ui, palette, font_pt, font_id);
         });
     });
 }
 
-/// Поле выбора папки вывода: подпись сверху, кнопка и путь в одной строке.
+/// Та же рамка поля, что у текстовых полей и выпадающих списков: путь
+/// показывается внутри неё, кнопка выбора ставится справа.
+fn path_frame(ui: &mut egui::Ui, palette: &theme::Palette, text: &str, width: f32) {
+    let inner_width = (width - 16.0).max(40.0);
+    egui::Frame::new()
+        .fill(palette.field)
+        .stroke(egui::Stroke::new(1.0_f32, palette.border))
+        .corner_radius(egui::CornerRadius::same(8))
+        .inner_margin(egui::Margin::symmetric(8, 0))
+        .show(ui, |ui| {
+            ui.set_width(inner_width);
+            ui.allocate_ui_with_layout(
+                egui::vec2(inner_width, MODAL_BUTTON_HEIGHT),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    let response = ui.add(
+                        egui::Label::new(mono_hint_text(text.to_string(), palette)).truncate(),
+                    );
+                    response.on_hover_text(text.to_string());
+                },
+            );
+        });
+}
+
+/// Поле выбора папки вывода: подпись сверху, рамка с путём и кнопка справа.
 fn folder_field(
     ui: &mut egui::Ui,
     palette: &theme::Palette,
@@ -5122,15 +5152,14 @@ fn folder_field(
 ) {
     labeled_field(ui, palette, label, width, |ui| {
         ui.horizontal(|ui| {
+            let text = dir.display().to_string();
+            let field_w = (ui.available_width() - 112.0).max(80.0);
+            path_frame(ui, palette, &text, field_w);
             if style_button(ui, palette, "Выбрать…", ButtonKind::Secondary)
                 && let Some(picked) = rfd::FileDialog::new().pick_folder()
             {
                 *dir = picked;
             }
-            let text = dir.display().to_string();
-            let response =
-                ui.add(egui::Label::new(mono_hint_text(text.clone(), palette)).truncate());
-            response.on_hover_text(text);
         });
     });
 }
@@ -5138,40 +5167,18 @@ fn folder_field(
 /// Одна кнопка выбора источника — «Выбрать…» с пунктами «Файлы…» и «Папка…».
 /// Нажатие выставляет `pick`: 1 — файлы, 2 — папка.
 fn choose_source_buttons(ui: &mut egui::Ui, pick: &mut u8, palette: &theme::Palette) -> bool {
-    let file_clicked = if let Some(icon) = theme::icon("file-text", palette.text, 16.0) {
-        ui.add(
-            egui::Button::image(icon)
-                .min_size(egui::vec2(34.0, 34.0))
-                .corner_radius(egui::CornerRadius::same(8))
-                .fill(palette.card_alt)
-                .stroke(egui::Stroke::new(1.0_f32, palette.border)),
-        )
-        .on_hover_text("CSV/TXT, PDF или изображения (PNG/JPG/BMP/WebP)")
-        .clicked()
-    } else {
-        style_button_response(ui, palette, "Файлы", ButtonKind::Secondary, true)
+    let file_clicked =
+        style_button_response(ui, palette, "Выбрать файлы", ButtonKind::Secondary, true)
             .on_hover_text("CSV/TXT, PDF или изображения (PNG/JPG/BMP/WebP)")
-            .clicked()
-    };
+            .clicked();
     if file_clicked {
         *pick = 1;
     }
 
-    let folder_clicked = if let Some(icon) = theme::icon("folder", palette.text, 16.0) {
-        ui.add(
-            egui::Button::image(icon)
-                .min_size(egui::vec2(34.0, 34.0))
-                .corner_radius(egui::CornerRadius::same(8))
-                .fill(palette.card_alt)
-                .stroke(egui::Stroke::new(1.0_f32, palette.border)),
-        )
-        .on_hover_text("Папка целиком: все CSV/TXT/PDF и изображения рекурсивно")
-        .clicked()
-    } else {
-        style_button_response(ui, palette, "Папка", ButtonKind::Secondary, true)
+    let folder_clicked =
+        style_button_response(ui, palette, "Выбрать папку", ButtonKind::Secondary, true)
             .on_hover_text("Папка целиком: все CSV/TXT/PDF и изображения рекурсивно")
-            .clicked()
-    };
+            .clicked();
     if folder_clicked {
         *pick = 2;
     }
@@ -5506,7 +5513,7 @@ impl DctoolsApp {
         egui::Frame::new()
             .fill(palette.field)
             .stroke(egui::Stroke::new(1.0_f32, palette.border))
-            .corner_radius(6)
+            .corner_radius(8)
             .inner_margin(egui::Margin::symmetric(10, 6))
             .show(ui, |ui| {
                 ui.set_min_width(field_width);
@@ -5894,14 +5901,10 @@ fn date_format_combo(
     id: &str,
 ) {
     let before = *format;
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
-        if let Some(icon) = theme::icon("calendar", palette.muted, 16.0) {
-            ui.add(icon).on_hover_text("Формат даты");
-        }
+    icon_combo(ui, palette, "calendar", DATE_FORMAT_FIELD_WIDTH, |ui| {
         egui::ComboBox::from_id_salt(id)
             .selected_text(format.label())
-            .width(108.0)
+            .width(ui.available_width())
             .show_ui(ui, |ui| {
                 for option in [
                     DateFormat::MonthYear,
@@ -5938,14 +5941,10 @@ fn font_size_combo(ui: &mut egui::Ui, palette: &theme::Palette, value: &mut f32,
     } else {
         format!("{:.1}", *value)
     };
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
-        if let Some(icon) = theme::icon("font-size", palette.muted, 16.0) {
-            ui.add(icon).on_hover_text("Размер шрифта");
-        }
+    icon_combo(ui, palette, "font-size", FONT_SIZE_FIELD_WIDTH, |ui| {
         egui::ComboBox::from_id_salt(id)
             .selected_text(selected)
-            .width(88.0)
+            .width(ui.available_width())
             .show_ui(ui, |ui| {
                 ui.selectable_value(value, 0.0, "авто");
                 for pt in [5.0_f32, 6.0, 7.0] {

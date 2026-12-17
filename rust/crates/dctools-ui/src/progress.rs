@@ -193,6 +193,58 @@ pub fn style_button(ui: &mut egui::Ui, palette: &Palette, label: &str, kind: But
     style_button_enabled(ui, palette, label, kind, true)
 }
 
+/// Единое поле-выбор с иконкой внутри общей рамки: иконка слева, выпадающий
+/// список справа. Итоговая ширина поля равна `width`.
+pub fn icon_combo<R>(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    icon: &str,
+    width: f32,
+    add_combo: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    let frame_width = width.max(80.0);
+    let inner_width = (frame_width - 16.0).max(60.0);
+    let combo_width = (inner_width - 20.0).max(40.0);
+    egui::Frame::new()
+        .fill(palette.field)
+        .stroke(egui::Stroke::new(1.0_f32, palette.border))
+        .corner_radius(egui::CornerRadius::same(8))
+        .inner_margin(egui::Margin::symmetric(8, 0))
+        .show(ui, |ui| {
+            ui.set_width(inner_width);
+            ui.set_min_height(MODAL_BUTTON_HEIGHT);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                if let Some(image) = crate::theme::icon(icon, palette.muted, 16.0) {
+                    ui.add(image);
+                }
+                ui.allocate_ui_with_layout(
+                    egui::vec2(combo_width, MODAL_BUTTON_HEIGHT),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.spacing_mut().button_padding = egui::vec2(6.0, 0.0);
+                        let visuals = ui.visuals_mut();
+                        for widget in [&mut visuals.widgets.inactive, &mut visuals.widgets.active] {
+                            widget.weak_bg_fill = egui::Color32::TRANSPARENT;
+                            widget.bg_fill = egui::Color32::TRANSPARENT;
+                            widget.bg_stroke = egui::Stroke::NONE;
+                        }
+                        visuals.widgets.hovered.weak_bg_fill = palette.card_alt;
+                        visuals.widgets.hovered.bg_fill = palette.card_alt;
+                        visuals.widgets.hovered.bg_stroke = egui::Stroke::NONE;
+                        visuals.widgets.open.weak_bg_fill = palette.accent_soft;
+                        visuals.widgets.open.bg_fill = palette.accent_soft;
+                        visuals.widgets.open.bg_stroke = egui::Stroke::NONE;
+                        add_combo(ui)
+                    },
+                )
+                .inner
+            })
+            .inner
+        })
+        .inner
+}
+
 /// Кнопка-переключатель с иконкой (например, жирное начертание): выбранное
 /// состояние подсвечивается акцентом.
 pub fn icon_toggle(
@@ -256,8 +308,7 @@ pub fn modal_footer<R>(
     _palette: &Palette,
     add_contents: impl FnOnce(&mut egui::Ui) -> R,
 ) -> R {
-    let spacing = ui.spacing().item_spacing.y;
-    let remaining = (ui.available_height() - MODAL_FOOTER_HEIGHT - spacing).max(0.0);
+    let remaining = (ui.available_height() - MODAL_FOOTER_HEIGHT).max(0.0);
     if remaining > 0.0 {
         ui.add_space(remaining);
     }
@@ -1456,6 +1507,36 @@ mod tests {
         assert_eq!(painted.max.x, 570.0);
         assert_eq!(painted.height(), 52.0);
         assert_eq!(painted.top(), body.top());
+    }
+
+    #[test]
+    fn footer_reaches_bottom_of_panel() {
+        let ctx = egui::Context::default();
+        let palette = crate::theme::Skin::default().palette();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 500.0));
+        let mut panel_bottom = 0.0;
+        let mut footer_content_bottom = 0.0;
+        for _ in 0..3 {
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        panel_bottom = ui.max_rect().bottom();
+                        modal_footer(ui, &palette, |ui| {
+                            footer_content_bottom = ui.max_rect().bottom();
+                        });
+                    });
+                },
+            );
+        }
+        assert!(
+            (footer_content_bottom + 9.0 - panel_bottom).abs() < 0.6,
+            "подвал не доходит до низа: низ подвала {}, низ панели {panel_bottom}",
+            footer_content_bottom + 9.0
+        );
     }
 
     #[test]
