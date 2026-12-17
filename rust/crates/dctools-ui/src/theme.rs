@@ -273,7 +273,9 @@ fn svg_source(name: &str) -> Option<&'static str> {
     Some(match name {
         "arrow-left-right" => include_str!("../../../../ui/assets/lucide/arrow-left-right.svg"),
         "barcode" => include_str!("../../../../ui/assets/lucide/barcode.svg"),
+        "bold" => include_str!("../../../../ui/assets/lucide/bold.svg"),
         "bug" => include_str!("../../../../ui/assets/lucide/bug.svg"),
+        "calendar" => include_str!("../../../../ui/assets/lucide/calendar.svg"),
         "chart-column" => include_str!("../../../../ui/assets/lucide/chart-column.svg"),
         "circle-question-mark" => {
             include_str!("../../../../ui/assets/lucide/circle-question-mark.svg")
@@ -293,6 +295,7 @@ fn svg_source(name: &str) -> Option<&'static str> {
         "files" => include_str!("../../../../ui/assets/lucide/files.svg"),
         "folder" => include_str!("../../../../ui/assets/lucide/folder.svg"),
         "folder-open" => include_str!("../../../../ui/assets/lucide/folder-open.svg"),
+        "font-size" => include_str!("../../../../ui/assets/font-size.svg"),
         "grid-2x2" => include_str!("../../../../ui/assets/lucide/grid-2x2.svg"),
         "libre-datamatrix" => include_str!("../../../../ui/assets/libre-datamatrix.svg"),
         "lightbulb" => include_str!("../../../../ui/assets/lucide/lightbulb.svg"),
@@ -358,6 +361,17 @@ mod tests {
     fn edit_icon_is_registered() {
         assert!(svg_source("data-matrix-edit").is_some());
         assert!(icon("data-matrix-edit", egui::Color32::WHITE, 24.0).is_some());
+    }
+
+    #[test]
+    fn field_icons_are_registered() {
+        for name in ["calendar", "font-size", "bold"] {
+            assert!(svg_source(name).is_some(), "нет иконки {name}");
+            assert!(
+                icon(name, egui::Color32::WHITE, 16.0).is_some(),
+                "не создаётся иконка {name}"
+            );
+        }
     }
 
     #[test]

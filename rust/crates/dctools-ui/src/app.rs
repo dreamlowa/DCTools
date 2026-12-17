@@ -25,8 +25,9 @@ use crate::paths::{downloads_dir, pdfium_library, unique_path, zint_exe};
 use crate::progress::{
     ButtonKind, MODAL_BUTTON_HEIGHT, MODAL_FOOTER_HEIGHT, OperationControl, ProgressModal,
     ProgressUnit, error_box, field_label_text, format_bytes, format_duration, hint_text,
-    modal_footer, mono_hint_text, note_text, section_label_text, style_button,
-    style_button_enabled, style_button_response, subtitle_text, title_text, total_text, value_text,
+    icon_toggle, labeled_field, modal_footer, mono_hint_text, note_text, section_label_text,
+    style_button, style_button_enabled, style_button_response, subtitle_text, title_text,
+    total_text, value_text,
 };
 use crate::settings::{Settings, settings_path, shared_config_path};
 use crate::theme::{self, Skin};
@@ -2772,10 +2773,11 @@ impl eframe::App for DctoolsApp {
                                 .auto_shrink([false, false])
                                 .max_height(scroll_height)
                                 .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(field_label_text("Тема:", &palette));
+                let field_width = ui.available_width();
+                labeled_field(ui, &palette, "Тема", field_width, |ui| {
                     egui::ComboBox::from_id_salt("feedback_topic")
                         .selected_text(&self.feedback_topic)
+                        .width(ui.available_width())
                         .show_ui(ui, |ui| {
                             for topic in ["Ошибка", "Предложение", "Вопрос"] {
                                 ui.selectable_value(
@@ -2786,27 +2788,28 @@ impl eframe::App for DctoolsApp {
                             }
                         });
                 });
-                ui.add_space(6.0);
-                ui.label(field_label_text("Описание:", &palette));
-                ui.add(
-                    egui::TextEdit::multiline(&mut self.feedback_desc)
-                        .desired_rows(5)
-                        .desired_width(f32::INFINITY)
-                        .hint_text("Опишите проблему или предложение…"),
-                );
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    ui.label(field_label_text("Имя:", &palette));
-                    text_field(ui, &mut self.feedback_name, 120.0);
-                    ui.label(field_label_text("Почта:", &palette));
-                    text_field(ui, &mut self.feedback_email, 160.0);
+                labeled_field(ui, &palette, "Описание", field_width, |ui| {
+                    ui.add(
+                        egui::TextEdit::multiline(&mut self.feedback_desc)
+                            .desired_rows(5)
+                            .desired_width(ui.available_width())
+                            .hint_text("Опишите проблему или предложение…"),
+                    );
                 });
-                ui.horizontal(|ui| {
-                    ui.label(field_label_text("Телефон:", &palette));
-                    text_field(ui, &mut self.feedback_phone, 120.0);
-                    ui.label(hint_text("Связаться со мной (необязательно)", &palette));
+                let gap = ui.spacing().item_spacing.x;
+                let half = ((field_width - gap) / 2.0).max(100.0);
+                ui.horizontal_top(|ui| {
+                    labeled_field(ui, &palette, "Имя", half, |ui| {
+                        text_field(ui, &mut self.feedback_name, ui.available_width());
+                    });
+                    labeled_field(ui, &palette, "Почта", half, |ui| {
+                        text_field(ui, &mut self.feedback_email, ui.available_width());
+                    });
                 });
-                ui.add_space(6.0);
+                labeled_field(ui, &palette, "Телефон", half, |ui| {
+                    text_field(ui, &mut self.feedback_phone, ui.available_width());
+                });
+                ui.label(hint_text("Связаться со мной (необязательно)", &palette));
                 if style_button(ui, &palette, "Прикрепить файл…", ButtonKind::Secondary)
                     && let Some(path) = rfd::FileDialog::new().pick_file()
                     && !self.feedback_attachments.contains(&path)
@@ -4243,61 +4246,69 @@ impl DctoolsApp {
 
         ui.vertical(|ui| {
             ui.set_max_width(form_width);
-            let field_w = (form_width - 460.0).clamp(140.0, 560.0);
-            ui.horizontal(|ui| {
-                ui.label(field_label_text("Размер, мм:", &palette));
+            let gap = ui.spacing().item_spacing.x;
+            let size_w = (form_width * 0.28).clamp(140.0, 220.0);
+            let name_w = ((form_width - gap) * 0.62).max(160.0);
+            let price_w = (form_width - gap - name_w).max(100.0);
+            let col_w = ((form_width - gap * 2.0) / 3.0).max(90.0);
+
+            labeled_field(ui, &palette, "Размер, мм", size_w, |ui| {
                 egui::ComboBox::from_id_salt("single_size")
                     .selected_text(self.single.size.clone())
+                    .width(ui.available_width())
                     .show_ui(ui, |ui| {
                         for size in SIZES {
                             ui.selectable_value(&mut self.single.size, (*size).to_string(), *size);
                         }
                     });
             });
-
-            ui.add_space(6.0);
-            egui::Grid::new("single_fields")
-                .num_columns(2)
-                .spacing([12.0, 6.0])
-                .show(ui, |ui| {
-                    ui.label(field_label_text("Код маркировки:", &palette));
-                    text_field(ui, &mut self.single.code, field_w);
-                    ui.end_row();
-                    ui.label(field_label_text("Наименование:", &palette));
-                    text_field(ui, &mut self.single.heading, field_w);
-                    ui.end_row();
-                    ui.label(field_label_text("Цена / EAN:", &palette));
-                    text_field(ui, &mut self.single.price, field_w);
-                    ui.end_row();
-                    ui.label(field_label_text("Дата производства:", &palette));
-                    text_field(ui, &mut self.single.production_date, field_w);
-                    ui.end_row();
-                    ui.label(field_label_text("Годен до:", &palette));
-                    text_field(ui, &mut self.single.expiry, field_w);
-                    ui.end_row();
-                    ui.label(field_label_text("Партия:", &palette));
-                    let batch_w = field_w;
-                    let batch_max = field_max_chars(ui, batch_w);
-                    text_field_max(ui, &mut self.single.batch, batch_w, Some(batch_max));
-                    ui.end_row();
+            labeled_field(
+                ui,
+                &palette,
+                "Код маркировки",
+                form_width,
+                |ui| {
+                    text_field(ui, &mut self.single.code, ui.available_width());
+                },
+            );
+            ui.horizontal_top(|ui| {
+                labeled_field(ui, &palette, "Наименование", name_w, |ui| {
+                    text_field(ui, &mut self.single.heading, ui.available_width());
                 });
+                labeled_field(ui, &palette, "Цена / EAN", price_w, |ui| {
+                    text_field(ui, &mut self.single.price, ui.available_width());
+                });
+            });
+            ui.horizontal_top(|ui| {
+                labeled_field(
+                    ui,
+                    &palette,
+                    "Дата производства",
+                    col_w,
+                    |ui| {
+                        text_field(ui, &mut self.single.production_date, ui.available_width());
+                    },
+                );
+                labeled_field(ui, &palette, "Годен до", col_w, |ui| {
+                    text_field(ui, &mut self.single.expiry, ui.available_width());
+                });
+                labeled_field(ui, &palette, "Партия", col_w, |ui| {
+                    let width = ui.available_width();
+                    let max = field_max_chars(ui, width);
+                    text_field_max(ui, &mut self.single.batch, width, Some(max));
+                });
+            });
             ui.checkbox(&mut self.single.show_code, "Печатать код под меткой");
+            ui.add_space(6.0);
+            folder_field(
+                ui,
+                &palette,
+                "Папка вывода",
+                form_width,
+                &mut self.single.output_dir,
+            );
 
             ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                ui.label(field_label_text("Папка вывода:", &palette));
-                if style_button(ui, &palette, "Выбрать…", ButtonKind::Secondary)
-                    && let Some(dir) = rfd::FileDialog::new().pick_folder()
-                {
-                    self.single.output_dir = dir;
-                }
-                ui.label(mono_hint_text(
-                    self.single.output_dir.display().to_string(),
-                    &palette,
-                ));
-            });
-
-            ui.add_space(12.0);
             if style_button(ui, &palette, "Сгенерировать PDF", ButtonKind::Primary) {
                 self.single_generate();
             }
@@ -4331,14 +4342,10 @@ impl DctoolsApp {
 
         ui.vertical(|ui| {
             ui.set_max_width(form_width);
-            // Строка источника: «Источник:» + кликабельное поле, справа от
-            // поля — кнопка «Выбрать…». Кнопка закреплена и не прыгает,
-            // а клик по полю открывает просмотр файлов.
             let mut pick_source: u8 = 0;
             let mut clear_source = false;
-            ui.horizontal(|ui| {
-                ui.label(field_label_text("Источник:", &palette));
-                let field_w = (ui.available_width() - 250.0).max(140.0);
+            labeled_field(ui, &palette, "Источник", form_width, |ui| {
+                let field_w = (ui.available_width() - 150.0).max(140.0);
                 let source_clicked = self.source_field_ui(ui, &palette, field_w);
                 clear_source = choose_source_buttons(ui, &mut pick_source, &palette);
                 if source_clicked {
@@ -4354,103 +4361,128 @@ impl DctoolsApp {
                 self.clear_source();
                 self.set_status("Источник очищен", false);
             }
-            ui.add_space(4.0);
-            ui.add_space(2.0);
-
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                ui.label(field_label_text("Размер, мм:", &palette));
-                egui::ComboBox::from_id_salt("label_size")
-                    .selected_text(self.labels.size.clone())
-                    .show_ui(ui, |ui| {
-                        for size in SIZES {
-                            ui.selectable_value(&mut self.labels.size, (*size).to_string(), *size);
-                        }
-                    });
-            });
-            ui.add_space(6.0);
             let date_snapshot = (
                 self.labels.production_date.clone(),
                 self.labels.expiry.clone(),
                 self.labels.prod_format,
                 self.labels.exp_format,
             );
-            let date_w = date_field_width(ui);
-            egui::Grid::new("label_fields")
-                .num_columns(5)
-                .spacing([12.0, 6.0])
-                .show(ui, |ui| {
-                    ui.label(field_label_text("Дата производства:", &palette));
-                    ui.horizontal(|ui| {
-                        let format = self.labels.prod_format;
-                        let err = date_field(
-                            ui,
-                            &mut self.labels.production_date,
-                            date_w,
-                            format,
-                            false,
-                            &mut self.labels.date_alert_active,
-                            &mut self.labels.date_format_changed,
-                            None,
-                        );
-                        self.labels.prod_date_error = err.unwrap_or_default();
-                        date_format_combo(
-                            ui,
-                            &mut self.labels.prod_format,
-                            &mut self.labels.date_format_changed,
-                            "prod_fmt",
-                        );
-                    });
-                    ui.checkbox(&mut self.labels.show_date, "Показ.");
-                    ui.checkbox(&mut self.labels.bold_date, "Жирн.");
-                    font_size_combo(ui, &mut self.labels.font_date, "font_date");
-                    ui.end_row();
-                    ui.label(field_label_text("Годен до:", &palette));
-                    ui.horizontal(|ui| {
-                        let format = self.labels.exp_format;
-                        let extra = if !self.labels.production_date.trim().is_empty()
-                            && !self.labels.expiry.trim().is_empty()
-                            && let (Some(prod), Some(exp)) = (
-                                parse_date(&self.labels.production_date, self.labels.prod_format),
-                                parse_date(&self.labels.expiry, self.labels.exp_format),
-                            )
-                            && exp < prod
-                        {
-                            Some("Годен до раньше даты производства")
-                        } else {
-                            None
-                        };
-                        let err = date_field(
-                            ui,
-                            &mut self.labels.expiry,
-                            date_w,
-                            format,
-                            true,
-                            &mut self.labels.date_alert_active,
-                            &mut self.labels.date_format_changed,
-                            extra,
-                        );
-                        self.labels.exp_date_error = err.unwrap_or_default();
-                        date_format_combo(
-                            ui,
-                            &mut self.labels.exp_format,
-                            &mut self.labels.date_format_changed,
-                            "exp_fmt",
-                        );
-                    });
-                    ui.checkbox(&mut self.labels.show_expiry, "Показ.");
-                    ui.checkbox(&mut self.labels.bold_expiry, "Жирн.");
-                    font_size_combo(ui, &mut self.labels.font_expiry, "font_expiry");
-                    ui.end_row();
-                    ui.label(field_label_text("Партия:", &palette));
-                    let batch_w = date_w + 108.0 + 8.0;
-                    let batch_max = field_max_chars(ui, batch_w);
-                    text_field_max(ui, &mut self.labels.batch, batch_w, Some(batch_max));
-                    ui.checkbox(&mut self.labels.show_batch, "Показ.");
-                    ui.checkbox(&mut self.labels.bold_batch, "Жирн.");
-                    font_size_combo(ui, &mut self.labels.font_batch, "font_batch");
-                    ui.end_row();
+            let gap = ui.spacing().item_spacing.x;
+            let date_min_w = date_field_width(ui);
+            let size_w = (form_width * 0.22).clamp(140.0, 200.0);
+            let date_col_w = ((form_width - size_w - gap * 2.0) / 2.0).max(230.0);
+            let format_w = 16.0 + 4.0 + 108.0;
+            let date_w = (date_col_w - format_w - gap).clamp(date_min_w, 240.0);
+
+            ui.horizontal_top(|ui| {
+                labeled_field(ui, &palette, "Размер, мм", size_w, |ui| {
+                    egui::ComboBox::from_id_salt("label_size")
+                        .selected_text(self.labels.size.clone())
+                        .width(ui.available_width())
+                        .show_ui(ui, |ui| {
+                            for size in SIZES {
+                                ui.selectable_value(
+                                    &mut self.labels.size,
+                                    (*size).to_string(),
+                                    *size,
+                                );
+                            }
+                        });
                 });
+                ui.vertical(|ui| {
+                    ui.set_width(date_col_w);
+                    ui.horizontal(|ui| {
+                        labeled_field(
+                            ui,
+                            &palette,
+                            "Дата производства",
+                            date_w,
+                            |ui| {
+                                let format = self.labels.prod_format;
+                                let err = date_field(
+                                    ui,
+                                    &mut self.labels.production_date,
+                                    date_w,
+                                    format,
+                                    false,
+                                    &mut self.labels.date_alert_active,
+                                    &mut self.labels.date_format_changed,
+                                    None,
+                                );
+                                self.labels.prod_date_error = err.unwrap_or_default();
+                            },
+                        );
+                        labeled_field(ui, &palette, "Формат", format_w, |ui| {
+                            date_format_combo(
+                                ui,
+                                &palette,
+                                &mut self.labels.prod_format,
+                                &mut self.labels.date_format_changed,
+                                "prod_fmt",
+                            );
+                        });
+                    });
+                    text_style_options(
+                        ui,
+                        &palette,
+                        &mut self.labels.show_date,
+                        &mut self.labels.bold_date,
+                        &mut self.labels.font_date,
+                        "font_date",
+                    );
+                });
+                ui.vertical(|ui| {
+                    ui.set_width(date_col_w);
+                    ui.horizontal(|ui| {
+                        labeled_field(ui, &palette, "Годен до", date_w, |ui| {
+                            let format = self.labels.exp_format;
+                            let extra = if !self.labels.production_date.trim().is_empty()
+                                && !self.labels.expiry.trim().is_empty()
+                                && let (Some(prod), Some(exp)) = (
+                                    parse_date(
+                                        &self.labels.production_date,
+                                        self.labels.prod_format,
+                                    ),
+                                    parse_date(&self.labels.expiry, self.labels.exp_format),
+                                )
+                                && exp < prod
+                            {
+                                Some("Годен до раньше даты производства")
+                            } else {
+                                None
+                            };
+                            let err = date_field(
+                                ui,
+                                &mut self.labels.expiry,
+                                date_w,
+                                format,
+                                true,
+                                &mut self.labels.date_alert_active,
+                                &mut self.labels.date_format_changed,
+                                extra,
+                            );
+                            self.labels.exp_date_error = err.unwrap_or_default();
+                        });
+                        labeled_field(ui, &palette, "Формат", format_w, |ui| {
+                            date_format_combo(
+                                ui,
+                                &palette,
+                                &mut self.labels.exp_format,
+                                &mut self.labels.date_format_changed,
+                                "exp_fmt",
+                            );
+                        });
+                    });
+                    text_style_options(
+                        ui,
+                        &palette,
+                        &mut self.labels.show_expiry,
+                        &mut self.labels.bold_expiry,
+                        &mut self.labels.font_expiry,
+                        "font_expiry",
+                    );
+                });
+            });
             if date_snapshot
                 != (
                     self.labels.production_date.clone(),
@@ -4463,28 +4495,52 @@ impl DctoolsApp {
                 self.labels.date_alert_message = None;
                 self.labels.date_alert_deadline = None;
             }
-            ui.horizontal(|ui| {
-                ui.label(field_label_text("Код, пт:", &palette));
-                font_size_combo(ui, &mut self.labels.font_pt, "font_code");
-                ui.checkbox(&mut self.labels.bold_code, "Код жирным");
+            ui.horizontal_top(|ui| {
+                ui.vertical(|ui| {
+                    ui.set_width(date_col_w);
+                    labeled_field(ui, &palette, "Партия", date_col_w, |ui| {
+                        let width = ui.available_width();
+                        let max = field_max_chars(ui, width);
+                        text_field_max(ui, &mut self.labels.batch, width, Some(max));
+                    });
+                    text_style_options(
+                        ui,
+                        &palette,
+                        &mut self.labels.show_batch,
+                        &mut self.labels.bold_batch,
+                        &mut self.labels.font_batch,
+                        "font_batch",
+                    );
+                });
+                ui.vertical(|ui| {
+                    let code_w = (form_width - date_col_w - gap).max(220.0);
+                    ui.set_width(code_w);
+                    labeled_field(ui, &palette, "Код, пт", 136.0, |ui| {
+                        font_size_combo(ui, &palette, &mut self.labels.font_pt, "font_code");
+                    });
+                    ui.horizontal(|ui| {
+                        ui.checkbox(&mut self.labels.show_code, "Печатать код под меткой");
+                        icon_toggle(
+                            ui,
+                            &palette,
+                            &mut self.labels.bold_code,
+                            "bold",
+                            "Ж",
+                            "Жирный шрифт кода",
+                        );
+                    });
+                });
             });
-            ui.checkbox(&mut self.labels.show_code, "Печатать код под меткой");
+            ui.add_space(4.0);
+            folder_field(
+                ui,
+                &palette,
+                "Папка вывода",
+                form_width,
+                &mut self.labels.output_dir,
+            );
 
             ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                ui.label(field_label_text("Папка вывода:", &palette));
-                if style_button(ui, &palette, "Выбрать…", ButtonKind::Secondary)
-                    && let Some(dir) = rfd::FileDialog::new().pick_folder()
-                {
-                    self.labels.output_dir = dir;
-                }
-                ui.label(mono_hint_text(
-                    self.labels.output_dir.display().to_string(),
-                    &palette,
-                ));
-            });
-
-            ui.add_space(12.0);
             ui.horizontal_wrapped(|ui| {
                 if style_button_response(
                     ui,
@@ -4546,33 +4602,51 @@ impl DctoolsApp {
 
         ui.add_space(18.0);
         ui.vertical(|ui| {
-            ui.horizontal(|ui| {
-                // На квадратной этикетке сбоку для текста нет места —
-                // DataMatrix там только сверху по центру.
-                let square = is_square_size(&self.labels.size);
-                if square {
-                    self.labels.code_pos = CodePos::Center;
-                }
-                ui.label(field_label_text("Код на этикетке:", &palette));
-                // Не выпадающий список, а видимые варианты: без прокрутки
-                // и без «прыгающего» меню у нижнего края окна.
-                ui.selectable_value(&mut self.labels.code_pos, CodePos::Center, "по центру");
-                if !square {
-                    ui.selectable_value(&mut self.labels.code_pos, CodePos::Left, "слева");
-                    ui.selectable_value(&mut self.labels.code_pos, CodePos::Right, "справа");
-                }
-                if square {
-                    ui.label(hint_text(
-                        "на квадратной этикетке — только по центру",
-                        &palette,
-                    ));
-                }
-                ui.add_space(16.0);
-                ui.label(hint_text(
-                    format!("Кодов в файле: {}", self.labels.codes.len()),
-                    &palette,
-                ));
-            });
+            // На квадратной этикетке сбоку для текста нет места —
+            // DataMatrix там только сверху по центру.
+            let square = is_square_size(&self.labels.size);
+            if square {
+                self.labels.code_pos = CodePos::Center;
+            }
+            let options_w = ui.available_width();
+            labeled_field(
+                ui,
+                &palette,
+                "Код на этикетке",
+                options_w,
+                |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        // Не выпадающий список, а видимые варианты: без прокрутки
+                        // и без «прыгающего» меню у нижнего края окна.
+                        ui.selectable_value(
+                            &mut self.labels.code_pos,
+                            CodePos::Center,
+                            "по центру",
+                        );
+                        if !square {
+                            ui.selectable_value(&mut self.labels.code_pos, CodePos::Left, "слева");
+                            ui.selectable_value(
+                                &mut self.labels.code_pos,
+                                CodePos::Right,
+                                "справа",
+                            );
+                        }
+                        if square {
+                            ui.label(hint_text(
+                                "на квадратной этикетке — только по центру",
+                                &palette,
+                            ));
+                        }
+                        ui.add_space(16.0);
+                        ui.label(hint_text(
+                            format!("Кодов в файле: {}", self.labels.codes.len()),
+                            &palette,
+                        ));
+                    });
+                },
+            );
+            ui.add_space(4.0);
+            ui.label(field_label_text("Предпросмотр", &palette));
             ui.add_space(8.0);
             let size = self.labels.size.clone();
             let previews: Vec<String> = self.labels.codes.iter().take(30).cloned().collect();
@@ -4620,61 +4694,59 @@ impl DctoolsApp {
 
         ui.vertical(|ui| {
             ui.set_max_width(form_width);
-            let field_w = (form_width - 460.0).clamp(140.0, 560.0);
-            ui.label(field_label_text(
-                "Коды маркировки — по одному в строке:",
+            let gap = ui.spacing().item_spacing.x;
+            let col_w = ((form_width - gap * 2.0) / 3.0).max(90.0);
+            labeled_field(
+                ui,
                 &palette,
-            ));
-            ui.add(
-                egui::TextEdit::multiline(&mut self.quick.text)
-                    .desired_rows(8)
-                    .desired_width(f32::INFINITY)
-                    .hint_text("010880334803571821ABC123…"),
+                "Коды маркировки — по одному в строке",
+                form_width,
+                |ui| {
+                    ui.add(
+                        egui::TextEdit::multiline(&mut self.quick.text)
+                            .desired_rows(8)
+                            .desired_width(ui.available_width())
+                            .hint_text("010880334803571821ABC123…"),
+                    );
+                },
             );
-
-            ui.add_space(6.0);
             ui.label(hint_text(
                 "Каждый код печатается на отдельном листе A4 и занимает его целиком.",
                 &palette,
             ));
-
-            ui.add_space(6.0);
-            egui::Grid::new("quick_fields")
-                .num_columns(2)
-                .spacing([12.0, 6.0])
-                .show(ui, |ui| {
-                    ui.label(field_label_text("Наименование:", &palette));
-                    text_field(ui, &mut self.quick.heading, field_w);
-                    ui.end_row();
-                    ui.label(field_label_text("Дата производства:", &palette));
-                    text_field(ui, &mut self.quick.production_date, field_w);
-                    ui.end_row();
-                    ui.label(field_label_text("Годен до:", &palette));
-                    text_field(ui, &mut self.quick.expiry, field_w);
-                    ui.end_row();
-                    ui.label(field_label_text("Партия:", &palette));
-                    let batch_w = field_w;
-                    let batch_max = field_max_chars(ui, batch_w);
-                    text_field_max(ui, &mut self.quick.batch, batch_w, Some(batch_max));
-                    ui.end_row();
+            labeled_field(ui, &palette, "Наименование", form_width, |ui| {
+                text_field(ui, &mut self.quick.heading, ui.available_width());
+            });
+            ui.horizontal_top(|ui| {
+                labeled_field(
+                    ui,
+                    &palette,
+                    "Дата производства",
+                    col_w,
+                    |ui| {
+                        text_field(ui, &mut self.quick.production_date, ui.available_width());
+                    },
+                );
+                labeled_field(ui, &palette, "Годен до", col_w, |ui| {
+                    text_field(ui, &mut self.quick.expiry, ui.available_width());
                 });
+                labeled_field(ui, &palette, "Партия", col_w, |ui| {
+                    let width = ui.available_width();
+                    let max = field_max_chars(ui, width);
+                    text_field_max(ui, &mut self.quick.batch, width, Some(max));
+                });
+            });
             ui.checkbox(&mut self.quick.show_code, "Печатать код под меткой");
+            ui.add_space(4.0);
+            folder_field(
+                ui,
+                &palette,
+                "Папка вывода",
+                form_width,
+                &mut self.quick.output_dir,
+            );
 
             ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                ui.label(field_label_text("Папка вывода:", &palette));
-                if style_button(ui, &palette, "Выбрать…", ButtonKind::Secondary)
-                    && let Some(dir) = rfd::FileDialog::new().pick_folder()
-                {
-                    self.quick.output_dir = dir;
-                }
-                ui.label(mono_hint_text(
-                    self.quick.output_dir.display().to_string(),
-                    &palette,
-                ));
-            });
-
-            ui.add_space(12.0);
             if style_button(ui, &palette, "Сгенерировать PDF", ButtonKind::Primary) {
                 self.quick_generate();
             }
@@ -4704,55 +4776,55 @@ impl DctoolsApp {
 
     fn pdf_ui(&mut self, ui: &mut egui::Ui) {
         let palette = self.skin.palette();
+        let form_width = ui.available_width();
+        let gap = ui.spacing().item_spacing.x;
         ui.heading("PDF → CSV");
         ui.add_space(6.0);
 
-        ui.horizontal(|ui| {
-            ui.label(field_label_text("PDF:", &palette));
-            if style_button(ui, &palette, "Выбрать…", ButtonKind::Secondary)
-                && let Some(path) = rfd::FileDialog::new()
-                    .add_filter("PDF", &["pdf"])
-                    .pick_file()
-            {
-                self.pdf.pdf = Some(path);
-            }
-            ui.label(mono_hint_text(
-                self.pdf
+        labeled_field(ui, &palette, "PDF", form_width, |ui| {
+            ui.horizontal(|ui| {
+                if style_button(ui, &palette, "Выбрать…", ButtonKind::Secondary)
+                    && let Some(path) = rfd::FileDialog::new()
+                        .add_filter("PDF", &["pdf"])
+                        .pick_file()
+                {
+                    self.pdf.pdf = Some(path);
+                }
+                let text = self
+                    .pdf
                     .pdf
                     .as_ref()
                     .map(|path| path.display().to_string())
-                    .unwrap_or_else(|| "файл не выбран".to_string()),
-                &palette,
-            ));
+                    .unwrap_or_else(|| "файл не выбран".to_string());
+                let response =
+                    ui.add(egui::Label::new(mono_hint_text(text.clone(), &palette)).truncate());
+                response.on_hover_text(text);
+            });
         });
 
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            ui.label(field_label_text("Плотность, DPI:", &palette));
-            egui::ComboBox::from_id_salt("dpi")
-                .selected_text(self.pdf.dpi.to_string())
-                .show_ui(ui, |ui| {
-                    for dpi in [200u32, 300, 400, 600] {
-                        ui.selectable_value(&mut self.pdf.dpi, dpi, dpi.to_string());
-                    }
-                });
+        let dpi_w = 180.0;
+        let folder_w = (form_width - dpi_w - gap).max(200.0);
+        ui.horizontal_top(|ui| {
+            labeled_field(ui, &palette, "Плотность, DPI", dpi_w, |ui| {
+                egui::ComboBox::from_id_salt("dpi")
+                    .selected_text(self.pdf.dpi.to_string())
+                    .width(ui.available_width())
+                    .show_ui(ui, |ui| {
+                        for dpi in [200u32, 300, 400, 600] {
+                            ui.selectable_value(&mut self.pdf.dpi, dpi, dpi.to_string());
+                        }
+                    });
+            });
+            folder_field(
+                ui,
+                &palette,
+                "Папка вывода",
+                folder_w,
+                &mut self.pdf.output_dir,
+            );
         });
 
         ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            ui.label(field_label_text("Папка вывода:", &palette));
-            if style_button(ui, &palette, "Выбрать…", ButtonKind::Secondary)
-                && let Some(dir) = rfd::FileDialog::new().pick_folder()
-            {
-                self.pdf.output_dir = dir;
-            }
-            ui.label(mono_hint_text(
-                self.pdf.output_dir.display().to_string(),
-                &palette,
-            ));
-        });
-
-        ui.add_space(12.0);
         if style_button(
             ui,
             &palette,
@@ -4765,6 +4837,7 @@ impl DctoolsApp {
 
     fn merge_ui(&mut self, ui: &mut egui::Ui) {
         let palette = self.skin.palette();
+        let form_width = ui.available_width();
         ui.heading("Объединение PDF");
         ui.add_space(6.0);
 
@@ -4812,20 +4885,15 @@ impl DctoolsApp {
         }
 
         ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            ui.label(field_label_text("Папка вывода:", &palette));
-            if style_button(ui, &palette, "Выбрать…", ButtonKind::Secondary)
-                && let Some(dir) = rfd::FileDialog::new().pick_folder()
-            {
-                self.merge.output_dir = dir;
-            }
-            ui.label(mono_hint_text(
-                self.merge.output_dir.display().to_string(),
-                &palette,
-            ));
-        });
+        folder_field(
+            ui,
+            &palette,
+            "Папка вывода",
+            form_width,
+            &mut self.merge.output_dir,
+        );
 
-        ui.add_space(12.0);
+        ui.add_space(8.0);
         if style_button(ui, &palette, "Объединить PDF", ButtonKind::Primary) {
             self.merge_pdfs();
         }
@@ -4833,44 +4901,53 @@ impl DctoolsApp {
 
     fn scanner_ui(&mut self, ui: &mut egui::Ui) {
         let palette = self.skin.palette();
+        let form_width = ui.available_width();
+        let gap = ui.spacing().item_spacing.x;
         ui.heading("Сканер");
         ui.add_space(6.0);
 
-        ui.horizontal(|ui| {
-            ui.label(field_label_text("COM-порт:", &palette));
-            if style_button(ui, &palette, "Обновить", ButtonKind::Secondary) {
-                self.scanner.ports = dctools_scan::available_ports()
-                    .into_iter()
-                    .map(|port| port.port_name)
-                    .collect();
-                if self.scanner.port.is_none() {
-                    self.scanner.port = self.scanner.ports.first().cloned();
-                }
-            }
-            let current = self
-                .scanner
-                .port
-                .clone()
-                .unwrap_or_else(|| "нет портов".to_string());
-            egui::ComboBox::from_id_salt("scanner_port")
-                .selected_text(current)
-                .show_ui(ui, |ui| {
-                    for port in self.scanner.ports.clone() {
-                        let selected = self.scanner.port.as_deref() == Some(port.as_str());
-                        if ui.selectable_label(selected, &port).clicked() {
-                            self.scanner.port = Some(port);
+        let baud_w = 130.0;
+        let port_w = ((form_width - baud_w - gap) * 0.55).clamp(260.0, 420.0);
+        ui.horizontal_top(|ui| {
+            labeled_field(ui, &palette, "COM-порт", port_w, |ui| {
+                ui.horizontal(|ui| {
+                    let current = self
+                        .scanner
+                        .port
+                        .clone()
+                        .unwrap_or_else(|| "нет портов".to_string());
+                    egui::ComboBox::from_id_salt("scanner_port")
+                        .selected_text(current)
+                        .width(140.0)
+                        .show_ui(ui, |ui| {
+                            for port in self.scanner.ports.clone() {
+                                let selected = self.scanner.port.as_deref() == Some(port.as_str());
+                                if ui.selectable_label(selected, &port).clicked() {
+                                    self.scanner.port = Some(port);
+                                }
+                            }
+                        });
+                    if style_button(ui, &palette, "Обновить", ButtonKind::Secondary) {
+                        self.scanner.ports = dctools_scan::available_ports()
+                            .into_iter()
+                            .map(|port| port.port_name)
+                            .collect();
+                        if self.scanner.port.is_none() {
+                            self.scanner.port = self.scanner.ports.first().cloned();
                         }
                     }
                 });
-
-            ui.label(field_label_text("Скорость:", &palette));
-            egui::ComboBox::from_id_salt("scanner_baud")
-                .selected_text(self.scanner.baud.to_string())
-                .show_ui(ui, |ui| {
-                    for baud in [9600u32, 19200, 38400, 57600, 115200] {
-                        ui.selectable_value(&mut self.scanner.baud, baud, baud.to_string());
-                    }
-                });
+            });
+            labeled_field(ui, &palette, "Скорость", baud_w, |ui| {
+                egui::ComboBox::from_id_salt("scanner_baud")
+                    .selected_text(self.scanner.baud.to_string())
+                    .width(ui.available_width())
+                    .show_ui(ui, |ui| {
+                        for baud in [9600u32, 19200, 38400, 57600, 115200] {
+                            ui.selectable_value(&mut self.scanner.baud, baud, baud.to_string());
+                        }
+                    });
+            });
         });
 
         ui.add_space(6.0);
@@ -4940,6 +5017,7 @@ impl DctoolsApp {
 
     fn converter_ui(&mut self, ui: &mut egui::Ui) {
         let palette = self.skin.palette();
+        let form_width = ui.available_width();
         ui.heading("Конвертер");
         ui.add_space(6.0);
         ui.label(subtitle_text(
@@ -4948,11 +5026,10 @@ impl DctoolsApp {
         ));
         ui.add_space(6.0);
 
-        ui.horizontal(|ui| {
-            ui.label(field_label_text("Конверсия:", &palette));
+        labeled_field(ui, &palette, "Конверсия", form_width, |ui| {
             egui::ComboBox::from_id_salt("conv_pair")
                 .selected_text(self.converter.pair.label())
-                .width((ui.available_width() - 160.0).clamp(200.0, 420.0))
+                .width(ui.available_width())
                 .show_ui(ui, |ui| {
                     for pair in dctools_convert::PAIRS {
                         ui.selectable_value(&mut self.converter.pair, pair, pair.label());
@@ -4960,41 +5037,36 @@ impl DctoolsApp {
                 });
         });
 
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            ui.label(field_label_text("Файл:", &palette));
-            if style_button(ui, &palette, "Выбрать…", ButtonKind::Secondary)
-                && let Some(path) = rfd::FileDialog::new()
-                    .add_filter("Входной файл", &[self.converter.pair.input_extension()])
-                    .pick_file()
-            {
-                self.converter.input = Some(path);
-            }
-            ui.label(mono_hint_text(
-                self.converter
+        labeled_field(ui, &palette, "Файл", form_width, |ui| {
+            ui.horizontal(|ui| {
+                if style_button(ui, &palette, "Выбрать…", ButtonKind::Secondary)
+                    && let Some(path) = rfd::FileDialog::new()
+                        .add_filter("Входной файл", &[self.converter.pair.input_extension()])
+                        .pick_file()
+                {
+                    self.converter.input = Some(path);
+                }
+                let text = self
+                    .converter
                     .input
                     .as_ref()
                     .map(|path| path.display().to_string())
-                    .unwrap_or_else(|| "файл не выбран".to_string()),
-                &palette,
-            ));
+                    .unwrap_or_else(|| "файл не выбран".to_string());
+                let response =
+                    ui.add(egui::Label::new(mono_hint_text(text.clone(), &palette)).truncate());
+                response.on_hover_text(text);
+            });
         });
 
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            ui.label(field_label_text("Папка вывода:", &palette));
-            if style_button(ui, &palette, "Выбрать…", ButtonKind::Secondary)
-                && let Some(dir) = rfd::FileDialog::new().pick_folder()
-            {
-                self.converter.output_dir = dir;
-            }
-            ui.label(mono_hint_text(
-                self.converter.output_dir.display().to_string(),
-                &palette,
-            ));
-        });
+        folder_field(
+            ui,
+            &palette,
+            "Папка вывода",
+            form_width,
+            &mut self.converter.output_dir,
+        );
 
-        ui.add_space(8.0);
+        ui.add_space(4.0);
         let result_ext = self.converter.pair.output_extension();
         egui::Frame::new()
             .fill(palette.accent_soft)
@@ -5008,11 +5080,59 @@ impl DctoolsApp {
                 });
             });
 
-        ui.add_space(12.0);
+        ui.add_space(8.0);
         if style_button(ui, &palette, "Конвертировать", ButtonKind::Primary) {
             self.convert_file();
         }
     }
+}
+
+/// Настройки отображения текста в строке подписи: показ, жирный (иконка)
+/// и размер шрифта (подпись сверху + иконка).
+fn text_style_options(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    show: &mut bool,
+    bold: &mut bool,
+    font_pt: &mut f32,
+    font_id: &str,
+) {
+    ui.horizontal_top(|ui| {
+        ui.vertical(|ui| {
+            ui.add_space(25.0);
+            ui.checkbox(show, "Показ.");
+        });
+        ui.vertical(|ui| {
+            ui.add_space(17.0);
+            icon_toggle(ui, palette, bold, "bold", "Ж", "Жирный шрифт");
+        });
+        labeled_field(ui, palette, "Шрифт", 108.0, |ui| {
+            font_size_combo(ui, palette, font_pt, font_id);
+        });
+    });
+}
+
+/// Поле выбора папки вывода: подпись сверху, кнопка и путь в одной строке.
+fn folder_field(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    label: &str,
+    width: f32,
+    dir: &mut PathBuf,
+) {
+    labeled_field(ui, palette, label, width, |ui| {
+        ui.horizontal(|ui| {
+            if style_button(ui, palette, "Выбрать…", ButtonKind::Secondary)
+                && let Some(picked) = rfd::FileDialog::new().pick_folder()
+            {
+                *dir = picked;
+            }
+            let text = dir.display().to_string();
+            let response =
+                ui.add(egui::Label::new(mono_hint_text(text.clone(), palette)).truncate());
+            response.on_hover_text(text);
+        });
+    });
 }
 
 /// Одна кнопка выбора источника — «Выбрать…» с пунктами «Файлы…» и «Папка…».
@@ -5766,21 +5886,33 @@ fn append_segment_dot(masked: &str, format: DateFormat) -> Option<String> {
     }
 }
 
-fn date_format_combo(ui: &mut egui::Ui, format: &mut DateFormat, changed: &mut bool, id: &str) {
+fn date_format_combo(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    format: &mut DateFormat,
+    changed: &mut bool,
+    id: &str,
+) {
     let before = *format;
-    egui::ComboBox::from_id_salt(id)
-        .selected_text(format.label())
-        .width(108.0)
-        .show_ui(ui, |ui| {
-            for option in [
-                DateFormat::MonthYear,
-                DateFormat::MonthYearShort,
-                DateFormat::DayMonthYear,
-                DateFormat::DayMonthYearShort,
-            ] {
-                ui.selectable_value(format, option, option.label());
-            }
-        });
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        if let Some(icon) = theme::icon("calendar", palette.muted, 16.0) {
+            ui.add(icon).on_hover_text("Формат даты");
+        }
+        egui::ComboBox::from_id_salt(id)
+            .selected_text(format.label())
+            .width(108.0)
+            .show_ui(ui, |ui| {
+                for option in [
+                    DateFormat::MonthYear,
+                    DateFormat::MonthYearShort,
+                    DateFormat::DayMonthYear,
+                    DateFormat::DayMonthYearShort,
+                ] {
+                    ui.selectable_value(format, option, option.label());
+                }
+            });
+    });
     if *format != before {
         *changed = true;
     }
@@ -5800,21 +5932,27 @@ fn days_in_month(year: i32, month: u32) -> i64 {
 
 /// Высота шрифта: «авто» (0.0 — подбирается по ширине этикетки и длине
 /// строки) либо фиксированные 5/6/7 пт.
-fn font_size_combo(ui: &mut egui::Ui, value: &mut f32, id: &str) {
+fn font_size_combo(ui: &mut egui::Ui, palette: &theme::Palette, value: &mut f32, id: &str) {
     let selected = if *value <= 0.0 {
         "авто".to_string()
     } else {
         format!("{:.1}", *value)
     };
-    egui::ComboBox::from_id_salt(id)
-        .selected_text(selected)
-        .width(88.0)
-        .show_ui(ui, |ui| {
-            ui.selectable_value(value, 0.0, "авто");
-            for pt in [5.0_f32, 6.0, 7.0] {
-                ui.selectable_value(value, pt, format!("{pt:.1}"));
-            }
-        });
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        if let Some(icon) = theme::icon("font-size", palette.muted, 16.0) {
+            ui.add(icon).on_hover_text("Размер шрифта");
+        }
+        egui::ComboBox::from_id_salt(id)
+            .selected_text(selected)
+            .width(88.0)
+            .show_ui(ui, |ui| {
+                ui.selectable_value(value, 0.0, "авто");
+                for pt in [5.0_f32, 6.0, 7.0] {
+                    ui.selectable_value(value, pt, format!("{pt:.1}"));
+                }
+            });
+    });
 }
 
 /// Сколько символов помещается в поле ширины `width` (округление по 5,

@@ -18,6 +18,9 @@ pub const MODAL_SIZE: [f32; 2] = [570.0, 427.0];
 /// Единый футер модалок: высота 52 px, кнопки 34 px, отступы 16/9 px.
 pub const MODAL_FOOTER_HEIGHT: f32 = 52.0;
 pub const MODAL_BUTTON_HEIGHT: f32 = 34.0;
+const MODAL_BODY_SIDE_PADDING: f32 = 14.0;
+const MODAL_FULL_WIDTH_KEY: &str = "modal_full_content_width";
+const FIELD_LABEL_GAP: f32 = 2.0;
 
 /// Типографика варианта 1 «Мягкая иерархия».
 pub const TEXT_TITLE_SIZE: f32 = 16.0;
@@ -45,6 +48,24 @@ pub fn section_label_text(text: impl Into<String>, palette: &Palette) -> egui::R
 
 pub fn field_label_text(text: impl Into<String>, palette: &Palette) -> egui::RichText {
     section_label_text(text, palette)
+}
+
+/// Поле формы по единому правилу проекта: подпись всегда сверху, без двоеточия,
+/// управление — сразу под ней. Все новые поля оформлять только через этот хелпер.
+pub fn labeled_field<R>(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    label: &str,
+    width: f32,
+    add_contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    ui.vertical(|ui| {
+        ui.set_width(width);
+        ui.spacing_mut().item_spacing.y = FIELD_LABEL_GAP;
+        ui.label(field_label_text(label, palette));
+        add_contents(ui)
+    })
+    .inner
 }
 
 pub fn hint_text(text: impl Into<String>, palette: &Palette) -> egui::RichText {
@@ -172,11 +193,67 @@ pub fn style_button(ui: &mut egui::Ui, palette: &Palette, label: &str, kind: But
     style_button_enabled(ui, palette, label, kind, true)
 }
 
-/// Фиксированный футер модалки (вариант B): линия сверху, все кнопки слева,
-/// основная кнопка первой, высота 52 px, отступы 16/9 px, зазор 8 px.
-pub fn modal_footer<R>(
+/// Кнопка-переключатель с иконкой (например, жирное начертание): выбранное
+/// состояние подсвечивается акцентом.
+pub fn icon_toggle(
     ui: &mut egui::Ui,
     palette: &Palette,
+    value: &mut bool,
+    icon: &str,
+    fallback: &str,
+    hover_text: &str,
+) -> bool {
+    let selected = *value;
+    let color = if selected {
+        palette.accent
+    } else {
+        palette.muted
+    };
+    let fill = if selected {
+        palette.accent_soft
+    } else {
+        palette.card_alt
+    };
+    let stroke = egui::Stroke::new(
+        1.0_f32,
+        if selected {
+            palette.accent
+        } else {
+            palette.border
+        },
+    );
+    let response = if let Some(image) = crate::theme::icon(icon, color, 16.0) {
+        ui.add(
+            egui::Button::image(image)
+                .min_size(egui::vec2(MODAL_BUTTON_HEIGHT, MODAL_BUTTON_HEIGHT))
+                .corner_radius(egui::CornerRadius::same(8))
+                .fill(fill)
+                .stroke(stroke),
+        )
+    } else {
+        ui.add(
+            egui::Button::new(egui::RichText::new(fallback).strong().color(color))
+                .min_size(egui::vec2(MODAL_BUTTON_HEIGHT, MODAL_BUTTON_HEIGHT))
+                .corner_radius(egui::CornerRadius::same(8))
+                .fill(fill)
+                .stroke(stroke),
+        )
+    };
+    let clicked = response.on_hover_text(hover_text).clicked();
+    if clicked {
+        *value = !*value;
+        true
+    } else {
+        false
+    }
+}
+
+/// Фиксированный футер модалки (вариант B): линия сверху, все кнопки слева,
+/// основная кнопка первой, высота 52 px, отступы 16/9 px, зазор 8 px.
+/// Фон и разделительная линия — как у шапки, от края до края окна.
+pub fn modal_footer<R>(
+    ui: &mut egui::Ui,
+    _palette: &Palette,
     add_contents: impl FnOnce(&mut egui::Ui) -> R,
 ) -> R {
     let spacing = ui.spacing().item_spacing.y;
@@ -187,14 +264,27 @@ pub fn modal_footer<R>(
     let width = ui.available_width();
     let (rect, _) =
         ui.allocate_exact_size(egui::vec2(width, MODAL_FOOTER_HEIGHT), egui::Sense::hover());
-    ui.painter()
-        .rect_filled(rect, egui::CornerRadius::ZERO, palette.card_alt);
+    let full_width = ui
+        .ctx()
+        .data(|data| data.get_temp::<f32>(egui::Id::new(MODAL_FULL_WIDTH_KEY)))
+        .unwrap_or(width);
+    let paint_rect = footer_paint_rect(rect, full_width);
+    let fill = ui.visuals().faint_bg_color;
+    let line = ui.visuals().window_stroke.color;
+    let window_radius = ui.visuals().window_corner_radius;
+    let bottom_radius = egui::CornerRadius {
+        nw: 0,
+        ne: 0,
+        sw: window_radius.sw.saturating_sub(1),
+        se: window_radius.se.saturating_sub(1),
+    };
+    ui.painter().rect_filled(paint_rect, bottom_radius, fill);
     ui.painter().hline(
-        rect.x_range(),
-        rect.top(),
-        egui::Stroke::new(1.0_f32, palette.border),
+        paint_rect.x_range(),
+        paint_rect.top(),
+        egui::Stroke::new(1.0_f32, line),
     );
-    let content_rect = rect.shrink2(egui::vec2(16.0, 9.0));
+    let content_rect = paint_rect.shrink2(egui::vec2(16.0, 9.0));
     ui.allocate_new_ui(
         egui::UiBuilder::new()
             .max_rect(content_rect)
@@ -206,6 +296,16 @@ pub fn modal_footer<R>(
         },
     )
     .inner
+}
+
+/// Прямоугольник фона и разделительной линии подвала: расширяется от
+/// внутреннего тела модалки до полной ширины окна (как шапка).
+fn footer_paint_rect(rect: egui::Rect, full_width: f32) -> egui::Rect {
+    let bleed = ((full_width - rect.width()) * 0.5).max(0.0);
+    egui::Rect::from_min_size(
+        egui::pos2(rect.min.x - bleed, rect.min.y),
+        egui::vec2(rect.width() + bleed * 2.0, rect.height()),
+    )
 }
 
 /// Логический размер модального окна под текущий DPI (570×427 физ. px).
@@ -288,6 +388,9 @@ pub fn show_modal<R>(
         window = window.title_bar(false);
     }
     let mut close_clicked = false;
+    ctx.data_mut(|data| {
+        data.insert_temp(egui::Id::new(MODAL_FULL_WIDTH_KEY), content.x);
+    });
     let response = window.show(ctx, |ui| {
         ui.set_min_size(content);
         ui.set_max_width(content.x);
@@ -328,7 +431,7 @@ pub fn show_modal<R>(
         }
         let used = (ui.cursor().min.y - content_top).max(0.0);
         let body_height = (content.y - used).max(80.0);
-        let body_width = (content.x - 28.0).max(80.0);
+        let body_width = (content.x - 2.0 * MODAL_BODY_SIDE_PADDING).max(80.0);
         let result = ui.vertical_centered(|ui| {
             ui.allocate_ui_with_layout(
                 egui::vec2(body_width, body_height),
@@ -337,6 +440,9 @@ pub fn show_modal<R>(
             )
         });
         result.inner.inner
+    });
+    ctx.data_mut(|data| {
+        data.remove::<f32>(egui::Id::new(MODAL_FULL_WIDTH_KEY));
     });
     if close_clicked {
         if let Some(flag) = open {
@@ -1340,6 +1446,56 @@ mod tests {
                 && ((rects[2].min.x - rects[1].max.x) - 8.0).abs() < 1.0,
             "зазор между кнопками должен быть 8 px: {rects:?}"
         );
+    }
+
+    #[test]
+    fn footer_background_reaches_full_modal_width() {
+        let body = egui::Rect::from_min_size(egui::pos2(14.0, 300.0), egui::vec2(542.0, 52.0));
+        let painted = footer_paint_rect(body, 570.0);
+        assert_eq!(painted.min.x, 0.0);
+        assert_eq!(painted.max.x, 570.0);
+        assert_eq!(painted.height(), 52.0);
+        assert_eq!(painted.top(), body.top());
+    }
+
+    #[test]
+    fn labeled_field_places_label_above_control() {
+        let ctx = egui::Context::default();
+        let palette = crate::theme::Skin::default().palette();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 400.0));
+        let mut control_rect = egui::Rect::NOTHING;
+        let mut start_y = 0.0;
+        let mut start_x = 0.0;
+        for _ in 0..3 {
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        start_y = ui.cursor().min.y;
+                        start_x = ui.cursor().min.x;
+                        labeled_field(ui, &palette, "Размер, мм", 200.0, |ui| {
+                            let (rect, _) = ui.allocate_exact_size(
+                                egui::vec2(ui.available_width(), MODAL_BUTTON_HEIGHT),
+                                egui::Sense::hover(),
+                            );
+                            control_rect = rect;
+                        });
+                    });
+                },
+            );
+        }
+        assert!(
+            control_rect.top() >= start_y + TEXT_SMALL_SIZE,
+            "подпись должна быть над полем: {control_rect:?}"
+        );
+        assert!(
+            (control_rect.left() - start_x).abs() < 0.6,
+            "поле должно быть слева под подписью: поле {control_rect:?}, старт x={start_x}"
+        );
+        assert!((control_rect.width() - 200.0).abs() < 1.0);
     }
 
     #[test]

@@ -43,6 +43,13 @@
   окружение, задачи с критериями и грабли.
 - Rust-часть: `cargo test --manifest-path rust\Cargo.toml`, стиль —
   `cargo fmt --manifest-path rust\Cargo.toml --all`; CI гоняет fmt/clippy/test.
+- UI-правило (Rust): подписи всех полей — **только сверху**, без двоеточия,
+  через `crate::progress::labeled_field`; подписи слева не возвращать. У каждого
+  поля/выпадающего списка должна быть подпись по смыслу: формат даты —
+  `date_format_combo` с иконкой `calendar`, размер шрифта — `font_size_combo` с
+  иконкой `font-size`, жирное начертание — `icon_toggle(..., "bold", ...)`.
+  Шапка и подвал модалок оформляются одинаково: заливка и разделительная линия
+  от края до края (через `modal_footer`, без боковых отступов).
 - Каждое сообщение пользователя фиксируется в `docs/chat-history.md`.
 - Задания из MAX пишутся в `inbox/max-tasks.md` (поллер `tools\max_poller.py`,
   запускается при входе в систему) и дублируются в чат MultiTool через
