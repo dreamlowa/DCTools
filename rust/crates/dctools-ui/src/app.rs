@@ -467,6 +467,8 @@ pub struct DctoolsApp {
     recent_files: Vec<String>,
     skipped_update: Option<String>,
     show_source_files: bool,
+    show_code_journal: bool,
+    code_journal: Option<CodeJournal>,
     progress: Option<ProgressModal>,
     load_job: Option<Receiver<LoadMessage>>,
     merge_job: Option<Receiver<MergeMessage>>,
@@ -538,6 +540,8 @@ impl DctoolsApp {
             recent_files: saved.recent_files,
             skipped_update: saved.skipped_update,
             show_source_files: false,
+            show_code_journal: false,
+            code_journal: None,
             progress: None,
             load_job: None,
             merge_job: None,
@@ -1293,6 +1297,157 @@ impl DctoolsApp {
         match std::fs::write(&target, lines.join("\n")) {
             Ok(()) => self.set_status(format!("Отчёт сохранён: {}", target.display()), false),
             Err(err) => self.set_status(format!("Не удалось записать отчёт: {err}"), true),
+        }
+    }
+
+    fn open_code_journal(&mut self) {
+        let files = if self.labels.source_files.is_empty() {
+            usize::from(self.labels.csv.is_some())
+        } else {
+            self.labels.source_files.len()
+        };
+        self.code_journal = Some(build_code_journal(&self.labels.codes, files));
+        self.show_code_journal = true;
+    }
+
+    fn save_code_journal(&mut self) {
+        let journal = self.code_journal.clone().unwrap_or_else(|| {
+            let files = if self.labels.source_files.is_empty() {
+                usize::from(self.labels.csv.is_some())
+            } else {
+                self.labels.source_files.len()
+            };
+            build_code_journal(&self.labels.codes, files)
+        });
+        let source = self
+            .labels
+            .source_name
+            .lines()
+            .next()
+            .unwrap_or("не выбран")
+            .to_string();
+        let text = build_code_journal_text(&journal, &source);
+        let target = unique_path(&self.labels.output_dir.join("журнал-КМ.txt"));
+        match std::fs::write(&target, text) {
+            Ok(()) => self.set_status(format!("Журнал с КМ сохранён: {}", target.display()), false),
+            Err(err) => self.set_status(format!("Не удалось сохранить журнал: {err}"), true),
+        }
+    }
+
+    fn code_journal_window(&mut self, ctx: &egui::Context, palette: &theme::Palette) {
+        let Some(journal) = self.code_journal.as_ref() else {
+            self.show_code_journal = false;
+            return;
+        };
+        let mut open = self.show_code_journal;
+        let mut save_clicked = false;
+        let mut close_clicked = false;
+        crate::progress::show_modal(
+            ctx,
+            "modal_code_journal",
+            "Журнал с КМ",
+            Some(&mut open),
+            |ui| {
+                let body_size = egui::vec2(ui.available_width(), ui.available_height());
+                ui.allocate_ui_with_layout(
+                    body_size,
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        let summary_color = if journal.duplicates > 0 {
+                            palette.danger
+                        } else {
+                            palette.text
+                        };
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(code_journal_summary_line(journal))
+                                    .strong()
+                                    .color(summary_color),
+                            )
+                            .wrap(),
+                        );
+                        ui.label(
+                            egui::RichText::new(
+                                "[FNC1] — начало GS1-кода, [GS] — разделитель групп (0x1D).",
+                            )
+                            .small()
+                            .color(palette.muted),
+                        );
+                        ui.add_space(6.0);
+                        let footer = 40.0;
+                        let list_height = (ui.available_height() - footer).max(120.0);
+                        egui::Frame::new()
+                            .fill(palette.card_alt)
+                            .stroke(egui::Stroke::new(1.0_f32, palette.border))
+                            .corner_radius(6)
+                            .inner_margin(6)
+                            .show(ui, |ui| {
+                                ui.set_min_height(list_height);
+                                ui.set_max_height(list_height);
+                                if journal.entries.is_empty() {
+                                    ui.label(
+                                        egui::RichText::new("Коды не загружены.")
+                                            .small()
+                                            .color(palette.muted),
+                                    );
+                                } else {
+                                    egui::ScrollArea::vertical()
+                                        .id_salt("code_journal_list")
+                                        .auto_shrink([false, false])
+                                        .max_height((list_height - 12.0).max(80.0))
+                                        .show(ui, |ui| {
+                                            for entry in &journal.entries {
+                                                let repeat = entry
+                                                    .duplicate_of
+                                                    .map(|number| format!("  [повтор №{number}]"))
+                                                    .unwrap_or_default();
+                                                let duplicate = entry.duplicate_of.is_some();
+                                                let mut head = egui::RichText::new(format!(
+                                                    "{}. {}{repeat}",
+                                                    entry.index, entry.shown
+                                                ))
+                                                .small()
+                                                .monospace();
+                                                if duplicate {
+                                                    head = head.color(palette.danger);
+                                                }
+                                                ui.add(egui::Label::new(head).wrap());
+                                                ui.add(
+                                                    egui::Label::new(
+                                                        egui::RichText::new(format!(
+                                                            "   {}",
+                                                            entry.description
+                                                        ))
+                                                        .small()
+                                                        .color(palette.muted),
+                                                    )
+                                                    .wrap(),
+                                                );
+                                                ui.add_space(2.0);
+                                            }
+                                        });
+                                }
+                            });
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            if ui.button("Сохранить журнал").clicked() {
+                                save_clicked = true;
+                            }
+                            if ui.button("Закрыть").clicked() {
+                                close_clicked = true;
+                            }
+                        });
+                    },
+                )
+                .inner
+            },
+        );
+        if close_clicked {
+            open = false;
+        }
+        self.show_code_journal = open;
+        if save_clicked {
+            self.save_code_journal();
         }
     }
 
@@ -2781,6 +2936,10 @@ impl eframe::App for DctoolsApp {
             scanner_diag_window(&mut self.show_scanner_diag, ctx, &palette, text);
         }
 
+        if self.show_code_journal {
+            self.code_journal_window(ctx, &palette);
+        }
+
         let mut open_journal = false;
         let mut close_modal = false;
         if let Some(modal) = self.progress.as_mut() {
@@ -4228,6 +4387,15 @@ impl DctoolsApp {
                     self.check_codes();
                 }
                 if ui
+                    .button("Журнал с КМ")
+                    .on_hover_text(
+                        "Показать загруженные коды с FNC1/GS и статистикой; можно сохранить в файл",
+                    )
+                    .clicked()
+                {
+                    self.open_code_journal();
+                }
+                if ui
                     .button("Отчёт о партии")
                     .on_hover_text("Сохранить текстовый отчёт: параметры этикетки и статистику")
                     .clicked()
@@ -4740,6 +4908,98 @@ fn has_full_datamatrix(codes: &[String]) -> bool {
 fn full_code_size_warning(size: &str, codes: &[String]) -> bool {
     let (label_w, label_h) = parse_label_size(size);
     label_w.min(label_h) < FULL_CODE_MIN_SIDE_MM && has_full_datamatrix(codes)
+}
+
+/// Запись журнала КМ: код в словесном формате с явными FNC1/GS.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CodeJournalEntry {
+    index: usize,
+    code: String,
+    shown: String,
+    description: String,
+    duplicate_of: Option<usize>,
+}
+
+/// Журнал загруженных КМ и статистика по файлам/кодам.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CodeJournal {
+    files: usize,
+    codes: usize,
+    unique: usize,
+    duplicates: usize,
+    entries: Vec<CodeJournalEntry>,
+}
+
+/// Показывает КМ как в GS1-строке: `[FNC1]` в начале и `[GS]` вместо
+/// невидимого разделителя групп (0x1D).
+fn format_code_markers(code: &str) -> String {
+    let mut out = String::with_capacity(code.len() + 16);
+    out.push_str("[FNC1]");
+    for ch in code.chars() {
+        if ch == GS {
+            out.push_str("[GS]");
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn build_code_journal(codes: &[String], files: usize) -> CodeJournal {
+    let mut seen: HashMap<&str, usize> = HashMap::new();
+    let mut entries = Vec::with_capacity(codes.len());
+    let mut duplicates = 0usize;
+    for (idx, code) in codes.iter().enumerate() {
+        let duplicate_of = seen.get(code.as_str()).copied();
+        if duplicate_of.is_some() {
+            duplicates += 1;
+        } else {
+            seen.insert(code.as_str(), idx + 1);
+        }
+        entries.push(CodeJournalEntry {
+            index: idx + 1,
+            code: code.clone(),
+            shown: format_code_markers(code),
+            description: describe_ais(code),
+            duplicate_of,
+        });
+    }
+    CodeJournal {
+        files,
+        codes: codes.len(),
+        unique: seen.len(),
+        duplicates,
+        entries,
+    }
+}
+
+fn code_journal_summary_line(journal: &CodeJournal) -> String {
+    format!(
+        "Загружено файлов: {} · кодов: {} · уникальных: {} · повторяющихся: {}",
+        journal.files, journal.codes, journal.unique, journal.duplicates
+    )
+}
+
+fn build_code_journal_text(journal: &CodeJournal, source: &str) -> String {
+    let mut lines = vec![
+        "Журнал с КМ".to_string(),
+        format!("Источник: {source}"),
+        code_journal_summary_line(journal),
+        "[FNC1] — начало GS1-кода, [GS] — разделитель групп (0x1D).".to_string(),
+        String::new(),
+    ];
+    if journal.entries.is_empty() {
+        lines.push("Коды не загружены.".to_string());
+    }
+    for entry in &journal.entries {
+        let repeat = entry
+            .duplicate_of
+            .map(|number| format!(" [повтор №{number}]"))
+            .unwrap_or_default();
+        lines.push(format!("{}. {}{}", entry.index, entry.shown, repeat));
+        lines.push(format!("   {}", entry.description));
+    }
+    lines.join("\n")
 }
 
 /// Разбивает примечания к версии на пункты для нумерованного списка.
@@ -6387,6 +6647,38 @@ mod tests {
             update_note_items(""),
             vec!["Заметок к версии нет.".to_string()]
         );
+    }
+
+    #[test]
+    fn code_journal_marks_fnc1_gs_and_counts_duplicates() {
+        let gtin = "08803348035718";
+        let first = format!("01{gtin}21ABC123{GS}91KEY{GS}92SIG");
+        let second = format!("01{gtin}21XYZ{GS}91KEY2{GS}92SIG2");
+        let codes = vec![first.clone(), second, first];
+        let journal = build_code_journal(&codes, 2);
+        assert_eq!(journal.files, 2);
+        assert_eq!(journal.codes, 3);
+        assert_eq!(journal.unique, 2);
+        assert_eq!(journal.duplicates, 1);
+        assert_eq!(
+            journal.entries[0].shown,
+            format!("[FNC1]01{gtin}21ABC123[GS]91KEY[GS]92SIG")
+        );
+        assert_eq!(journal.entries[2].duplicate_of, Some(1));
+        assert!(
+            journal.entries[0]
+                .description
+                .contains("GTIN 08803348035718")
+        );
+        assert_eq!(
+            code_journal_summary_line(&journal),
+            "Загружено файлов: 2 · кодов: 3 · уникальных: 2 · повторяющихся: 1"
+        );
+        let text = build_code_journal_text(&journal, "in");
+        assert!(text.contains("Журнал с КМ"));
+        assert!(text.contains("[FNC1]"));
+        assert!(text.contains("[GS]"));
+        assert!(text.contains("[повтор №1]"));
     }
 
     #[test]
