@@ -409,13 +409,9 @@ pub fn icon_toggle(
                 )
             } else {
                 ui.add(
-                    egui::Button::new(
-                        egui::RichText::new(fallback)
-                            .strong()
-                            .color(egui::Color32::PLACEHOLDER),
-                    )
-                    .min_size(egui::vec2(MODAL_BUTTON_HEIGHT, MODAL_BUTTON_HEIGHT))
-                    .corner_radius(egui::CornerRadius::same(8)),
+                    egui::Button::new(egui::RichText::new(fallback).strong().color(color))
+                        .min_size(egui::vec2(MODAL_BUTTON_HEIGHT, MODAL_BUTTON_HEIGHT))
+                        .corner_radius(egui::CornerRadius::same(8)),
                 )
             }
         })
@@ -1186,7 +1182,7 @@ impl ProgressModal {
                 if self.files.is_empty() {
                     ui.label(hint_text("Файлов пока нет", palette));
                 } else {
-                    let row_height = 18.0;
+                    let row_height = 17.0;
                     let total_rows = self.files.len();
                     egui::ScrollArea::vertical()
                         .id_salt("operation_progress_files")

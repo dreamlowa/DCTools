@@ -214,9 +214,9 @@ pub fn apply(ctx: &egui::Context, skin: Skin) {
     widgets.open.bg_stroke = egui::Stroke::new(1.0_f32, p.accent);
     widgets.open.fg_stroke = egui::Stroke::new(1.0_f32, p.text);
 
-    style.spacing.item_spacing = egui::vec2(8.0, 6.0);
-    style.spacing.button_padding = egui::vec2(14.0, 4.0);
-    style.spacing.interact_size.y = 34.0;
+    style.spacing.item_spacing = egui::vec2(8.0, 5.0);
+    style.spacing.button_padding = egui::vec2(14.0, 3.0);
+    style.spacing.interact_size.y = 33.0;
     style.text_styles = [
         (
             egui::TextStyle::Heading,
@@ -276,6 +276,7 @@ fn svg_source(name: &str) -> Option<&'static str> {
         "bold" => include_str!("../../../../ui/assets/lucide/bold.svg"),
         "bug" => include_str!("../../../../ui/assets/lucide/bug.svg"),
         "calendar" => include_str!("../../../../ui/assets/lucide/calendar.svg"),
+        "check" => include_str!("../../../../ui/assets/lucide/check.svg"),
         "chart-column" => include_str!("../../../../ui/assets/lucide/chart-column.svg"),
         "circle-question-mark" => {
             include_str!("../../../../ui/assets/lucide/circle-question-mark.svg")

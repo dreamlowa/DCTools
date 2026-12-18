@@ -332,7 +332,7 @@ mod tests {
     #[test]
     fn skip_key_depends_on_channel_and_build() {
         let release = Available {
-            version: "2.0.8".to_string(),
+            version: "2.0.9".to_string(),
             url: "u".to_string(),
             notes: String::new(),
             kind: "release".to_string(),
@@ -345,7 +345,7 @@ mod tests {
             kind: "binary".to_string(),
             build: "20261216-161119".to_string(),
         };
-        assert_eq!(release.skip_key(), "release:2.0.8");
+        assert_eq!(release.skip_key(), "release:2.0.9");
         assert_eq!(binary.skip_key(), "binary:2.0.7:20261216-161119");
     }
 
@@ -406,7 +406,7 @@ mod tests {
         assert!(binary_is_newer(
             &check("2.0.8", "20261216-140000"),
             "2.0.7",
-            ""
+            "20261216-140000"
         ));
         assert!(!binary_is_newer(
             &check("2.0.6", "20261216-150000"),

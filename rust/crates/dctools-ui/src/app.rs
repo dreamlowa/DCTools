@@ -838,16 +838,8 @@ impl DctoolsApp {
                 code: code.clone(),
                 heading: None,
                 price: None,
-                production_date: if self.labels.show_date {
-                    non_empty(&self.labels.production_date)
-                } else {
-                    None
-                },
-                expiry: if self.labels.show_expiry {
-                    non_empty(&self.labels.expiry)
-                } else {
-                    None
-                },
+                production_date: non_empty(&self.labels.production_date),
+                expiry: non_empty(&self.labels.expiry),
                 batch: if self.labels.show_batch {
                     non_empty(&self.labels.batch)
                 } else {
@@ -3238,6 +3230,32 @@ impl DctoolsApp {
         }
     }
 
+    /// Цветная плашка-статус в шапке окна: иконка + текст, фон мягкий,
+    /// рамка в тон. Используется в окне обновления, чтобы наличие новой
+    /// версии было видно сразу, а не по одному тексту.
+    fn status_banner(
+        ui: &mut egui::Ui,
+        palette: &theme::Palette,
+        icon: &str,
+        text: &str,
+        color: egui::Color32,
+    ) {
+        let banner = egui::Frame::new()
+            .fill(palette.card_alt)
+            .stroke(egui::Stroke::new(1.5_f32, color.gamma_multiply(0.55)))
+            .corner_radius(egui::CornerRadius::same(10))
+            .inner_margin(egui::Margin::symmetric(12, 10));
+        banner.show(ui, |ui| {
+            ui.set_width(ui.available_width() - 24.0);
+            ui.horizontal(|ui| {
+                if let Some(icon) = theme::icon(icon, color, 20.0) {
+                    ui.add(icon);
+                }
+                ui.label(egui::RichText::new(text).size(14.5).strong().color(color));
+            });
+        });
+    }
+
     fn updates_window(&mut self, ctx: &egui::Context, palette: &theme::Palette) {
         let mut open = self.updates.open;
         let mut action: Option<UpdateAction> = None;
@@ -3266,11 +3284,20 @@ impl DctoolsApp {
                         }
                         UpdatePhase::Available(available) => {
                             let binary = available.is_binary();
-                            ui.label(title_text(if binary {
-                                format!("Доступна тестовая сборка {}.", available.display_version())
-                            } else {
-                                format!("Доступна версия {}.", available.version)
-                            }));
+                            let banner_color =
+                                if binary { palette.accent } else { palette.success };
+                            Self::status_banner(
+                                ui,
+                                palette,
+                                "download",
+                                &(if binary {
+                                    format!("Доступна тестовая сборка {}.", available.display_version())
+                                } else {
+                                    format!("Доступна версия {}.", available.version)
+                                }),
+                                banner_color,
+                            );
+                            ui.add_space(4.0);
                             ui.label(
                                 egui::RichText::new(if binary {
                                     "Тестовая сборка · не релиз"
@@ -3311,11 +3338,11 @@ impl DctoolsApp {
                         UpdatePhase::UpToDate => {
                             let version = crate::display_version();
                             let label = if crate::BUILD_ID.is_empty() {
-                                format!("Установлена последняя версия: {version}.")
+                                format!("Установлена последняя версия: {version}. Всё актуально.")
                             } else {
-                                format!("Установлена последняя тестовая сборка: {version}.")
+                                format!("Установлена последняя тестовая сборка: {version}. Всё актуально.")
                             };
-                            ui.label(title_text(label));
+                            Self::status_banner(ui, palette, "check", &label, palette.success);
                             ui.add_space(8.0);
                             let notes_max =
                                 (ui.available_height() - MODAL_FOOTER_HEIGHT - 48.0).max(90.0);
@@ -4636,7 +4663,6 @@ impl DctoolsApp {
             let size_w = (form_width * 0.22).clamp(140.0, 200.0);
             let date_col_w = ((form_width - gap) / 2.0).max(240.0);
             let format_w = DATE_FORMAT_FIELD_WIDTH;
-            let date_w = (date_col_w - format_w - gap).clamp(date_min_w, 240.0);
 
             ui.horizontal_top(|ui| {
                 labeled_field(ui, &palette, "Размер, мм", size_w, |ui| {
@@ -4654,9 +4680,12 @@ impl DctoolsApp {
                         });
                 });
             });
+            // Даты: для каждой даты одна строка — подпись, поле, «Формат»,
+            // «Показ.», «Ж», «Шрифт» (высота строки).
+            let date_w = (date_col_w - format_w - gap).clamp(date_min_w, 180.0);
             ui.horizontal_top(|ui| {
                 ui.vertical(|ui| {
-                    ui.set_width(date_col_w);
+                    ui.set_width(date_col_w + 300.0);
                     ui.horizontal(|ui| {
                         labeled_field(
                             ui,
@@ -4687,18 +4716,17 @@ impl DctoolsApp {
                                 "prod_fmt",
                             );
                         });
+                        text_style_options(
+                            ui,
+                            &palette,
+                            false,
+                            &mut self.labels.show_date,
+                            &mut self.labels.bold_date,
+                            &mut self.labels.font_date,
+                            "font_date",
+                        );
                     });
-                    text_style_options(
-                        ui,
-                        &palette,
-                        &mut self.labels.show_date,
-                        &mut self.labels.bold_date,
-                        &mut self.labels.font_date,
-                        "font_date",
-                    );
-                });
-                ui.vertical(|ui| {
-                    ui.set_width(date_col_w);
+                    ui.add_space(2.0);
                     ui.horizontal(|ui| {
                         labeled_field(ui, &palette, "Годен до", date_w, |ui| {
                             let format = self.labels.exp_format;
@@ -4738,15 +4766,16 @@ impl DctoolsApp {
                                 "exp_fmt",
                             );
                         });
+                        text_style_options(
+                            ui,
+                            &palette,
+                            false,
+                            &mut self.labels.show_expiry,
+                            &mut self.labels.bold_expiry,
+                            &mut self.labels.font_expiry,
+                            "font_expiry",
+                        );
                     });
-                    text_style_options(
-                        ui,
-                        &palette,
-                        &mut self.labels.show_expiry,
-                        &mut self.labels.bold_expiry,
-                        &mut self.labels.font_expiry,
-                        "font_expiry",
-                    );
                 });
             });
             if date_snapshot
@@ -4772,6 +4801,7 @@ impl DctoolsApp {
                     text_style_options(
                         ui,
                         &palette,
+                        true,
                         &mut self.labels.show_batch,
                         &mut self.labels.bold_batch,
                         &mut self.labels.font_batch,
@@ -5439,16 +5469,21 @@ impl DctoolsApp {
 fn text_style_options(
     ui: &mut egui::Ui,
     palette: &theme::Palette,
+    with_show: bool,
     show: &mut bool,
     bold: &mut bool,
     font_pt: &mut f32,
     font_id: &str,
 ) {
     ui.horizontal_top(|ui| {
-        labeled_field(ui, palette, " ", 68.0, |ui| {
-            ui.add_space(8.0);
-            ui.checkbox(show, "Показ.");
-        });
+        if with_show {
+            labeled_field(ui, palette, " ", 68.0, |ui| {
+                ui.add_space(8.0);
+                ui.checkbox(show, "Показ.");
+            });
+        } else {
+            labeled_field(ui, palette, " ", 30.0, |_ui| {});
+        }
         labeled_field(ui, palette, " ", MODAL_BUTTON_HEIGHT, |ui| {
             icon_toggle(ui, palette, bold, "bold", "Ж", "Жирный шрифт");
         });
@@ -6703,16 +6738,8 @@ impl LabelsState {
             size: self.size.clone(),
             heading: String::new(),
             price: String::new(),
-            date: if self.show_date {
-                self.production_date.clone()
-            } else {
-                String::new()
-            },
-            expiry: if self.show_expiry {
-                self.expiry.clone()
-            } else {
-                String::new()
-            },
+            date: self.production_date.clone(),
+            expiry: self.expiry.clone(),
             batch: if self.show_batch {
                 self.batch.clone()
             } else {
