@@ -45,7 +45,7 @@ cargo test --manifest-path rust\Cargo.toml
 Конвертер: текстовые пары TXT → HTML, HTML → TXT, Markdown → TXT
 (`dctools-core::convert`, без AGPL-зависимостей).
 
-Настройки: `%APPDATA%\DCTools\rust-settings.json` (папка вывода, размер, DPI),
+Настройки: `%APPDATA%\DCTools\rust-settings.json` (путь для сохранения, размер, DPI),
 сохраняются при штатном закрытии окна. Недостающие значения дополняются из
 общего `DCTools_config.json` Python-версии (`last_output_dir`,
 `dm_label_size`); этот файл только читается и не перезаписывается.

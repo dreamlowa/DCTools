@@ -24,5 +24,5 @@ pub use dates::{
 pub use gs1::{Gs1Error, check_digit, with_check_digit};
 pub use gs1_ai::{
     FULL_CODE_MIN_SIDE_MM, GS, code_identification, describe_ais, is_code_truncated,
-    normalize_separators, to_zint_data, zint_data_for_label, zint_from_short,
+    normalize_separators, to_zint_data, zint_data_for_label, zint_data_problem, zint_from_short,
 };

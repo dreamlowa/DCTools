@@ -8,12 +8,12 @@ use std::time::Duration;
 use dctools_core::{
     DateFormat, FULL_CODE_MIN_SIDE_MM, GS, Separator, describe_ais, normalize_date,
     normalize_separators, parse_csv_codes, parse_date, split_zint_compatible, validate_date_today,
-    write_codes_csv, zint_data_for_label,
+    write_codes_csv, zint_data_for_label, zint_data_problem,
 };
 use dctools_labels::{
-    CodePos, LabelItem, PageCode, SheetOptions, Zint, generate_codes_pdf, generate_sheet_pdf,
+    CodePos, LabelItem, LabelSize, PageCode, SheetError, SheetOptions, Zint, generate_codes_pdf,
+    generate_sheet_pdf,
 };
-use dctools_pdf::merge::{MergeItem, merge_pdf_pages, pdf_page_count};
 use dctools_pdf::recognize::{
     PdfCodesError, bind_pdfium, decode_pdf_codes, decode_pdf_codes_with_control,
 };
@@ -268,6 +268,8 @@ struct WatchState {
 struct MergeState {
     files: Vec<PathBuf>,
     output_dir: PathBuf,
+    size: String,
+    last_pdf: Option<PathBuf>,
 }
 
 impl Default for MergeState {
@@ -275,6 +277,8 @@ impl Default for MergeState {
         Self {
             files: Vec::new(),
             output_dir: downloads_dir(),
+            size: "15 × 15".to_string(),
+            last_pdf: None,
         }
     }
 }
@@ -442,6 +446,13 @@ struct MergeOutcome {
     total_files: usize,
 }
 
+#[derive(Clone)]
+struct DecodedCode {
+    file: String,
+    page: usize,
+    code: String,
+}
+
 pub struct DctoolsApp {
     tab: Tab,
     labels: LabelsState,
@@ -510,6 +521,7 @@ impl DctoolsApp {
         if let Some(size) = saved.label_size {
             labels.size = size.clone();
             single.size = size.clone();
+            merge.size = size.clone();
             quick.size = size;
         }
         if let Some(dpi) = saved.dpi {
@@ -524,7 +536,7 @@ impl DctoolsApp {
             scanner: ScannerState::default(),
             pdf,
             merge,
-            journal: Vec::new(),
+            journal: recent_log_lines(300),
             status: "Готово к работе".to_string(),
             is_error: false,
             skin,
@@ -709,7 +721,10 @@ impl DctoolsApp {
                 self.log_event(format!("… и ещё ошибок: {}", errors.len() - index));
                 break;
             }
-            self.log_event(format!("Ошибка файла: {} — {}", error.file, error.reason));
+            self.log_event(format!(
+                "Ошибка операции: {} — {}",
+                error.file, error.reason
+            ));
         }
         self.set_status(summary.clone(), is_error || canceled);
         if let Some(modal) = self.progress.as_mut() {
@@ -1518,6 +1533,22 @@ impl DctoolsApp {
         }
     }
 
+    fn open_merged_pdf(&mut self) {
+        let Some(path) = self.merge.last_pdf.clone() else {
+            self.set_status("Сначала объедините PDF", true);
+            return;
+        };
+        if !path.is_file() {
+            self.merge.last_pdf = None;
+            self.set_status(format!("Файл не найден: {}", path.display()), true);
+            return;
+        }
+        match open_file_with_default_app(&path) {
+            Ok(()) => self.set_status(format!("Открываю {}", path.display()), false),
+            Err(err) => self.set_status(format!("Не удалось открыть PDF: {err}"), true),
+        }
+    }
+
     fn print_last_pdf(&mut self) {
         let Some(path) = self.labels.last_pdf.clone() else {
             self.set_status("Сначала сгенерируйте PDF", true);
@@ -1737,7 +1768,11 @@ impl DctoolsApp {
         let pdfium = if pair.from == dctools_convert::Format::Pdf {
             let Some(library) = pdfium_library() else {
                 self.set_status(
-                    "Не найден pdfium.dll — положите его рядом с программой",
+                    stage_error(
+                        "Подготовка pdfium",
+                        "не найден pdfium.dll — без него нельзя прочитать PDF",
+                        "переустановите DCTools или положите pdfium.dll рядом с DCTools-rust.exe",
+                    ),
                     true,
                 );
                 return;
@@ -1780,14 +1815,27 @@ impl DctoolsApp {
         }
         let Some(library) = pdfium_library() else {
             self.set_status(
-                "Не найден pdfium.dll — положите его рядом с программой",
+                stage_error(
+                    "Подготовка pdfium",
+                    "не найден pdfium.dll — без него нельзя распознать коды DataMatrix",
+                    "переустановите DCTools или положите pdfium.dll рядом с DCTools-rust.exe",
+                ),
                 true,
             );
             return;
         };
+        let label_size = match LabelSize::parse(&self.merge.size) {
+            Ok(size) => size,
+            Err(err) => {
+                self.set_status(format!("Неверный размер этикетки: {err}"), true);
+                return;
+            }
+        };
         let paths = self.merge.files.clone();
-        let target = unique_path(&self.merge.output_dir.join("объединение.pdf"));
         let total = paths.len();
+        let filename = merged_pdf_filename(total, chrono::Local::now().naive_local());
+        let target = unique_path(&self.merge.output_dir.join(filename));
+        self.merge.last_pdf = None;
         let bytes_total: u64 = paths
             .iter()
             .filter_map(|path| std::fs::metadata(path).ok())
@@ -1813,7 +1861,9 @@ impl DctoolsApp {
             false,
         );
         let (sender, receiver) = channel();
-        std::thread::spawn(move || merge_worker(library, paths, target, control, sender));
+        std::thread::spawn(move || {
+            merge_worker(library, paths, target, label_size, control, sender)
+        });
         self.merge_job = Some(receiver);
     }
 
@@ -1864,6 +1914,11 @@ impl DctoolsApp {
                     .as_ref()
                     .map(ProgressModal::elapsed)
                     .unwrap_or_default();
+                let first_error = self
+                    .progress
+                    .as_ref()
+                    .and_then(|modal| modal.errors.last())
+                    .cloned();
                 let problems_note = if outcome.failed_files > 0 {
                     format!(", проблем: {}", outcome.failed_files)
                 } else {
@@ -1885,8 +1940,25 @@ impl DctoolsApp {
                         path.display()
                     )
                 } else {
+                    let reason = first_error
+                        .as_ref()
+                        .map(|error| {
+                            let brief = error
+                                .reason
+                                .split(". Как исправить")
+                                .next()
+                                .unwrap_or(&error.reason);
+                            let mut chars = brief.chars();
+                            let short: String = chars.by_ref().take(140).collect();
+                            if chars.next().is_some() {
+                                format!("{short}…")
+                            } else {
+                                short.to_string()
+                            }
+                        })
+                        .unwrap_or_else(|| "причина не записана".to_string());
                     format!(
-                        "Не удалось объединить: обработано {} из {} файлов{problems_note}, время {}",
+                        "Не удалось объединить: обработано {} из {} файлов{problems_note}, время {}. {reason}. Подробности и как исправить — в «Журнале»",
                         outcome.processed_files,
                         outcome.total_files,
                         format_duration(elapsed)
@@ -1894,6 +1966,9 @@ impl DctoolsApp {
                 };
                 let is_error =
                     outcome.canceled || outcome.path.is_none() || outcome.failed_files > 0;
+                if let Some(path) = &outcome.path {
+                    self.merge.last_pdf = Some(path.clone());
+                }
                 self.finish_progress(summary, outcome.canceled, is_error);
                 self.merge_job = None;
             }
@@ -2614,7 +2689,7 @@ impl eframe::App for DctoolsApp {
                 );
                 ui.add_space(4.0);
                 ui.label(
-                    egui::RichText::new("Папка вывода:")
+                    egui::RichText::new("Путь для сохранения:")
                         .small()
                         .color(palette.muted),
                 );
@@ -3705,11 +3780,57 @@ fn load_codes_worker(
     }));
 }
 
+/// Имя итогового PDF: `dc_tools_<файлов>-merged_<ччммсс>-<ддммгггг>.pdf`.
+fn merged_pdf_filename(file_count: usize, timestamp: chrono::NaiveDateTime) -> String {
+    format!(
+        "dc_tools_{file_count}-merged_{}-{}.pdf",
+        timestamp.format("%H%M%S"),
+        timestamp.format("%d%m%Y")
+    )
+}
+
+const SUPPORT_HINT: &str = "Если ошибка повторяется — отправьте исходный файл и запись из журнала через «Справка → Сообщить об ошибке…» или в MAX.";
+
+fn stage_error(stage: &str, why: &str, fix: &str) -> String {
+    format!(
+        "Этап «{stage}»: {}. Как исправить: {}. {SUPPORT_HINT}",
+        why.trim().trim_end_matches('.'),
+        fix.trim().trim_end_matches('.')
+    )
+}
+
+fn code_preview(code: &str) -> String {
+    let shown: String = code
+        .chars()
+        .map(|c| if c == '\u{1d}' { '|' } else { c })
+        .collect();
+    let mut chars = shown.chars();
+    let preview: String = chars.by_ref().take(48).collect();
+    if chars.next().is_some() {
+        format!("{preview}…")
+    } else {
+        preview
+    }
+}
+
+/// Открывает файл приложением, связанным с его расширением в Windows.
+fn open_file_with_default_app(path: &std::path::Path) -> std::io::Result<()> {
+    let mut command = std::process::Command::new("cmd");
+    command.args(["/C", "start", ""]).arg(path);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
+    }
+    command.spawn().map(|_| ())
+}
+
 /// Фоновая подготовка списка страниц и сборка итогового PDF.
 fn merge_worker(
     library: PathBuf,
     paths: Vec<PathBuf>,
     target: PathBuf,
+    label: LabelSize,
     control: OperationControl,
     sender: std::sync::mpsc::Sender<MergeMessage>,
 ) {
@@ -3723,8 +3844,12 @@ fn merge_worker(
         Ok(pdfium) => pdfium,
         Err(err) => {
             let _ = sender.send(MergeMessage::Error {
-                file: "pdfium".to_string(),
-                reason: format!("не удалось подключить pdfium: {err}"),
+                file: "pdfium.dll".to_string(),
+                reason: stage_error(
+                    "Подготовка pdfium",
+                    &format!("не удалось загрузить pdfium.dll: {err}"),
+                    "переустановите DCTools или положите pdfium.dll рядом с DCTools-rust.exe",
+                ),
             });
             let _ = sender.send(MergeMessage::Finished(MergeOutcome {
                 canceled: false,
@@ -3737,7 +3862,7 @@ fn merge_worker(
             return;
         }
     };
-    let mut items: Vec<MergeItem> = Vec::new();
+    let mut decoded_codes: Vec<DecodedCode> = Vec::new();
     let mut processed = 0usize;
     let mut failed = 0usize;
     let mut bytes_done = 0u64;
@@ -3758,26 +3883,61 @@ fn merge_worker(
         let _ = sender.send(MergeMessage::Progress {
             done: index,
             total,
-            current: display.clone(),
+            current: format!("Распознавание: {display}"),
             bytes_done,
             bytes_total,
         });
         let file_size = std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
-        match pdf_page_count(pdfium, path) {
-            Ok(pages) => {
-                for page_index in 0..pages {
-                    items.push(MergeItem {
-                        path: path.clone(),
-                        page_index,
-                        rotation: 0,
+        match decode_pdf_codes_with_control(pdfium, path, 300, || control.is_canceled(), |_, _| {})
+        {
+            Ok(mut pages) => {
+                pages.sort_by_key(|page| page.page);
+                let mut found = 0usize;
+                for page in pages {
+                    for code in page.codes {
+                        let code = code.trim().to_string();
+                        if !code.is_empty() {
+                            decoded_codes.push(DecodedCode {
+                                file: display.clone(),
+                                page: page.page,
+                                code,
+                            });
+                            found += 1;
+                        }
+                    }
+                }
+                if found == 0 {
+                    failed += 1;
+                    let _ = sender.send(MergeMessage::Error {
+                        file: display,
+                        reason: stage_error(
+                            "Распознавание PDF",
+                            "на страницах файла не найдено ни одного кода DataMatrix",
+                            "убедитесь, что это PDF с марками DataMatrix и страницы не повреждены; при необходимости перекачайте файл",
+                        ),
                     });
                 }
+            }
+            Err(PdfCodesError::Canceled) => {
+                let _ = sender.send(MergeMessage::Finished(MergeOutcome {
+                    canceled: true,
+                    pages: 0,
+                    path: None,
+                    processed_files: processed,
+                    failed_files: failed,
+                    total_files: total,
+                }));
+                return;
             }
             Err(err) => {
                 failed += 1;
                 let _ = sender.send(MergeMessage::Error {
                     file: display,
-                    reason: format!("повреждён или не читается: {err}"),
+                    reason: stage_error(
+                        "Распознавание PDF",
+                        &format!("не удалось прочитать или распознать файл: {err}"),
+                        "убедитесь, что PDF открывается в просмотрщике, перекачайте файл; если файл повреждён — замените его",
+                    ),
                 });
             }
         }
@@ -3807,6 +3967,71 @@ fn merge_worker(
         }));
         return;
     }
+    if decoded_codes.is_empty() {
+        let _ = sender.send(MergeMessage::Finished(MergeOutcome {
+            canceled: false,
+            pages: 0,
+            path: None,
+            processed_files: processed,
+            failed_files: failed,
+            total_files: total,
+        }));
+        return;
+    }
+    let Some(zint_path) = zint_exe() else {
+        failed += 1;
+        let _ = sender.send(MergeMessage::Error {
+            file: "zint.exe".to_string(),
+            reason: stage_error(
+                "Сборка PDF",
+                "не найден zint.exe — без него нельзя построить DataMatrix",
+                "переустановите DCTools; если zint.exe уже есть рядом с DCTools-rust.exe, проверьте, что файл не заблокирован",
+            ),
+        });
+        let _ = sender.send(MergeMessage::Finished(MergeOutcome {
+            canceled: false,
+            pages: 0,
+            path: None,
+            processed_files: processed,
+            failed_files: failed,
+            total_files: total,
+        }));
+        return;
+    };
+    let zint = Zint::new(zint_path);
+    let options = SheetOptions {
+        label_w_mm: label.width_mm,
+        label_h_mm: label.height_mm,
+        scale: dctools_labels::dm_scale_for(label.width_mm),
+        show_code: false,
+        code_pos: CodePos::Center,
+        ..Default::default()
+    };
+    let mut items: Vec<LabelItem> = Vec::new();
+    let mut origins: Vec<DecodedCode> = Vec::new();
+    for decoded in decoded_codes {
+        let zint_data = zint_data_for_label(&decoded.code, label.width_mm, label.height_mm);
+        if let Some(problem) = zint_data_problem(&zint_data) {
+            failed += 1;
+            let _ = sender.send(MergeMessage::Error {
+                file: format!("{} (стр. {})", decoded.file, decoded.page),
+                reason: stage_error(
+                    "Кодирование DataMatrix",
+                    &format!(
+                        "код «{}» не подходит для печати: {problem}",
+                        code_preview(&decoded.code)
+                    ),
+                    "проверьте эту страницу в исходном PDF: марка повреждена или содержит нестандартный код; исправьте или замените исходный PDF",
+                ),
+            });
+            continue;
+        }
+        origins.push(decoded.clone());
+        items.push(LabelItem {
+            code: decoded.code,
+            ..Default::default()
+        });
+    }
     if items.is_empty() {
         let _ = sender.send(MergeMessage::Finished(MergeOutcome {
             canceled: false,
@@ -3825,43 +4050,61 @@ fn merge_worker(
         bytes_done: bytes_total,
         bytes_total,
     });
-    match merge_pdf_pages(pdfium, &items, &target, true) {
-        Ok(result) => {
-            for problem in &result.problems {
-                let (file, reason) = problem
-                    .split_once(": ")
-                    .map_or((problem.as_str(), "ошибка"), |(file, reason)| {
-                        (file, reason)
-                    });
-                let _ = sender.send(MergeMessage::Error {
-                    file: file.to_string(),
-                    reason: reason.to_string(),
-                });
-            }
-            let canceled = control.is_canceled();
-            if canceled && let Some(path) = &result.path {
-                let _ = std::fs::remove_file(path);
-            }
+    match generate_sheet_pdf(&zint, &items, &target, &options) {
+        Ok(pages) => {
             let _ = sender.send(MergeMessage::Finished(MergeOutcome {
-                canceled,
-                pages: result.pages,
-                path: if canceled { None } else { result.path },
+                canceled: false,
+                pages,
+                path: Some(target),
                 processed_files: processed,
-                failed_files: failed + result.problems.len(),
+                failed_files: failed,
                 total_files: total,
             }));
         }
         Err(err) => {
+            failed += 1;
+            let (file, why, fix) = match &err {
+                SheetError::Item {
+                    index,
+                    code,
+                    reason,
+                } => {
+                    let file = origins
+                        .get(index.saturating_sub(1))
+                        .map(|origin| format!("{} (стр. {})", origin.file, origin.page))
+                        .unwrap_or_else(|| target.display().to_string());
+                    (
+                        file,
+                        format!("этикетка №{index} (код {code}): {reason}"),
+                        "проверьте эту страницу в исходном PDF; если ошибка повторяется — пришлите исходный PDF в отчёт",
+                    )
+                }
+                SheetError::Save(message) => (
+                    target.display().to_string(),
+                    format!("не удалось сохранить итоговый PDF: {message}"),
+                    "проверьте свободное место и права на запись в папку вывода; закройте итоговый PDF, если он открыт",
+                ),
+                SheetError::Svg(message) => (
+                    target.display().to_string(),
+                    format!("не удалось преобразовать SVG DataMatrix: {message}"),
+                    "обновите DCTools; если ошибка повторяется — пришлите исходный PDF в отчёт",
+                ),
+                other => (
+                    target.display().to_string(),
+                    format!("не удалось собрать итоговый PDF: {other}"),
+                    "проверьте исходные PDF и свободное место в папке вывода; если ошибка повторяется — пришлите отчёт",
+                ),
+            };
             let _ = sender.send(MergeMessage::Error {
-                file: target.display().to_string(),
-                reason: format!("не удалось сохранить PDF: {err}"),
+                file,
+                reason: stage_error("Сборка PDF", &why, fix),
             });
             let _ = sender.send(MergeMessage::Finished(MergeOutcome {
                 canceled: false,
                 pages: 0,
                 path: None,
                 processed_files: processed,
-                failed_files: failed + 1,
+                failed_files: failed,
                 total_files: total,
             }));
         }
@@ -3892,6 +4135,23 @@ fn append_event_log(line: &str) {
         Err(_) => return,
     };
     let _ = writeln!(fh, "{line}");
+}
+
+/// Последние строки файла журнала для показа на вкладке «Журнал» после запуска.
+fn recent_log_lines(max_lines: usize) -> Vec<String> {
+    let Ok(text) = std::fs::read_to_string(log_file_path()) else {
+        return Vec::new();
+    };
+    let lines: Vec<String> = text
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(str::to_string)
+        .collect();
+    if lines.len() > max_lines {
+        lines[lines.len() - max_lines..].to_vec()
+    } else {
+        lines
+    }
 }
 
 /// Записи журнала за выбранный день (`YYYY-MM-DD`): (время, текст).
@@ -4305,7 +4565,7 @@ impl DctoolsApp {
             folder_field(
                 ui,
                 &palette,
-                "Папка вывода",
+                "Путь для сохранения",
                 form_width,
                 &mut self.single.output_dir,
             );
@@ -4374,7 +4634,7 @@ impl DctoolsApp {
             let gap = ui.spacing().item_spacing.x;
             let date_min_w = date_field_width(ui);
             let size_w = (form_width * 0.22).clamp(140.0, 200.0);
-            let date_col_w = ((form_width - size_w - gap * 2.0) / 2.0).max(240.0);
+            let date_col_w = ((form_width - gap) / 2.0).max(240.0);
             let format_w = DATE_FORMAT_FIELD_WIDTH;
             let date_w = (date_col_w - format_w - gap).clamp(date_min_w, 240.0);
 
@@ -4393,6 +4653,8 @@ impl DctoolsApp {
                             }
                         });
                 });
+            });
+            ui.horizontal_top(|ui| {
                 ui.vertical(|ui| {
                     ui.set_width(date_col_w);
                     ui.horizontal(|ui| {
@@ -4544,7 +4806,7 @@ impl DctoolsApp {
             folder_field(
                 ui,
                 &palette,
-                "Папка вывода",
+                "Путь для сохранения",
                 form_width,
                 &mut self.labels.output_dir,
             );
@@ -4750,7 +5012,7 @@ impl DctoolsApp {
             folder_field(
                 ui,
                 &palette,
-                "Папка вывода",
+                "Путь для сохранения",
                 form_width,
                 &mut self.quick.output_dir,
             );
@@ -4826,7 +5088,7 @@ impl DctoolsApp {
             folder_field(
                 ui,
                 &palette,
-                "Папка вывода",
+                "Путь для сохранения",
                 folder_w,
                 &mut self.pdf.output_dir,
             );
@@ -4870,41 +5132,104 @@ impl DctoolsApp {
             ));
         }
         let mut remove: Option<usize> = None;
-        let mut edit: Option<usize> = None;
-        for (index, path) in self.merge.files.iter().enumerate() {
-            ui.horizontal(|ui| {
-                ui.label(format!("{}. {}", index + 1, path.display()));
-                if icon_button(ui, "pencil", palette.text, "Редактировать") {
-                    edit = Some(index);
-                }
-                if icon_button(ui, "trash", palette.danger, "Удалить") {
-                    remove = Some(index);
-                }
-            });
-        }
+        let row_width = ui.available_width();
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            for (index, path) in self.merge.files.iter().enumerate() {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    let button_size = 22.0;
+                    let label_width = (row_width - button_size - 4.0).max(80.0);
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(label_width, button_size),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            let text = format!("{}. {}", index + 1, path.display());
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(&text).size(12.0).color(palette.text),
+                                )
+                                .truncate(),
+                            )
+                            .on_hover_text(text);
+                        },
+                    );
+                    if icon_button_sized(ui, "trash", palette.danger, "Удалить", button_size, 14.0)
+                    {
+                        remove = Some(index);
+                    }
+                });
+            }
+        });
         if let Some(index) = remove {
             self.merge.files.remove(index);
         }
-        if let Some(index) = edit {
-            // TODO: редактирование строки — пока открыть файл в системе.
-            if let Some(path) = self.merge.files.get(index) {
-                let _ = std::process::Command::new("explorer").arg(path).spawn();
-            }
-        }
+
+        ui.add_space(6.0);
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| {
+                ui.set_width(260.0);
+                labeled_field(
+                    ui,
+                    &palette,
+                    "Единый размер этикетки, мм",
+                    240.0,
+                    |ui| {
+                        egui::ComboBox::from_id_salt("merge_label_size")
+                            .selected_text(self.merge.size.clone())
+                            .width(ui.available_width())
+                            .show_ui(ui, |ui| {
+                                for size in SIZES {
+                                    ui.selectable_value(
+                                        &mut self.merge.size,
+                                        (*size).to_string(),
+                                        *size,
+                                    );
+                                }
+                            });
+                    },
+                );
+                ui.label(hint_text(
+                    "PDF будет распознан и пересобран из кодов DataMatrix в выбранном размере.",
+                    &palette,
+                ));
+            });
+            ui.add_space(12.0);
+            ui.vertical(|ui| {
+                ui.label(field_label_text("Предпросмотр", &palette));
+                merge_label_preview(ui, &palette, &self.merge.size);
+            });
+        });
 
         ui.add_space(8.0);
         folder_field(
             ui,
             &palette,
-            "Папка вывода",
+            "Путь для сохранения",
             form_width,
             &mut self.merge.output_dir,
         );
 
         ui.add_space(8.0);
-        if style_button(ui, &palette, "Объединить PDF", ButtonKind::Primary) {
-            self.merge_pdfs();
-        }
+        ui.horizontal(|ui| {
+            if style_button(ui, &palette, "Объединить PDF", ButtonKind::Primary) {
+                self.merge_pdfs();
+            }
+            let can_open = self
+                .merge
+                .last_pdf
+                .as_ref()
+                .is_some_and(|path| path.is_file());
+            if style_button_enabled(
+                ui,
+                &palette,
+                "Открыть объединённый PDF",
+                ButtonKind::Secondary,
+                can_open,
+            ) {
+                self.open_merged_pdf();
+            }
+        });
     }
 
     fn scanner_ui(&mut self, ui: &mut egui::Ui) {
@@ -5011,6 +5336,21 @@ impl DctoolsApp {
         let palette = self.skin.palette();
         ui.heading("Журнал");
         ui.add_space(6.0);
+        let log_path = log_file_path();
+        ui.horizontal_wrapped(|ui| {
+            if style_button(ui, &palette, "Открыть файл журнала", ButtonKind::Secondary)
+            {
+                match open_file_with_default_app(&log_path) {
+                    Ok(()) => self.set_status(format!("Открываю {}", log_path.display()), false),
+                    Err(err) => self.set_status(format!("Не удалось открыть журнал: {err}"), true),
+                }
+            }
+            ui.label(hint_text(
+                format!("Файл журнала: {}", log_path.display()),
+                &palette,
+            ));
+        });
+        ui.add_space(6.0);
         if self.journal.is_empty() {
             ui.label(hint_text(
                 "Пока нет записей — операции будут появляться здесь.",
@@ -5068,7 +5408,7 @@ impl DctoolsApp {
         folder_field(
             ui,
             &palette,
-            "Папка вывода",
+            "Путь для сохранения",
             form_width,
             &mut self.converter.output_dir,
         );
@@ -5423,13 +5763,26 @@ fn menu_item(ui: &mut egui::Ui, icon: &str, label: &str) -> egui::Response {
 
 /// Кнопка-иконка с акцентом при наведении; возвращает факт клика.
 fn icon_button(ui: &mut egui::Ui, icon: &str, icon_color: egui::Color32, hover_text: &str) -> bool {
-    let size = egui::vec2(32.0, 32.0);
-    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::click());
-    let hovered = ui.rect_contains_pointer(rect);
+    icon_button_sized(ui, icon, icon_color, hover_text, 32.0, 16.0)
+}
+
+/// Кнопка-иконка заданного размера; использует один кликабельный ответ,
+/// чтобы клик не терялся между вложенными виджетами.
+fn icon_button_sized(
+    ui: &mut egui::Ui,
+    icon: &str,
+    icon_color: egui::Color32,
+    hover_text: &str,
+    button_size: f32,
+    icon_size: f32,
+) -> bool {
+    let size = egui::vec2(button_size, button_size);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    let hovered = response.hovered();
     if hovered {
         ui.painter().rect_filled(
             rect,
-            egui::CornerRadius::same(7),
+            egui::CornerRadius::same(6),
             icon_color.gamma_multiply(0.18),
         );
     }
@@ -5438,12 +5791,10 @@ fn icon_button(ui: &mut egui::Ui, icon: &str, icon_color: egui::Color32, hover_t
     } else {
         ui.visuals().text_color()
     };
-    if let Some(image) = theme::icon(icon, color, 16.0) {
-        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(rect), |ui| {
-            ui.centered_and_justified(|ui| {
-                ui.add(image);
-            });
-        });
+    if let Some(image) = theme::icon(icon, color, icon_size) {
+        let icon_rect =
+            egui::Rect::from_center_size(rect.center(), egui::vec2(icon_size, icon_size));
+        image.paint_at(ui, icon_rect);
     } else {
         ui.painter().text(
             rect.center(),
@@ -5454,13 +5805,12 @@ fn icon_button(ui: &mut egui::Ui, icon: &str, icon_color: egui::Color32, hover_t
                 "folder" => "📁",
                 _ => "•",
             },
-            egui::FontId::proportional(15.0),
+            egui::FontId::proportional(icon_size - 1.0),
             color,
         );
     }
-    let response = ui.interact(rect, ui.id().with(("icon_btn", icon)), egui::Sense::click());
     let clicked = response.clicked();
-    response.clone().on_hover_text(hover_text.to_string());
+    let response = response.on_hover_text(hover_text.to_string());
     if hovered {
         response.on_hover_cursor(egui::CursorIcon::PointingHand);
     }
@@ -6074,14 +6424,59 @@ fn wrap_preview(text: &str, max_chars: usize) -> Vec<String> {
     lines
 }
 
+/// Компактный предпросмотр результата «Объединения PDF»: DataMatrix
+/// занимает меньшую сторону этикетки (как в `generate_sheet_pdf` без текста),
+/// квадратные этикетки — по центру, неквадратные — тоже по центру.
+fn merge_label_preview(ui: &mut egui::Ui, palette: &theme::Palette, size: &str) {
+    let (w_mm, h_mm) = parse_label_size(size);
+    let max_w = 150.0;
+    let max_h = 110.0;
+    let scale = (max_w / w_mm).min(max_h / h_mm).max(0.4);
+    let w = (w_mm * scale).max(40.0);
+    let h = (h_mm * scale).max(30.0);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::hover());
+    let paper = if palette.dark {
+        palette.card_alt
+    } else {
+        egui::Color32::WHITE
+    };
+    ui.painter()
+        .rect_filled(rect, egui::CornerRadius::same(4), paper);
+    ui.painter().rect_stroke(
+        rect,
+        egui::CornerRadius::same(4),
+        egui::Stroke::new(1.0_f32, palette.border),
+        egui::StrokeKind::Inside,
+    );
+    let side = w.min(h) * dctools_labels::DATAMATRIX_SCALE;
+    let dm_rect = egui::Rect::from_min_size(
+        egui::pos2(
+            rect.left() + (w - side) / 2.0,
+            rect.top() + (h - side) / 2.0,
+        ),
+        egui::vec2(side, side),
+    );
+    if let Some(icon) = theme::icon("data-matrix-edit", palette.muted, side) {
+        icon.paint_at(ui, dm_rect);
+    }
+    ui.label(hint_text(
+        format!(
+            "{w_mm}×{h_mm} мм · DataMatrix {}% меньшей стороны, тихая зона 1 модуль",
+            (dctools_labels::DATAMATRIX_SCALE * 100.0).round()
+        ),
+        palette,
+    ));
+}
+
 /// Квадратная область DataMatrix в предпросмотре этикетки — одна и та же
 /// для реального кода и для заглушки-иконки.
 fn label_preview_dm_rect(inner: egui::Rect, code_pos: CodePos) -> (egui::Rect, f32) {
     let side = matches!(code_pos, CodePos::Left | CodePos::Right);
+    let scale = dctools_labels::DATAMATRIX_SCALE;
     let dm_size = if side {
-        (inner.width() * 0.52).min(inner.height() * 0.9).max(24.0)
+        ((inner.width() * 0.52).min(inner.height() * 0.9) * scale).max(24.0)
     } else {
-        (inner.width() * 0.42).min(inner.height() * 0.45).max(24.0)
+        ((inner.width() * 0.42).min(inner.height() * 0.45) * scale).max(24.0)
     };
     let dm_x = match code_pos {
         CodePos::Left => inner.left(),
@@ -6564,6 +6959,57 @@ mod tests {
     }
 
     #[test]
+    fn trash_icon_button_returns_click_in_same_sequence() {
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1024.0, 768.0));
+        let palette = theme::Skin::Sapphire.palette();
+        let draw = |input: egui::RawInput| {
+            let mut rect = egui::Rect::NOTHING;
+            let mut clicked = false;
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let pos = ui.available_rect_before_wrap().min;
+                    clicked = icon_button_sized(ui, "trash", palette.danger, "Удалить", 22.0, 14.0);
+                    rect = egui::Rect::from_min_size(pos, egui::vec2(22.0, 22.0));
+                });
+            });
+            (rect, clicked)
+        };
+        let (rect, _) = draw(egui::RawInput {
+            screen_rect: Some(screen),
+            ..Default::default()
+        });
+        let centre = rect.center();
+        let _ = draw(egui::RawInput {
+            screen_rect: Some(screen),
+            events: vec![
+                egui::Event::PointerMoved(centre),
+                egui::Event::PointerButton {
+                    pos: centre,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::default(),
+                },
+            ],
+            ..Default::default()
+        });
+        let (_, clicked) = draw(egui::RawInput {
+            screen_rect: Some(screen),
+            events: vec![
+                egui::Event::PointerMoved(centre),
+                egui::Event::PointerButton {
+                    pos: centre,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::default(),
+                },
+            ],
+            ..Default::default()
+        });
+        assert!(clicked, "клик по корзине должен срабатывать");
+    }
+
+    #[test]
     fn load_codes_worker_reports_good_and_bad_files() {
         let dir = std::env::temp_dir().join(format!("dctools-load-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -7007,17 +7453,17 @@ mod tests {
     fn label_placeholder_uses_same_dm_rect_as_real_code() {
         let inner = egui::Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(300.0, 180.0));
         let (center, center_size) = label_preview_dm_rect(inner, CodePos::Center);
-        assert_eq!(center.width(), center_size);
-        assert_eq!(center.height(), center_size);
-        assert_eq!(center.width(), center.height());
+        assert!((center.width() - center_size).abs() < 0.01);
+        assert!((center.height() - center_size).abs() < 0.01);
+        assert!((center.width() - center.height()).abs() < 0.01);
         assert!((center.center().x - inner.center().x).abs() < 0.01);
-        assert_eq!(center.top(), inner.top());
+        assert!((center.top() - inner.top()).abs() < 0.01);
 
         let (left, left_size) = label_preview_dm_rect(inner, CodePos::Left);
         let (right, right_size) = label_preview_dm_rect(inner, CodePos::Right);
-        assert_eq!(left_size, right_size);
-        assert_eq!(left.left(), inner.left());
-        assert_eq!(right.right(), inner.right());
+        assert!((left_size - right_size).abs() < 0.01);
+        assert!((left.left() - inner.left()).abs() < 0.01);
+        assert!((right.right() - inner.right()).abs() < 0.01);
         assert!((left.center().y - inner.center().y).abs() < 0.01);
         assert!((right.center().y - inner.center().y).abs() < 0.01);
         assert!(left_size <= inner.width() && left_size <= inner.height());
@@ -7046,5 +7492,153 @@ mod tests {
             std::slice::from_ref(&full)
         ));
         assert!(!full_code_size_warning("15 × 15", &[]));
+    }
+
+    #[test]
+    fn merged_pdf_filename_uses_program_count_and_local_timestamp() {
+        let timestamp = chrono::NaiveDate::from_ymd_opt(2026, 12, 18)
+            .and_then(|date| date.and_hms_opt(10, 37, 30))
+            .expect("дата");
+        assert_eq!(
+            merged_pdf_filename(6, timestamp),
+            "dc_tools_6-merged_103730-18122026.pdf"
+        );
+    }
+
+    #[test]
+    fn stage_error_explains_stage_cause_fix_and_support() {
+        let text = stage_error(
+            "Кодирование DataMatrix",
+            "пустое значение для AI [21]",
+            "проверьте исходный PDF",
+        );
+        assert!(text.contains("Этап «Кодирование DataMatrix»"));
+        assert!(text.contains("пустое значение для AI [21]"));
+        assert!(text.contains("Как исправить: проверьте исходный PDF"));
+        assert!(text.contains("Сообщить об ошибке"));
+        assert!(text.contains("MAX"));
+    }
+
+    #[test]
+    fn merge_worker_decodes_and_rebuilds_pdfs_at_uniform_size() {
+        let Some(library) = pdfium_library() else {
+            eprintln!("pdfium.dll не найден — тест пропущен");
+            return;
+        };
+        let Some(zint_path) = zint_exe() else {
+            eprintln!("zint.exe не найден — тест пропущен");
+            return;
+        };
+        let zint = Zint::new(zint_path);
+        let dir = std::env::temp_dir().join(format!("dctools-merge-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("папка");
+        let code_a = format!("010880334803571821ABC123{}91KEY{}92SIG", '\u{1d}', '\u{1d}');
+        let code_b = format!("010880334803571821XYZ789{}91KEY{}92SIG", '\u{1d}', '\u{1d}');
+        let code_c = format!("010880334803571821QWE456{}91KEY{}92SIG", '\u{1d}', '\u{1d}');
+        let input_a = dir.join("a15.pdf");
+        let input_b = dir.join("b25.pdf");
+        let options15 = SheetOptions {
+            label_w_mm: 15.0,
+            label_h_mm: 15.0,
+            show_code: false,
+            ..Default::default()
+        };
+        let options25 = SheetOptions {
+            label_w_mm: 25.0,
+            label_h_mm: 25.0,
+            show_code: false,
+            ..Default::default()
+        };
+        generate_sheet_pdf(
+            &zint,
+            &[
+                LabelItem {
+                    code: code_a.clone(),
+                    ..Default::default()
+                },
+                LabelItem {
+                    code: code_b.clone(),
+                    ..Default::default()
+                },
+            ],
+            &input_a,
+            &options15,
+        )
+        .expect("входной PDF 15×15");
+        generate_sheet_pdf(
+            &zint,
+            &[LabelItem {
+                code: code_c.clone(),
+                ..Default::default()
+            }],
+            &input_b,
+            &options25,
+        )
+        .expect("входной PDF 25×25");
+
+        let target = dir.join("merged.pdf");
+        let (sender, receiver) = channel();
+        merge_worker(
+            library.clone(),
+            vec![input_a, input_b],
+            target.clone(),
+            LabelSize {
+                width_mm: 25.0,
+                height_mm: 25.0,
+            },
+            OperationControl::new(),
+            sender,
+        );
+        let mut result_path = None;
+        let mut pages = 0usize;
+        let mut errors = 0usize;
+        while let Ok(message) = receiver.try_recv() {
+            match message {
+                MergeMessage::Finished(outcome) => {
+                    result_path = outcome.path;
+                    pages = outcome.pages;
+                }
+                MergeMessage::Error { .. } => errors += 1,
+                MergeMessage::Progress { .. } => {}
+            }
+        }
+        assert_eq!(errors, 0);
+        assert_eq!(pages, 3);
+        let output = result_path.expect("итоговый PDF");
+        assert_eq!(output, target);
+        let pdfium = bind_pdfium(&library).expect("pdfium");
+        let sizes: Vec<(f32, f32)> = {
+            let document = pdfium.load_pdf_from_file(&output, None).expect("PDF");
+            document
+                .pages()
+                .iter()
+                .map(|page| {
+                    (
+                        page.width().value * 25.4 / 72.0,
+                        page.height().value * 25.4 / 72.0,
+                    )
+                })
+                .collect()
+        };
+        assert_eq!(sizes.len(), 3);
+        for (width, height) in sizes {
+            assert!(
+                (width - 25.0).abs() < 0.1 && (height - 25.0).abs() < 0.1,
+                "страница должна быть 25×25 мм, а не {width}×{height}"
+            );
+        }
+        let decoded: Vec<String> = decode_pdf_codes(pdfium, &output, 300)
+            .expect("распознавание результата")
+            .into_iter()
+            .flat_map(|page| page.codes)
+            .collect();
+        for expected in [&code_a, &code_b, &code_c] {
+            assert!(
+                decoded.iter().any(|found| found == expected),
+                "код не найден после пересборки: {expected:?}; найдено {decoded:?}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

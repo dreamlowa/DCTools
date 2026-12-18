@@ -144,6 +144,81 @@ fn contrast_ink(background: egui::Color32) -> egui::Color32 {
     }
 }
 
+#[derive(Clone, Copy)]
+struct ButtonColors {
+    fill: egui::Color32,
+    fill_hover: egui::Color32,
+    fill_active: egui::Color32,
+    stroke: egui::Stroke,
+    stroke_hover: egui::Stroke,
+    stroke_active: egui::Stroke,
+    text: egui::Color32,
+    text_hover: egui::Color32,
+    text_active: egui::Color32,
+}
+
+fn button_colors(palette: &Palette, kind: ButtonKind) -> ButtonColors {
+    match kind {
+        ButtonKind::Primary => {
+            let hover = if palette.dark {
+                mix_color(palette.accent, egui::Color32::WHITE, 0.14)
+            } else {
+                mix_color(palette.accent, egui::Color32::BLACK, 0.08)
+            };
+            let active = if palette.dark {
+                mix_color(palette.accent, egui::Color32::BLACK, 0.12)
+            } else {
+                mix_color(palette.accent, egui::Color32::BLACK, 0.16)
+            };
+            ButtonColors {
+                fill: palette.accent,
+                fill_hover: hover,
+                fill_active: active,
+                stroke: egui::Stroke::new(1.0_f32, palette.accent),
+                stroke_hover: egui::Stroke::new(1.0_f32, hover),
+                stroke_active: egui::Stroke::new(1.0_f32, active),
+                text: contrast_ink(palette.accent),
+                text_hover: contrast_ink(hover),
+                text_active: contrast_ink(active),
+            }
+        }
+        ButtonKind::Secondary => ButtonColors {
+            fill: palette.card_alt,
+            fill_hover: palette.accent_soft,
+            fill_active: mix_color(palette.accent_soft, palette.accent, 0.18),
+            stroke: egui::Stroke::new(1.0_f32, palette.border),
+            stroke_hover: egui::Stroke::new(1.0_f32, palette.accent),
+            stroke_active: egui::Stroke::new(1.0_f32, palette.accent),
+            text: palette.text,
+            text_hover: palette.text,
+            text_active: palette.text,
+        },
+        ButtonKind::Ghost => ButtonColors {
+            fill: egui::Color32::TRANSPARENT,
+            fill_hover: palette.card_alt,
+            fill_active: palette.accent_soft,
+            stroke: egui::Stroke::NONE,
+            stroke_hover: egui::Stroke::new(1.0_f32, palette.accent),
+            stroke_active: egui::Stroke::new(1.0_f32, palette.accent),
+            text: palette.muted,
+            text_hover: palette.text,
+            text_active: palette.text,
+        },
+    }
+}
+
+fn apply_button_state(
+    widget: &mut egui::style::WidgetVisuals,
+    fill: egui::Color32,
+    stroke: egui::Stroke,
+    text: egui::Color32,
+) {
+    widget.weak_bg_fill = fill;
+    widget.bg_fill = fill;
+    widget.bg_stroke = stroke;
+    widget.fg_stroke = egui::Stroke::new(1.0_f32, text);
+}
+
 /// Кнопка единого стиля для модалок и разделов.
 pub fn style_button_response(
     ui: &mut egui::Ui,
@@ -152,31 +227,44 @@ pub fn style_button_response(
     kind: ButtonKind,
     enabled: bool,
 ) -> egui::Response {
-    let text_color = match kind {
-        ButtonKind::Primary => contrast_ink(palette.accent),
-        ButtonKind::Secondary => palette.text,
-        ButtonKind::Ghost => palette.muted,
-    };
-    let mut button = egui::Button::new(
-        egui::RichText::new(label)
-            .size(13.5)
-            .strong()
-            .color(text_color),
-    )
-    .min_size(egui::vec2(0.0, MODAL_BUTTON_HEIGHT))
-    .corner_radius(egui::CornerRadius::same(8));
-    button = match kind {
-        ButtonKind::Primary => button
-            .fill(palette.accent)
-            .stroke(egui::Stroke::new(1.0_f32, palette.accent)),
-        ButtonKind::Secondary => button
-            .fill(palette.card_alt)
-            .stroke(egui::Stroke::new(1.0_f32, palette.border)),
-        ButtonKind::Ghost => button
-            .fill(egui::Color32::TRANSPARENT)
-            .stroke(egui::Stroke::NONE),
-    };
-    ui.add_enabled(enabled, button)
+    let colors = button_colors(palette, kind);
+    ui.scope(|ui| {
+        let visuals = ui.visuals_mut();
+        apply_button_state(
+            &mut visuals.widgets.inactive,
+            colors.fill,
+            colors.stroke,
+            colors.text,
+        );
+        apply_button_state(
+            &mut visuals.widgets.hovered,
+            colors.fill_hover,
+            colors.stroke_hover,
+            colors.text_hover,
+        );
+        apply_button_state(
+            &mut visuals.widgets.active,
+            colors.fill_active,
+            colors.stroke_active,
+            colors.text_active,
+        );
+        apply_button_state(
+            &mut visuals.widgets.open,
+            colors.fill_active,
+            colors.stroke_active,
+            colors.text_active,
+        );
+        let button = egui::Button::new(
+            egui::RichText::new(label)
+                .size(13.5)
+                .strong()
+                .color(egui::Color32::PLACEHOLDER),
+        )
+        .min_size(egui::vec2(0.0, MODAL_BUTTON_HEIGHT))
+        .corner_radius(egui::CornerRadius::same(8));
+        ui.add_enabled(enabled, button)
+    })
+    .inner
 }
 
 pub fn style_button_enabled(
@@ -261,36 +349,77 @@ pub fn icon_toggle(
     } else {
         palette.muted
     };
-    let fill = if selected {
-        palette.accent_soft
+    let colors = if selected {
+        ButtonColors {
+            fill: palette.accent_soft,
+            fill_hover: mix_color(palette.accent_soft, palette.accent, 0.18),
+            fill_active: mix_color(palette.accent_soft, palette.accent, 0.30),
+            stroke: egui::Stroke::new(1.0_f32, palette.accent),
+            stroke_hover: egui::Stroke::new(1.0_f32, palette.accent),
+            stroke_active: egui::Stroke::new(1.0_f32, palette.accent),
+            text: palette.accent,
+            text_hover: palette.accent,
+            text_active: palette.accent,
+        }
     } else {
-        palette.card_alt
+        ButtonColors {
+            fill: palette.card_alt,
+            fill_hover: mix_color(palette.card_alt, palette.accent, 0.16),
+            fill_active: palette.accent_soft,
+            stroke: egui::Stroke::new(1.0_f32, palette.border),
+            stroke_hover: egui::Stroke::new(1.0_f32, palette.accent),
+            stroke_active: egui::Stroke::new(1.0_f32, palette.accent),
+            text: palette.muted,
+            text_hover: palette.text,
+            text_active: palette.text,
+        }
     };
-    let stroke = egui::Stroke::new(
-        1.0_f32,
-        if selected {
-            palette.accent
-        } else {
-            palette.border
-        },
-    );
-    let response = if let Some(image) = crate::theme::icon(icon, color, 16.0) {
-        ui.add(
-            egui::Button::image(image)
-                .min_size(egui::vec2(MODAL_BUTTON_HEIGHT, MODAL_BUTTON_HEIGHT))
-                .corner_radius(egui::CornerRadius::same(8))
-                .fill(fill)
-                .stroke(stroke),
-        )
-    } else {
-        ui.add(
-            egui::Button::new(egui::RichText::new(fallback).strong().color(color))
-                .min_size(egui::vec2(MODAL_BUTTON_HEIGHT, MODAL_BUTTON_HEIGHT))
-                .corner_radius(egui::CornerRadius::same(8))
-                .fill(fill)
-                .stroke(stroke),
-        )
-    };
+    let response = ui
+        .scope(|ui| {
+            let visuals = ui.visuals_mut();
+            apply_button_state(
+                &mut visuals.widgets.inactive,
+                colors.fill,
+                colors.stroke,
+                colors.text,
+            );
+            apply_button_state(
+                &mut visuals.widgets.hovered,
+                colors.fill_hover,
+                colors.stroke_hover,
+                colors.text_hover,
+            );
+            apply_button_state(
+                &mut visuals.widgets.active,
+                colors.fill_active,
+                colors.stroke_active,
+                colors.text_active,
+            );
+            apply_button_state(
+                &mut visuals.widgets.open,
+                colors.fill_active,
+                colors.stroke_active,
+                colors.text_active,
+            );
+            if let Some(image) = crate::theme::icon(icon, color, 16.0) {
+                ui.add(
+                    egui::Button::image(image)
+                        .min_size(egui::vec2(MODAL_BUTTON_HEIGHT, MODAL_BUTTON_HEIGHT))
+                        .corner_radius(egui::CornerRadius::same(8)),
+                )
+            } else {
+                ui.add(
+                    egui::Button::new(
+                        egui::RichText::new(fallback)
+                            .strong()
+                            .color(egui::Color32::PLACEHOLDER),
+                    )
+                    .min_size(egui::vec2(MODAL_BUTTON_HEIGHT, MODAL_BUTTON_HEIGHT))
+                    .corner_radius(egui::CornerRadius::same(8)),
+                )
+            }
+        })
+        .inner;
     let clicked = response.on_hover_text(hover_text).clicked();
     if clicked {
         *value = !*value;
@@ -1595,5 +1724,31 @@ mod tests {
         control.set_paused(false);
         assert!(rx.recv_timeout(Duration::from_secs(2)).expect("ответ"));
         handle.join().expect("поток");
+    }
+
+    #[test]
+    fn button_hover_state_differs_from_normal_for_all_skins() {
+        for skin in crate::theme::Skin::ALL {
+            let palette = skin.palette();
+            for kind in [
+                ButtonKind::Primary,
+                ButtonKind::Secondary,
+                ButtonKind::Ghost,
+            ] {
+                let colors = button_colors(&palette, kind);
+                assert!(
+                    colors.fill_hover != colors.fill
+                        || colors.stroke_hover != colors.stroke
+                        || colors.text_hover != colors.text,
+                    "у кнопки {kind:?} скина {skin:?} нет видимого hover-состояния"
+                );
+                assert!(
+                    colors.fill_active != colors.fill
+                        || colors.stroke_active != colors.stroke
+                        || colors.text_active != colors.text,
+                    "у кнопки {kind:?} скина {skin:?} нет видимого active-состояния"
+                );
+            }
+        }
     }
 }

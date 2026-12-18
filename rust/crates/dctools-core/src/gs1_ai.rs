@@ -21,17 +21,38 @@ fn ai_fixed_len(ai: &str) -> Option<Option<usize>> {
     Some(fixed)
 }
 
+fn starts_with_known_ai(text: &str) -> bool {
+    [4usize, 3, 2].into_iter().any(|len| {
+        let prefix: String = text.chars().take(len).collect();
+        prefix.chars().count() == len && ai_fixed_len(&prefix).is_some()
+    })
+}
+
 /// В выгрузках ЧЗ разделитель GS показывают как «/».
 ///
 /// Возвращает код с настоящими GS (невидимыми), чтобы «/» не попал в
-/// DataMatrix как обычный символ.
+/// DataMatrix как обычный символ. Слэш внутри значения (например, в серийном
+/// номере) сохраняется, если после него не начинается известный AI.
 #[must_use]
 pub fn normalize_separators(code: &str) -> String {
-    if code.starts_with("01") && code.contains('/') {
-        code.replace('/', &GS.to_string())
-    } else {
-        code.to_string()
+    if !code.starts_with("01") || !code.contains('/') {
+        return code.to_string();
     }
+    let chars: Vec<char> = code.chars().collect();
+    let mut out = String::with_capacity(code.len());
+    for (index, &ch) in chars.iter().enumerate() {
+        if ch == '/' {
+            let rest: String = chars[index + 1..].iter().collect();
+            if starts_with_known_ai(&rest) {
+                out.push(GS);
+            } else {
+                out.push('/');
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out
 }
 
 /// Разбирает сырой GS1-код на пары «AI — значение».
@@ -153,12 +174,12 @@ fn legacy_zint_data(full_code: &str) -> String {
     }
 
     let key91 = parts
-        .get(1)
-        .and_then(|p| p.strip_prefix("91"))
+        .iter()
+        .find_map(|p| p.strip_prefix("91"))
         .unwrap_or("");
     let sig92 = parts
-        .get(2)
-        .and_then(|p| p.strip_prefix("92"))
+        .iter()
+        .find_map(|p| p.strip_prefix("92"))
         .unwrap_or("");
 
     if gtin.is_empty() {
@@ -177,7 +198,55 @@ fn legacy_zint_data(full_code: &str) -> String {
         return joined;
     }
 
-    format!("[01]{gtin}[21]{serial}[91]{key91}[92]{sig92}")
+    let mut out = format!("[01]{gtin}");
+    if !serial.is_empty() {
+        out.push_str(&format!("[21]{serial}"));
+    }
+    if !key91.is_empty() {
+        out.push_str(&format!("[91]{key91}"));
+    }
+    if !sig92.is_empty() {
+        out.push_str(&format!("[92]{sig92}"));
+    }
+    out
+}
+
+/// Проверяет строку, подготовленную для zint в режиме `--gs1`: не пустая,
+/// состоит из полей `[AI]значение`, у каждого поля есть AI и непустое значение.
+#[must_use]
+pub fn zint_data_problem(data: &str) -> Option<String> {
+    if data.trim().is_empty() {
+        return Some("пустые данные после разбора кода GS1".to_string());
+    }
+    if data.chars().any(|c| {
+        let value = c as u32;
+        value != 0x1d && !(0x20..=0x7e).contains(&value)
+    }) {
+        return Some("код содержит символы, недопустимые для zint (не ASCII)".to_string());
+    }
+    if !data.starts_with('[') {
+        return Some("данные не начинаются с идентификатора AI в квадратных скобках".to_string());
+    }
+    let mut rest = data;
+    while !rest.is_empty() {
+        if !rest.starts_with('[') {
+            return Some("нарушена структура полей GS1: символы вне поля [AI]значение".to_string());
+        }
+        let Some(end) = rest.find(']') else {
+            return Some("не закрыта скобка идентификатора AI".to_string());
+        };
+        let ai = &rest[1..end];
+        if ai.len() < 2 || ai.len() > 4 || !ai.chars().all(|c| c.is_ascii_digit()) {
+            return Some(format!("некорректный идентификатор AI: [{ai}]"));
+        }
+        let after = &rest[end + 1..];
+        let next = after.find('[').unwrap_or(after.len());
+        if after[..next].is_empty() {
+            return Some(format!("пустое значение для AI [{ai}]"));
+        }
+        rest = &after[next..];
+    }
+    None
 }
 
 /// Укороченный код: `01+GTIN+21+серия[GS]91+ключ` (криптоблок 92 отбрасывается).
@@ -351,5 +420,29 @@ mod tests {
             to_zint_data(&code),
             format!("[01]{GTIN}[21]ABC[91]KEY[92]SIG")
         );
+    }
+
+    #[test]
+    fn slash_inside_serial_is_kept() {
+        let code = format!("01{GTIN}21A/B{GS}91KEY{GS}92SIG");
+        assert_eq!(
+            to_zint_data(&code),
+            format!("[01]{GTIN}[21]A/B[91]KEY[92]SIG")
+        );
+    }
+
+    #[test]
+    fn legacy_does_not_create_empty_ai_fields() {
+        let code = format!("01{GTIN}21");
+        assert_eq!(to_zint_data(&code), format!("[01]{GTIN}"));
+        assert!(zint_data_problem(&to_zint_data(&code)).is_none());
+    }
+
+    #[test]
+    fn zint_data_problem_finds_empty_and_bad_fields() {
+        assert!(zint_data_problem("").is_some());
+        assert!(zint_data_problem("[01]").is_some());
+        assert!(zint_data_problem(&format!("[01]{GTIN}[21][91]KEY")).is_some());
+        assert!(zint_data_problem(&format!("[01]{GTIN}[21]ABC[91]KEY[92]SIG")).is_none());
     }
 }

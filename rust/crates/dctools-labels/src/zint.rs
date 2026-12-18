@@ -84,7 +84,29 @@ impl Zint {
             "-o",
         ]);
         command.arg(output);
+        self.run(&mut command, output)
+    }
 
+    /// Рисует DataMatrix в SVG (векторный путь) без растрового растра.
+    /// Тихая зона zint (`--quietzones`) равна ровно одному модулю по периметру.
+    pub fn render_datamatrix_svg(&self, zint_data: &str, output: &Path) -> Result<(), ZintError> {
+        let mut command = Command::new(&self.exe);
+        command.args([
+            "-b",
+            "DATAMATRIX",
+            "--gs1",
+            "--gssep",
+            "--square",
+            "--quietzones",
+            "-d",
+            zint_data,
+            "-o",
+        ]);
+        command.arg(output);
+        self.run(&mut command, output)
+    }
+
+    fn run(&self, command: &mut Command, output: &Path) -> Result<(), ZintError> {
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -125,6 +147,27 @@ mod tests {
         zint.render_datamatrix(data, &png, 4).expect("отрисовка");
         let size = std::fs::metadata(&png).expect("файл создан").len();
         assert!(size > 100, "png подозрительно маленький: {size}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn renders_datamatrix_svg() {
+        let Some(zint) = Zint::find(None) else {
+            eprintln!("zint.exe не найден — тест пропущен");
+            return;
+        };
+        let dir = std::env::temp_dir().join(format!("dctools-labels-svg-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("временная папка");
+        let svg = dir.join("dm.svg");
+        let data = "[01]08803348035718[21]ABC123[91]KEY[92]SIG";
+        zint.render_datamatrix_svg(data, &svg).expect("отрисовка");
+        let text = std::fs::read_to_string(&svg).expect("файл создан");
+        assert!(text.contains("<svg"));
+        assert!(text.contains("<path"));
+        assert!(
+            text.contains("M2 2"),
+            "тихая зона должна быть в один модуль"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
