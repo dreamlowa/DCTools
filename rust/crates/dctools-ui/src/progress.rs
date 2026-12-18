@@ -16,8 +16,8 @@ use crate::theme::Palette;
 pub const MODAL_SIZE: [f32; 2] = [570.0, 427.0];
 
 /// Единый футер модалок: высота 52 px, кнопки 34 px, отступы 16/9 px.
-pub const MODAL_FOOTER_HEIGHT: f32 = 52.0;
-pub const MODAL_BUTTON_HEIGHT: f32 = 34.0;
+pub const MODAL_FOOTER_HEIGHT: f32 = 48.0;
+pub const MODAL_BUTTON_HEIGHT: f32 = 30.0;
 const MODAL_BODY_SIDE_PADDING: f32 = 14.0;
 const MODAL_FULL_WIDTH_KEY: &str = "modal_full_content_width";
 const FIELD_LABEL_GAP: f32 = 2.0;
@@ -1182,7 +1182,7 @@ impl ProgressModal {
                 if self.files.is_empty() {
                     ui.label(hint_text("Файлов пока нет", palette));
                 } else {
-                    let row_height = 17.0;
+                    let row_height = 15.0;
                     let total_rows = self.files.len();
                     egui::ScrollArea::vertical()
                         .id_salt("operation_progress_files")
@@ -1601,8 +1601,8 @@ mod tests {
                 },
             );
         }
-        assert_eq!(MODAL_FOOTER_HEIGHT, 52.0);
-        assert_eq!(MODAL_BUTTON_HEIGHT, 34.0);
+        assert_eq!(MODAL_FOOTER_HEIGHT, 48.0);
+        assert_eq!(MODAL_BUTTON_HEIGHT, 30.0);
         assert_eq!(rects.len(), 3);
         for rect in &rects {
             assert!(
@@ -1626,11 +1626,11 @@ mod tests {
 
     #[test]
     fn footer_background_reaches_full_modal_width() {
-        let body = egui::Rect::from_min_size(egui::pos2(14.0, 300.0), egui::vec2(542.0, 52.0));
+        let body = egui::Rect::from_min_size(egui::pos2(14.0, 300.0), egui::vec2(542.0, 48.0));
         let painted = footer_paint_rect(body, 570.0);
         assert_eq!(painted.min.x, 0.0);
         assert_eq!(painted.max.x, 570.0);
-        assert_eq!(painted.height(), 52.0);
+        assert_eq!(painted.height(), 48.0);
         assert_eq!(painted.top(), body.top());
     }
 

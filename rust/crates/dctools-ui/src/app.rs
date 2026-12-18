@@ -2385,7 +2385,7 @@ impl eframe::App for DctoolsApp {
             .frame(
                 egui::Frame::new()
                     .fill(palette.panel)
-                    .inner_margin(egui::Margin::symmetric(14, 6)),
+                    .inner_margin(egui::Margin::symmetric(14, 4)),
             )
             .show(ctx, |ui| {
                 egui::menu::bar(ui, |ui| {
@@ -2575,7 +2575,7 @@ impl eframe::App for DctoolsApp {
                 });
                 ui.add_space(2.0);
                 ui.horizontal(|ui| {
-                    ui.add(theme::logo(26.0));
+                    ui.add(theme::logo(24.0));
                     ui.add_space(10.0);
                     ui.label(egui::RichText::new("DC Tools").size(16.0).strong());
                     ui.add_space(8.0);
@@ -2585,7 +2585,7 @@ impl eframe::App for DctoolsApp {
                             .color(palette.muted),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let size = egui::vec2(34.0, 34.0);
+                        let size = egui::vec2(30.0, 30.0);
                         let (rect, _) = ui.allocate_exact_size(size, egui::Sense::click());
                         let hovered = ui.rect_contains_pointer(rect);
                         if hovered {
@@ -5856,7 +5856,7 @@ fn icon_button_sized(
 /// файлов (модалка источника). Кнопка «Выбрать…» закреплена сверху отдельно.
 impl DctoolsApp {
     fn source_field_ui(&mut self, ui: &mut egui::Ui, palette: &theme::Palette, width: f32) -> bool {
-        let height = 34.0;
+        let height = 30.0;
         let mut clicked = false;
         let field_color = if self.labels.source_files.is_empty() {
             palette.muted
@@ -6831,7 +6831,7 @@ fn nav_item(
     active: bool,
 ) -> (bool, egui::Rect) {
     let width = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 36.0), egui::Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 29.0), egui::Sense::hover());
     let hovered = ui.rect_contains_pointer(rect);
     if active {
         ui.painter()

@@ -214,9 +214,9 @@ pub fn apply(ctx: &egui::Context, skin: Skin) {
     widgets.open.bg_stroke = egui::Stroke::new(1.0_f32, p.accent);
     widgets.open.fg_stroke = egui::Stroke::new(1.0_f32, p.text);
 
-    style.spacing.item_spacing = egui::vec2(8.0, 5.0);
-    style.spacing.button_padding = egui::vec2(14.0, 3.0);
-    style.spacing.interact_size.y = 33.0;
+    style.spacing.item_spacing = egui::vec2(8.0, 3.0);
+    style.spacing.button_padding = egui::vec2(14.0, 1.0);
+    style.spacing.interact_size.y = 30.0;
     style.text_styles = [
         (
             egui::TextStyle::Heading,
