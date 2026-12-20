@@ -11,7 +11,8 @@ use eframe::egui;
 
 use crate::metrics::{
     CONTROLS_HEIGHT, FIELD_LABEL_GAP, FILE_LIST_INNER_MARGIN, FILE_PROGRESS_LIST_HEIGHT,
-    FILE_PROGRESS_SCROLL_HEIGHT, MODAL_BODY_SIDE_PADDING, MODAL_FOOTER_HEIGHT, ROW_HEIGHT,
+    FILE_PROGRESS_SCROLL_HEIGHT, ICON_TOGGLE_SIZE, MODAL_BODY_SIDE_PADDING, MODAL_FOOTER_HEIGHT,
+    ROW_HEIGHT,
 };
 use crate::theme::Palette;
 
@@ -290,15 +291,41 @@ pub fn icon_combo<R>(
     add_combo: impl FnOnce(&mut egui::Ui) -> R,
 ) -> R {
     let frame_width = width.max(80.0);
-    let inner_width = (frame_width - 16.0).max(60.0);
-    let combo_width = (inner_width - 20.0).max(40.0);
-    egui::Frame::new()
-        .fill(palette.field)
-        .stroke(egui::Stroke::new(1.0_f32, palette.border))
-        .corner_radius(egui::CornerRadius::same(8))
-        .inner_margin(egui::Margin::symmetric(8, 0))
-        .show(ui, |ui| {
-            ui.set_width(inner_width);
+    let inner_width = (frame_width - 12.0).max(60.0);
+    let (rect, _) = ui.allocate_exact_size(
+        egui::vec2(frame_width, CONTROLS_HEIGHT),
+        egui::Sense::hover(),
+    );
+    // Общий ховер на всю плашку (иконка + текст + стрелка): считаем по позиции
+    // курсора внутри прямоугольника, а не по отдельному виджету, чтобы дети
+    // (комбобокс) не «отбирали» ховер у рамки.
+    let hovered = ui.rect_contains_pointer(rect);
+    let fill = if hovered {
+        palette.card_alt
+    } else {
+        palette.field
+    };
+    // При ховере плашка подсвечивается заливкой и обводится акцентной рамкой
+    // выделения (как стандартное ховер-состояние egui), чтобы было видно,
+    // на какой элемент наведён курсор.
+    let stroke_color = if hovered {
+        palette.accent
+    } else {
+        palette.border
+    };
+    ui.painter()
+        .rect_filled(rect, egui::CornerRadius::same(8), fill);
+    ui.painter().rect_stroke(
+        rect,
+        egui::CornerRadius::same(8),
+        egui::Stroke::new(1.0_f32, stroke_color),
+        egui::StrokeKind::Inside,
+    );
+    ui.allocate_new_ui(
+        egui::UiBuilder::new()
+            .max_rect(rect.shrink2(egui::vec2(8.0, 0.0)))
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        |ui| {
             ui.set_min_height(CONTROLS_HEIGHT);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
@@ -306,30 +333,34 @@ pub fn icon_combo<R>(
                     ui.add(image);
                 }
                 ui.allocate_ui_with_layout(
-                    egui::vec2(combo_width, CONTROLS_HEIGHT),
+                    egui::vec2(inner_width - 20.0, CONTROLS_HEIGHT),
                     egui::Layout::left_to_right(egui::Align::Center),
                     |ui| {
                         ui.spacing_mut().button_padding = egui::vec2(6.0, 0.0);
+                        // Текст выбранного значения не переносим: «авто» и форматы
+                        // дат должны быть в одну строку при любой доступной ширине.
+                        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
                         let visuals = ui.visuals_mut();
-                        for widget in [&mut visuals.widgets.inactive, &mut visuals.widgets.active] {
+                        for widget in [
+                            &mut visuals.widgets.inactive,
+                            &mut visuals.widgets.active,
+                            &mut visuals.widgets.hovered,
+                            &mut visuals.widgets.open,
+                        ] {
                             widget.weak_bg_fill = egui::Color32::TRANSPARENT;
                             widget.bg_fill = egui::Color32::TRANSPARENT;
                             widget.bg_stroke = egui::Stroke::NONE;
+                            widget.expansion = 0.0;
                         }
-                        visuals.widgets.hovered.weak_bg_fill = palette.card_alt;
-                        visuals.widgets.hovered.bg_fill = palette.card_alt;
-                        visuals.widgets.hovered.bg_stroke = egui::Stroke::NONE;
-                        visuals.widgets.open.weak_bg_fill = palette.accent_soft;
-                        visuals.widgets.open.bg_fill = palette.accent_soft;
-                        visuals.widgets.open.bg_stroke = egui::Stroke::NONE;
                         add_combo(ui)
                     },
                 )
                 .inner
             })
             .inner
-        })
-        .inner
+        },
+    )
+    .inner
 }
 
 /// Кнопка-переключатель с иконкой (например, жирное начертание): выбранное
@@ -403,13 +434,17 @@ pub fn icon_toggle(
             if let Some(image) = crate::theme::icon(icon, color, 16.0) {
                 ui.add(
                     egui::Button::image(image)
-                        .min_size(egui::vec2(CONTROLS_HEIGHT, CONTROLS_HEIGHT))
+                        .min_size(egui::vec2(ICON_TOGGLE_SIZE, ICON_TOGGLE_SIZE))
                         .corner_radius(egui::CornerRadius::same(8)),
                 )
             } else {
+                let mut text = egui::RichText::new(fallback).color(color);
+                if selected {
+                    text = text.strong();
+                }
                 ui.add(
-                    egui::Button::new(egui::RichText::new(fallback).strong().color(color))
-                        .min_size(egui::vec2(CONTROLS_HEIGHT, CONTROLS_HEIGHT))
+                    egui::Button::new(text)
+                        .min_size(egui::vec2(ICON_TOGGLE_SIZE, ICON_TOGGLE_SIZE))
                         .corner_radius(egui::CornerRadius::same(8)),
                 )
             }
@@ -1030,8 +1065,10 @@ impl ProgressModal {
             format!("{} — отменено", self.title)
         } else if self.paused && !self.finished {
             format!("{}% {} — {} (пауза)", percent, self.operation, self.title)
+        } else if self.finished {
+            self.title.clone()
         } else {
-            format!("{}% {} — {}", percent, self.operation, self.title)
+            format!("{}% {}", percent, self.title)
         };
         let logical_size = modal_logical_size(ctx);
         show_modal(ctx, "operation_progress_modal", &window_title, None, |ui| {
@@ -1236,9 +1273,13 @@ impl ProgressModal {
 
         modal_footer(ui, palette, |ui| {
             if self.finished {
-                if style_button(ui, palette, "Открыть журнал", ButtonKind::Primary) {
-                    self.open_journal_requested = true;
+                if style_button(ui, palette, "Продолжить", ButtonKind::Primary) {
                     self.visible = false;
+                    self.close_requested = true;
+                }
+                if style_button(ui, palette, "Журнал с КМ", ButtonKind::Secondary) {
+                    self.visible = false;
+                    self.open_journal_requested = true;
                 }
                 if style_button(ui, palette, "Закрыть", ButtonKind::Secondary) {
                     self.visible = false;

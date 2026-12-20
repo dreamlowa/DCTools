@@ -309,6 +309,7 @@ fn svg_source(name: &str) -> Option<&'static str> {
         "printer" => include_str!("../../../../ui/assets/lucide/printer.svg"),
         "qr-code" => include_str!("../../../../ui/assets/qr-code.svg"),
         "refresh-cw" => include_str!("../../../../ui/assets/lucide/refresh-cw.svg"),
+        "ruler" => include_str!("../../../../ui/assets/lucide/ruler.svg"),
         "save" => include_str!("../../../../ui/assets/lucide/save.svg"),
         "scan-line" => include_str!("../../../../ui/assets/lucide/scan-line.svg"),
         "scroll-text" => include_str!("../../../../ui/assets/lucide/scroll-text.svg"),

@@ -6,9 +6,9 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::Duration;
 
 use dctools_core::{
-    DateFormat, FULL_CODE_MIN_SIDE_MM, GS, Separator, describe_ais, normalize_date,
-    normalize_separators, parse_csv_codes, parse_date, split_zint_compatible, validate_date_today,
-    write_codes_csv, zint_data_for_label, zint_data_problem,
+    DateFormat, FULL_CODE_MIN_SIDE_MM, GS, Separator, code_identification, describe_ais,
+    normalize_date, normalize_separators, parse_csv_codes, parse_date, split_zint_compatible,
+    validate_date_today, write_codes_csv, zint_data_for_label, zint_data_problem,
 };
 use dctools_labels::{
     CodePos, LabelItem, LabelSize, PageCode, SheetError, SheetOptions, Zint, generate_codes_pdf,
@@ -22,7 +22,7 @@ use eframe::egui;
 use chrono::Datelike;
 
 use crate::metrics;
-use crate::metrics::MODAL_FOOTER_HEIGHT;
+use crate::metrics::{FIELD_LABEL_GAP, MODAL_FOOTER_HEIGHT};
 use crate::paths::{downloads_dir, pdfium_library, unique_path, zint_exe};
 use crate::progress::{
     ButtonKind, OperationControl, ProgressModal, ProgressUnit, error_box, field_label_text,
@@ -34,8 +34,8 @@ use crate::settings::{Settings, settings_path, shared_config_path};
 use crate::theme::{self, Skin};
 
 const SIZES: &[&str] = &["15 × 15", "20 × 20", "25 × 25", "30 × 20"];
-const DATE_FORMAT_FIELD_WIDTH: f32 = 132.0;
-const FONT_SIZE_FIELD_WIDTH: f32 = 112.0;
+const DATE_FORMAT_FIELD_WIDTH: f32 = 128.0;
+const FONT_SIZE_FIELD_WIDTH: f32 = 116.0;
 
 /// Сколько секунд показывать красный алерт даты и зелёное «Исправлено!».
 const DATE_ALERT_TTL: Duration = Duration::from_secs(8);
@@ -841,11 +841,7 @@ impl DctoolsApp {
                 price: None,
                 production_date: non_empty(&self.labels.production_date),
                 expiry: non_empty(&self.labels.expiry),
-                batch: if self.labels.show_batch {
-                    non_empty(&self.labels.batch)
-                } else {
-                    None
-                },
+                batch: non_empty(&self.labels.batch),
             })
             .collect();
 
@@ -1271,49 +1267,6 @@ impl DctoolsApp {
             duplicates
         );
         self.set_status(message, duplicates > 0);
-    }
-
-    fn batch_report(&mut self) {
-        if self.labels.codes.is_empty() {
-            self.set_status("Сначала загрузите файл с кодами", true);
-            return;
-        }
-        let mut lines = vec![
-            "Отчёт о партии".to_string(),
-            format!("Источник: {}", {
-                let name = self.labels.source_name.clone();
-                if name.is_empty() {
-                    "не выбран".to_string()
-                } else {
-                    name
-                }
-            }),
-            format!("Кодов: {}", self.labels.codes.len()),
-            format!("Размер этикетки: {}", self.labels.size),
-            format!("Дата производства: {}", self.labels.production_date),
-            format!("Годен до: {}", self.labels.expiry),
-            format!("Партия: {}", self.labels.batch),
-            format!(
-                "PDF: {}",
-                self.labels
-                    .last_pdf
-                    .as_ref()
-                    .map(|path| path.display().to_string())
-                    .unwrap_or_else(|| "ещё не генерировался".to_string())
-            ),
-        ];
-        if self.labels.codes.len() > 1 {
-            let mut unique = HashSet::new();
-            for code in &self.labels.codes {
-                unique.insert(code);
-            }
-            lines.push(format!("Уникальных кодов: {}", unique.len()));
-        }
-        let target = unique_path(&self.labels.output_dir.join("отчёт-о-партии.txt"));
-        match std::fs::write(&target, lines.join("\n")) {
-            Ok(()) => self.set_status(format!("Отчёт сохранён: {}", target.display()), false),
-            Err(err) => self.set_status(format!("Не удалось записать отчёт: {err}"), true),
-        }
     }
 
     fn open_code_journal(&mut self) {
@@ -2628,23 +2581,16 @@ impl eframe::App for DctoolsApp {
                             theme::apply(ctx, self.skin);
                             let _ = self.current_settings().save(&settings_path());
                         }
-                        if let Some((message, color)) = header_alert.as_ref() {
-                            ui.add_space(10.0);
-                            let max_width = (ui.available_width() - 4.0).clamp(140.0, 560.0);
-                            ui.scope(|ui| {
-                                ui.set_max_width(max_width);
-                                let _ = date_alert_badge(ui, &palette, message, *color);
-                            });
-                        }
                     });
                 });
             });
+        let header_rect = header_output.response.rect;
         let header_clicked = ctx.input(|input| {
             input.pointer.any_click()
                 && input
                     .pointer
                     .interact_pos()
-                    .is_some_and(|pos| header_output.response.rect.contains(pos))
+                    .is_some_and(|pos| header_rect.contains(pos))
         });
         if header_clicked {
             self.dismiss_date_alert();
@@ -2733,6 +2679,25 @@ impl eframe::App for DctoolsApp {
                         Tab::Journal => self.journal_ui(ui),
                     });
             });
+
+        if !self.modal_open() {
+            if let Some((message, color)) = header_alert.as_ref() {
+                // Один нотис/алерт: в правом верхнем углу, сразу под шапкой
+                // (под крестиком закрытия окна), плашка поверх всех форм — она
+                // не должна сдвигать формы и не должна дублироваться.
+                let anchor_y = header_rect.max.y + 8.0;
+                let width = 460.0;
+                egui::Area::new(egui::Id::new("header_alert_overlay"))
+                    .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-18.0 - 12.0, anchor_y))
+                    .order(egui::Order::Foreground)
+                    .show(ctx, |ui| {
+                        ui.scope(|ui| {
+                            ui.set_max_width(width);
+                            let _ = date_alert_badge(ui, &palette, message, *color);
+                        });
+                    });
+            }
+        }
 
         let had_action = action.is_some();
         match action {
@@ -3029,7 +2994,11 @@ impl eframe::App for DctoolsApp {
             modal.close_requested = false;
         }
         if open_journal {
-            self.tab = Tab::Journal;
+            if self.labels.codes.is_empty() {
+                self.set_status("Сначала загрузите файл с кодами", true);
+            } else {
+                self.open_code_journal();
+            }
             close_modal = true;
         }
         if close_modal {
@@ -4540,20 +4509,26 @@ impl DctoolsApp {
         ui.vertical(|ui| {
             ui.set_max_width(form_width);
             let gap = ui.spacing().item_spacing.x;
-            let size_w = (form_width * 0.28).clamp(140.0, 220.0);
+            let size_w = (form_width * 0.28).clamp(120.0, 160.0);
             let name_w = ((form_width - gap) * 0.62).max(160.0);
             let price_w = (form_width - gap - name_w).max(100.0);
             let col_w = ((form_width - gap * 2.0) / 3.0).max(90.0);
 
             labeled_field(ui, &palette, "Размер, мм", size_w, |ui| {
-                egui::ComboBox::from_id_salt("single_size")
-                    .selected_text(self.single.size.clone())
-                    .width(ui.available_width())
-                    .show_ui(ui, |ui| {
-                        for size in SIZES {
-                            ui.selectable_value(&mut self.single.size, (*size).to_string(), *size);
-                        }
-                    });
+                icon_combo(ui, &palette, "ruler", size_w, |ui| {
+                    egui::ComboBox::from_id_salt("single_size")
+                        .selected_text(self.single.size.clone())
+                        .width(ui.available_width())
+                        .show_ui(ui, |ui| {
+                            for size in SIZES {
+                                ui.selectable_value(
+                                    &mut self.single.size,
+                                    (*size).to_string(),
+                                    *size,
+                                );
+                            }
+                        });
+                });
             });
             labeled_field(
                 ui,
@@ -4608,6 +4583,8 @@ impl DctoolsApp {
         });
         ui.add_space(18.0);
         ui.vertical(|ui| {
+            ui.label(field_label_text("Предпросмотр", &palette));
+            ui.add_space(8.0);
             let code = self.single.code.trim().to_string();
             let size = self.single.size.clone();
             let dm = if code.is_empty() {
@@ -4621,6 +4598,7 @@ impl DctoolsApp {
                 &self.single.preview(),
                 preview_width,
                 dm.as_ref(),
+                None,
             );
         });
     }
@@ -4628,7 +4606,7 @@ impl DctoolsApp {
     fn labels_ui(&mut self, ui: &mut egui::Ui) {
         let palette = self.skin.palette();
         let available = ui.available_width();
-        let preview_width = (available * 0.45).clamp(240.0, 520.0);
+        let preview_width = (available * 0.26).clamp(180.0, 280.0);
         let form_width = (available - 24.0).max(320.0);
         ui.heading("Этикетки DataMatrix");
         ui.add_space(8.0);
@@ -4663,49 +4641,75 @@ impl DctoolsApp {
                 self.labels.exp_format,
             );
             let gap = ui.spacing().item_spacing.x;
-            let date_min_w = date_field_width(ui);
-            let size_w = (form_width * 0.22).clamp(140.0, 200.0);
+            // Ширина поля даты ровно по самой длинной маске (ДД.ММ.ГГГГ):
+            // компактно и не прыгает при смене формата.
+            let date_min_w = date_field_width(ui, DateFormat::DayMonthYear);
+            // Ширина «Размер, мм» — ровно колонка даты (поле + календарь), чтобы
+            // строка размера была не шире «Дата производства» и выглядела опрятно.
+            let size_w = date_min_w + 44.0;
             let date_col_w = ((form_width - gap) / 2.0).max(240.0);
             let format_w = DATE_FORMAT_FIELD_WIDTH;
+            let date_w_all = date_min_w + 44.0; // + календарь и внутренние отступы плашки
+            // Подписи дат («Дата производства»/«Годен до») длиннее самого поля:
+            // измеряем фактическую ширину подписи, чтобы она была в одну строку.
+            let date_label_w = ui
+                .fonts(|fonts| {
+                    let font_id = egui::TextStyle::Small.resolve(ui.style());
+                    fonts
+                        .layout_no_wrap(
+                            "Дата производства".to_string(),
+                            font_id,
+                            egui::Color32::PLACEHOLDER,
+                        )
+                        .size()
+                        .x
+                })
+                .max(date_w_all)
+                .ceil();
+            // Зазор между плашками внутри рядов (даты/партия/код) — единый 4px.
+            let row_gap = 4.0;
 
             ui.horizontal_top(|ui| {
                 labeled_field(ui, &palette, "Размер, мм", size_w, |ui| {
-                    egui::ComboBox::from_id_salt("label_size")
-                        .selected_text(self.labels.size.clone())
-                        .width(ui.available_width())
-                        .show_ui(ui, |ui| {
-                            for size in SIZES {
-                                ui.selectable_value(
-                                    &mut self.labels.size,
-                                    (*size).to_string(),
-                                    *size,
-                                );
-                            }
-                        });
+                    icon_combo(ui, &palette, "ruler", size_w, |ui| {
+                        egui::ComboBox::from_id_salt("label_size")
+                            .selected_text(self.labels.size.clone())
+                            .width(ui.available_width())
+                            .show_ui(ui, |ui| {
+                                for size in SIZES {
+                                    ui.selectable_value(
+                                        &mut self.labels.size,
+                                        (*size).to_string(),
+                                        *size,
+                                    );
+                                }
+                            });
+                    });
                 });
             });
-            // Даты: для каждой даты одна строка — подпись, поле, «Формат»,
-            // «Показ.», «Ж», «Шрифт» (высота строки).
-            let date_w = (date_col_w - format_w - gap).clamp(date_min_w, 180.0);
             ui.horizontal_top(|ui| {
                 ui.vertical(|ui| {
                     ui.set_width(date_col_w + 300.0);
                     ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = row_gap;
                         labeled_field(
                             ui,
                             &palette,
                             "Дата производства",
-                            date_w,
+                            date_label_w,
                             |ui| {
                                 let format = self.labels.prod_format;
                                 let err = date_field(
                                     ui,
                                     &mut self.labels.production_date,
-                                    date_w,
+                                    date_w_all,
                                     format,
                                     false,
                                     &mut self.labels.date_alert_active,
                                     &mut self.labels.date_format_changed,
+                                    true,
+                                    &palette,
+                                    None,
                                     None,
                                 );
                                 self.labels.prod_date_error = err.unwrap_or_default();
@@ -4732,7 +4736,8 @@ impl DctoolsApp {
                     });
                     ui.add_space(2.0);
                     ui.horizontal(|ui| {
-                        labeled_field(ui, &palette, "Годен до", date_w, |ui| {
+                        ui.spacing_mut().item_spacing.x = row_gap;
+                        labeled_field(ui, &palette, "Годен до", date_label_w, |ui| {
                             let format = self.labels.exp_format;
                             let extra = if !self.labels.production_date.trim().is_empty()
                                 && !self.labels.expiry.trim().is_empty()
@@ -4752,11 +4757,14 @@ impl DctoolsApp {
                             let err = date_field(
                                 ui,
                                 &mut self.labels.expiry,
-                                date_w,
+                                date_w_all,
                                 format,
                                 true,
                                 &mut self.labels.date_alert_active,
                                 &mut self.labels.date_format_changed,
+                                true,
+                                &palette,
+                                None,
                                 extra,
                             );
                             self.labels.exp_date_error = err.unwrap_or_default();
@@ -4795,9 +4803,15 @@ impl DctoolsApp {
                 self.labels.date_alert_deadline = None;
             }
             ui.horizontal_top(|ui| {
-                ui.vertical(|ui| {
-                    ui.set_width(date_col_w);
-                    labeled_field(ui, &palette, "Партия", date_col_w, |ui| {
+                ui.horizontal(|ui| {
+                    // Тот же зазор 4px между плашками, что в рядах дат, чтобы
+                    // «АА авто» и «Ж» вставали ровно под «АА авто» и «Ж» дат.
+                    ui.spacing_mut().item_spacing.x = row_gap;
+                    // Поле партии заканчивается ровно там же, где выбор формата:
+                    // ширина = колонка даты (с учётом подписи) + «Формат»,
+                    // тогда «Ж» и «авто» встают точно под «Ж» и «авто» ряда дат.
+                    let batch_w = (date_label_w + row_gap + format_w).min(ui.available_width());
+                    labeled_field(ui, &palette, "Партия", batch_w, |ui| {
                         let width = ui.available_width();
                         let max = field_max_chars(ui, width);
                         text_field_max(ui, &mut self.labels.batch, width, Some(max));
@@ -4805,23 +4819,29 @@ impl DctoolsApp {
                     text_style_options(
                         ui,
                         &palette,
-                        true,
+                        false,
                         &mut self.labels.show_batch,
                         &mut self.labels.bold_batch,
                         &mut self.labels.font_batch,
                         "font_batch",
                     );
                 });
+            });
+            ui.add_space(2.0);
+            // «Код идентификации» — следующая строка, ниже блока партии.
+            // Чекбокс первым (включение печати), затем выбор размера шрифта
+            // и кнопка жирного — всё выровнено по середине одной строки.
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = row_gap;
                 ui.vertical(|ui| {
-                    let code_w = (form_width - date_col_w - gap).max(220.0);
-                    ui.set_width(code_w);
-                    labeled_field(ui, &palette, "Код, пт", FONT_SIZE_FIELD_WIDTH, |ui| {
-                        font_size_combo(ui, &palette, &mut self.labels.font_pt, "font_code");
-                    });
-                    ui.horizontal_top(|ui| {
-                        labeled_field(ui, &palette, " ", 200.0, |ui| {
-                            ui.add_space(8.0);
-                            ui.checkbox(&mut self.labels.show_code, "Печатать код под меткой");
+                    ui.set_width(ui.available_width());
+                    ui.spacing_mut().item_spacing.y = FIELD_LABEL_GAP;
+                    ui.label(field_label_text(" ", &palette));
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = row_gap;
+                        ui.checkbox(&mut self.labels.show_code, "Код идентификации");
+                        labeled_field(ui, &palette, " ", FONT_SIZE_FIELD_WIDTH, |ui| {
+                            font_size_combo(ui, &palette, &mut self.labels.font_pt, "font_code");
                         });
                         labeled_field(ui, &palette, " ", metrics::CONTROLS_HEIGHT, |ui| {
                             icon_toggle(
@@ -4878,12 +4898,6 @@ impl DctoolsApp {
                     .clicked()
                 {
                     self.open_code_journal();
-                }
-                if style_button_response(ui, &palette, "Отчёт о партии", ButtonKind::Ghost, true)
-                    .on_hover_text("Сохранить текстовый отчёт: параметры этикетки и статистику")
-                    .clicked()
-                {
-                    self.batch_report();
                 }
             });
             ui.add_space(6.0);
@@ -4958,12 +4972,16 @@ impl DctoolsApp {
             if previews.is_empty() {
                 ui.label(note_text("Выберите файл с кодами (CSV или PDF)", &palette));
                 ui.add_space(8.0);
-                label_preview(ui, &palette, &self.labels.preview(), preview_width, None);
-                ui.add_space(4.0);
-                ui.label(hint_text(
-                    "Образец этикетки без кодов — DataMatrix появится после загрузки CSV",
+                label_preview(
+                    ui,
                     &palette,
-                ));
+                    &self.labels.preview(),
+                    preview_width,
+                    None,
+                    Some("DataMatrix появится после загрузки CSV"),
+                );
+                ui.add_space(4.0);
+                ui.label(hint_text("Образец этикетки без кодов", &palette));
             } else {
                 egui::Grid::new("labels_preview_grid")
                     .num_columns(2)
@@ -4978,6 +4996,7 @@ impl DctoolsApp {
                                     &self.labels.preview(),
                                     preview_width,
                                     dm.as_ref(),
+                                    None,
                                 );
                                 ui.add_space(4.0);
                                 ui.label(hint_text(describe_ais(code), &palette));
@@ -5058,6 +5077,8 @@ impl DctoolsApp {
         });
         ui.add_space(18.0);
         ui.vertical(|ui| {
+            ui.label(field_label_text("Предпросмотр", &palette));
+            ui.add_space(8.0);
             let code = self
                 .quick
                 .text
@@ -5075,6 +5096,7 @@ impl DctoolsApp {
                 &self.quick.preview(),
                 preview_width,
                 dm.as_ref(),
+                None,
             );
         });
     }
@@ -5209,18 +5231,20 @@ impl DctoolsApp {
                     "Единый размер этикетки, мм",
                     240.0,
                     |ui| {
-                        egui::ComboBox::from_id_salt("merge_label_size")
-                            .selected_text(self.merge.size.clone())
-                            .width(ui.available_width())
-                            .show_ui(ui, |ui| {
-                                for size in SIZES {
-                                    ui.selectable_value(
-                                        &mut self.merge.size,
-                                        (*size).to_string(),
-                                        *size,
-                                    );
-                                }
-                            });
+                        icon_combo(ui, &palette, "ruler", 240.0, |ui| {
+                            egui::ComboBox::from_id_salt("merge_label_size")
+                                .selected_text(self.merge.size.clone())
+                                .width(ui.available_width())
+                                .show_ui(ui, |ui| {
+                                    for size in SIZES {
+                                        ui.selectable_value(
+                                            &mut self.merge.size,
+                                            (*size).to_string(),
+                                            *size,
+                                        );
+                                    }
+                                });
+                        });
                     },
                 );
                 ui.label(hint_text(
@@ -5485,14 +5509,15 @@ fn text_style_options(
                 ui.add_space(8.0);
                 ui.checkbox(show, "Показ.");
             });
-        } else {
-            labeled_field(ui, palette, " ", metrics::CONTROLS_HEIGHT, |_ui| {});
         }
+        // «Шрифт» и «Ж» — две отдельные плашки (выбор размера и кнопка жирного).
+        // «Ж» ставим в конец строки, чтобы оно не сбивало выравнивание полей.
+        // Пустая подпись сверху у каждой плашки — ровно на базовую линию полей.
+        labeled_field(ui, palette, " ", FONT_SIZE_FIELD_WIDTH, |ui| {
+            font_size_combo(ui, palette, font_pt, font_id);
+        });
         labeled_field(ui, palette, " ", metrics::CONTROLS_HEIGHT, |ui| {
             icon_toggle(ui, palette, bold, "bold", "Ж", "Жирный шрифт");
-        });
-        labeled_field(ui, palette, "Шрифт", FONT_SIZE_FIELD_WIDTH, |ui| {
-            font_size_combo(ui, palette, font_pt, font_id);
         });
     });
 }
@@ -6030,19 +6055,21 @@ impl DctoolsApp {
 }
 
 /// Ширина поля ровно под 10 символов даты (`00.00.0000`).
-fn date_field_width(ui: &egui::Ui) -> f32 {
+fn date_field_width(ui: &egui::Ui, format: DateFormat) -> f32 {
     let font_id = egui::TextStyle::Body.resolve(ui.style());
+    let sample = match format {
+        DateFormat::DayMonthYear => "00.00.0000",
+        DateFormat::MonthYear => "00.0000",
+        DateFormat::DayMonthYearShort => "00.00.00",
+        DateFormat::MonthYearShort => "00.00",
+    };
     let text_width = ui.fonts(|fonts| {
         fonts
-            .layout_no_wrap(
-                "00.00.0000".to_string(),
-                font_id,
-                egui::Color32::PLACEHOLDER,
-            )
+            .layout_no_wrap(sample.to_string(), font_id, egui::Color32::PLACEHOLDER)
             .size()
             .x
     });
-    (text_width + 16.0).ceil()
+    (text_width + 12.0).ceil()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -6054,15 +6081,90 @@ fn date_field(
     allow_future: bool,
     alert_active: &mut bool,
     format_changed: &mut bool,
+    with_calendar: bool,
+    palette: &theme::Palette,
+    mut out_rect: Option<&mut egui::Rect>,
     extra_error: Option<&str>,
 ) -> Option<String> {
     let before = text.clone();
-    let output = egui::TextEdit::singleline(text)
-        .cursor_at_end(true)
-        .desired_width(width)
-        .clip_text(true)
-        .min_size(egui::vec2(width, metrics::CONTROLS_HEIGHT))
-        .show(ui);
+    let hint = match format {
+        DateFormat::DayMonthYear => "00.00.0000",
+        DateFormat::MonthYear => "00.0000",
+        DateFormat::DayMonthYearShort => "00.00.00",
+        DateFormat::MonthYearShort => "00.00",
+    };
+    let mut output: Option<egui::text_edit::TextEditOutput> = None;
+    // Общая плашка как у icon_combo: рамка + заливка на всю ширину, внутри
+    // иконка календаря и само поле. При ховере плашка закрашивается и
+    // обводится акцентной линией (как у остальных плашек).
+    let hovered = ui.rect_contains_pointer(egui::Rect::from_min_size(
+        ui.cursor().min,
+        egui::vec2(width, metrics::CONTROLS_HEIGHT),
+    ));
+    let fill = if hovered {
+        palette.card_alt
+    } else {
+        palette.field
+    };
+    let stroke_color = if hovered {
+        palette.accent
+    } else {
+        palette.border
+    };
+    ui.allocate_ui_with_layout(
+        egui::vec2(width, metrics::CONTROLS_HEIGHT),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            let frame_resp = egui::Frame::new()
+                .fill(fill)
+                .stroke(egui::Stroke::new(1.0_f32, stroke_color))
+                .corner_radius(egui::CornerRadius::same(8))
+                .inner_margin(egui::Margin::symmetric(8, 0))
+                .show(ui, |ui| {
+                    ui.set_min_width(width - 16.0);
+                    ui.set_min_height(metrics::CONTROLS_HEIGHT);
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    // Убираем собственный фон/рамку/expansion у TextEdit: плашку
+                    // рисует сам Frame, иначе ховер TextEdit закрашивает область
+                    // и «выступает» за акцентную рамку.
+                    let visuals = ui.visuals_mut();
+                    for widget in [
+                        &mut visuals.widgets.inactive,
+                        &mut visuals.widgets.active,
+                        &mut visuals.widgets.hovered,
+                        &mut visuals.widgets.open,
+                    ] {
+                        widget.weak_bg_fill = egui::Color32::TRANSPARENT;
+                        widget.bg_fill = egui::Color32::TRANSPARENT;
+                        widget.bg_stroke = egui::Stroke::NONE;
+                        widget.expansion = 0.0;
+                    }
+                    if with_calendar
+                        && let Some(image) = crate::theme::icon("calendar", palette.muted, 16.0)
+                    {
+                        ui.add(image);
+                    }
+                    let field_w = (width - 24.0 - 20.0).max(40.0);
+                    // Плейсхолдер приглушённым цветом: это образец ввода, а не
+                    // текущее значение, поэтому он не должен светиться ярко.
+                    let hint = egui::RichText::new(hint).size(13.0).color(palette.muted);
+                    output = Some(
+                        egui::TextEdit::singleline(text)
+                            .desired_width(field_w)
+                            .clip_text(true)
+                            .hint_text(hint)
+                            .vertical_align(egui::Align::Center)
+                            .frame(false)
+                            .min_size(egui::vec2(field_w, metrics::CONTROLS_HEIGHT))
+                            .show(ui),
+                    );
+                });
+            if let Some(out) = out_rect.as_mut() {
+                **out = frame_resp.response.rect;
+            }
+        },
+    );
+    let output = output.expect("date_field выводит поле");
     let response = output.response.clone();
     if response.changed() {
         // Пользователь снова правит поле: зелёное «Исправлено!» актуально
@@ -6073,21 +6175,25 @@ fn date_field(
             *alert_active = false;
         }
         // При удалении не дописываем точку заново: иначе её нельзя стереть.
+        // Маску тоже не дожимаем: удалённая цифра оставляет «пустое место»,
+        // а следующие цифры не сдвигаются влево (пользователь сам вставит новую).
         let deleting = text.chars().count() < before.chars().count();
-        let mut masked = apply_date_mask(text, format);
-        if !deleting && let Some(with_dot) = append_segment_dot(&masked, format) {
-            masked = with_dot;
-        }
-        if masked != *text {
-            *text = masked;
-            // После перезаписи текста маской egui сохранил состояние со старым
-            // курсором: вернуть курсор в конец нового текста.
-            let id = response.id;
-            let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
-            use egui::text::{CCursor, CCursorRange};
-            let end = CCursor::new(text.chars().count());
-            state.cursor.set_char_range(Some(CCursorRange::one(end)));
-            egui::TextEdit::store_state(ui.ctx(), id, state);
+        if !deleting {
+            let mut masked = apply_date_mask(text, format);
+            if let Some(with_dot) = append_segment_dot(&masked, format) {
+                masked = with_dot;
+            }
+            if masked != *text {
+                *text = masked;
+                // После перезаписи текста маской egui сохранил состояние со старым
+                // курсором: вернуть курсор в конец нового текста (только при вводе).
+                let id = response.id;
+                let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+                use egui::text::{CCursor, CCursorRange};
+                let end = CCursor::new(text.chars().count());
+                state.cursor.set_char_range(Some(CCursorRange::one(end)));
+                egui::TextEdit::store_state(ui.ctx(), id, state);
+            }
         }
     }
     if response.lost_focus() && !text.trim().is_empty() {
@@ -6363,6 +6469,7 @@ fn text_field_max(ui: &mut egui::Ui, text: &mut String, width: f32, max: Option<
         egui::TextEdit::singleline(text)
             .desired_width(width)
             .clip_text(true)
+            .vertical_align(egui::Align::Center)
             .min_size(egui::vec2(width, metrics::CONTROLS_HEIGHT)),
     );
 }
@@ -6372,6 +6479,7 @@ fn text_field(ui: &mut egui::Ui, text: &mut String, width: f32) {
         egui::TextEdit::singleline(text)
             .desired_width(width)
             .clip_text(true)
+            .vertical_align(egui::Align::Center)
             .min_size(egui::vec2(width, metrics::CONTROLS_HEIGHT)),
     );
 }
@@ -6539,9 +6647,8 @@ fn label_preview(
     data: &PreviewData,
     width: f32,
     dm: Option<&egui::TextureHandle>,
+    placeholder_hint: Option<&str>,
 ) {
-    ui.label(egui::RichText::new("Предпросмотр").strong());
-    ui.add_space(6.0);
     let (w_mm, h_mm) = parse_label_size(&data.size);
     let height = (width * h_mm / w_mm).clamp(90.0, 420.0);
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
@@ -6647,6 +6754,25 @@ fn label_preview(
         }
     }
 
+    let mut hint_bottom: Option<f32> = None;
+    if dm.is_none()
+        && let Some(hint) = placeholder_hint
+    {
+        let font = egui::FontId::proportional(11.0);
+        let galley = ui.painter().layout(
+            hint.to_string(),
+            font,
+            palette.muted,
+            (inner.width() - 12.0).max(40.0),
+        );
+        let hint_pos = egui::pos2(
+            (inner.center().x - galley.size().x / 2.0).max(inner.left()),
+            dm_rect.bottom() + 4.0,
+        );
+        ui.painter().galley(hint_pos, galley.clone(), palette.muted);
+        hint_bottom = Some(hint_pos.y + galley.size().y);
+    }
+
     // Текстовый столбец: по центру — вся ширина, сбоку — рядом с DM.
     let (text_x, text_w) = match code_pos {
         CodePos::Center => (inner.left(), inner.width()),
@@ -6677,7 +6803,14 @@ fn label_preview(
     if data.show_code
         && let Some(code) = data.code.as_deref()
     {
-        let short: String = code.replace('\u{1d}', "").chars().take(34).collect();
+        // Код идентификации: 01+GTIN+21+серия [GS] 91+ключ — без криптоподписи
+        // 92. Это «КИ» из выгрузок ЧЗ; печатается под DataMatrix читаемым.
+        let identification = code_identification(code);
+        let short: String = identification
+            .replace('\u{1d}', "")
+            .chars()
+            .take(34)
+            .collect();
         let code_pt = if data.font_code <= 0.0 {
             dctools_labels::auto_font_pt(text_w_mm, short.chars().count())
         } else {
@@ -6694,7 +6827,7 @@ fn label_preview(
     let mut y = if side {
         (inner.center().y - total_h / 2.0).max(inner.top())
     } else {
-        dm_rect.bottom() + 4.0
+        hint_bottom.unwrap_or(dm_rect.bottom()) + 4.0
     };
     let painter = ui.painter();
     for (line, px, bold, mono) in lines {
@@ -6744,11 +6877,7 @@ impl LabelsState {
             price: String::new(),
             date: self.production_date.clone(),
             expiry: self.expiry.clone(),
-            batch: if self.show_batch {
-                self.batch.clone()
-            } else {
-                String::new()
-            },
+            batch: self.batch.clone(),
             code: self.codes.first().cloned(),
             show_code: self.show_code,
             code_pos: self.code_pos,
@@ -7177,9 +7306,9 @@ mod tests {
         let draw = |input: egui::RawInput, text: &mut String, field_rect: &mut egui::Rect| {
             let _ = ctx.run(input, |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
-                    let before = ui.next_widget_position();
                     let mut alert_active = false;
                     let mut format_changed = false;
+                    let palette = theme::Skin::Sapphire.palette();
                     date_field(
                         ui,
                         text,
@@ -7188,10 +7317,11 @@ mod tests {
                         true,
                         &mut alert_active,
                         &mut format_changed,
+                        false,
+                        &palette,
+                        Some(field_rect),
                         None,
                     );
-                    let after = ui.cursor().min;
-                    *field_rect = egui::Rect::from_min_max(before, after);
                 });
             });
         };
