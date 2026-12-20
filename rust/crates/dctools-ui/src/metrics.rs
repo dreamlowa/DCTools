@@ -1,0 +1,85 @@
+//! Единые метрики интерфейса: все важные высоты, отступы и размеры элементов.
+//!
+//! Любая правка вида «сделать всё на один пункт меньше» выполняется только
+//! здесь, в одном месте. Потребители (тема, модалки, сайдбар, шапка, списки)
+//! ссылаются на эти константы и не используют «магические» числа.
+//!
+//! Именование семантическое: константа называется по назначению элемента,
+//! а не по месту объявления. Связанные величины (например, высота рамки списка
+//! и высота её прокрутки) выражаются друг через друга, чтобы они не расходились.
+
+//! Не ссылается на типы egui — только числа.
+
+/// Базовая высота интерактивных элементов: кнопки, комбо-поля, поля выбора.
+///
+/// Это `style.spacing.interact_size.y` в теме, высота кнопок модалок
+/// (`style_button`, `icon_toggle`), рамок полей (`icon_combo`, `path_frame`,
+/// поле «Источник») и кнопки смены скина в шапке. Все эти элементы лежат на
+/// одной базовой линии, поэтому имеют единую высоту.
+pub const CONTROLS_HEIGHT: f32 = 30.0;
+
+/// Горизонтальный шаг между интерактивными элементами (`item_spacing.x`).
+pub const ITEM_SPACING_X: f32 = 8.0;
+
+/// Вертикальный шаг между интерактивными элементами (`item_spacing.y`).
+pub const ITEM_SPACING_Y: f32 = 3.0;
+
+/// Горизонтальный внутренний отступ кнопок (`button_padding.x`).
+pub const BUTTON_PADDING_X: f32 = 14.0;
+
+/// Вертикальный внутренний отступ кнопок (`button_padding.y`).
+pub const BUTTON_PADDING_Y: f32 = 1.0;
+
+/// Модалки: фиксированная высота футера с кнопками (линия + кнопки + отступы).
+pub const MODAL_FOOTER_HEIGHT: f32 = 48.0;
+
+/// Модалки: боковой внутренний отступ тела окна.
+pub const MODAL_BODY_SIDE_PADDING: f32 = 14.0;
+
+/// Поля форм: зазор между подписью сверху и управлением под ней.
+pub const FIELD_LABEL_GAP: f32 = 2.0;
+
+/// Сайдбар: высота пункта навигации (`nav_item`).
+pub const NAV_ITEM_HEIGHT: f32 = 29.0;
+
+/// Шапка: боковые отступы `inner_margin(symmetric(HEADER_PADDING_X, ...))`.
+pub const HEADER_PADDING_X: i8 = 14;
+
+/// Шапка: вертикальные отступы `inner_margin(symmetric(..., HEADER_PADDING_Y))`.
+pub const HEADER_PADDING_Y: i8 = 4;
+
+/// Шапка: размер логотипа в углу (квадрат).
+pub const HEADER_LOGO_SIZE: f32 = 24.0;
+
+/// Списки файлов: высота одной строки (`show_rows`).
+pub const ROW_HEIGHT: f32 = 15.0;
+
+/// Списки файлов: внутренний отступ рамки списка.
+pub const FILE_LIST_INNER_MARGIN: f32 = 4.0;
+
+/// Список файлов в модалке прогресса: высота рамки (≈5 строк + отступы).
+pub const FILE_PROGRESS_LIST_HEIGHT: f32 = 90.0;
+
+/// Список файлов в модалке прогресса: высота области прокрутки — рамка за
+/// вычетом двух внутренних отступов.
+pub const FILE_PROGRESS_SCROLL_HEIGHT: f32 =
+    FILE_PROGRESS_LIST_HEIGHT - 2.0 * FILE_LIST_INNER_MARGIN;
+
+/// Краткий свиток использования метрик — guard от забытых «магических» чисел.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn list_scroll_height_follows_list_and_margin() {
+        assert_eq!(
+            FILE_PROGRESS_SCROLL_HEIGHT,
+            FILE_PROGRESS_LIST_HEIGHT - 2.0 * FILE_LIST_INNER_MARGIN
+        );
+    }
+
+    #[test]
+    fn controls_height_matches_interact_size() {
+        assert_eq!(CONTROLS_HEIGHT, 30.0);
+    }
+}

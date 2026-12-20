@@ -9,18 +9,17 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 
+use crate::metrics::{
+    CONTROLS_HEIGHT, FIELD_LABEL_GAP, FILE_LIST_INNER_MARGIN, FILE_PROGRESS_LIST_HEIGHT,
+    FILE_PROGRESS_SCROLL_HEIGHT, MODAL_BODY_SIDE_PADDING, MODAL_FOOTER_HEIGHT, ROW_HEIGHT,
+};
 use crate::theme::Palette;
 
 /// Единый фиксированный размер всех модальных окон операций в физических
 /// пикселях (как окно 7-Zip на скрине — 570 × 427).
 pub const MODAL_SIZE: [f32; 2] = [570.0, 427.0];
 
-/// Единый футер модалок: высота 52 px, кнопки 34 px, отступы 16/9 px.
-pub const MODAL_FOOTER_HEIGHT: f32 = 48.0;
-pub const MODAL_BUTTON_HEIGHT: f32 = 30.0;
-const MODAL_BODY_SIDE_PADDING: f32 = 14.0;
 const MODAL_FULL_WIDTH_KEY: &str = "modal_full_content_width";
-const FIELD_LABEL_GAP: f32 = 2.0;
 
 /// Типографика варианта 1 «Мягкая иерархия».
 pub const TEXT_TITLE_SIZE: f32 = 16.0;
@@ -260,7 +259,7 @@ pub fn style_button_response(
                 .strong()
                 .color(egui::Color32::PLACEHOLDER),
         )
-        .min_size(egui::vec2(0.0, MODAL_BUTTON_HEIGHT))
+        .min_size(egui::vec2(0.0, CONTROLS_HEIGHT))
         .corner_radius(egui::CornerRadius::same(8));
         ui.add_enabled(enabled, button)
     })
@@ -300,14 +299,14 @@ pub fn icon_combo<R>(
         .inner_margin(egui::Margin::symmetric(8, 0))
         .show(ui, |ui| {
             ui.set_width(inner_width);
-            ui.set_min_height(MODAL_BUTTON_HEIGHT);
+            ui.set_min_height(CONTROLS_HEIGHT);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 if let Some(image) = crate::theme::icon(icon, palette.muted, 16.0) {
                     ui.add(image);
                 }
                 ui.allocate_ui_with_layout(
-                    egui::vec2(combo_width, MODAL_BUTTON_HEIGHT),
+                    egui::vec2(combo_width, CONTROLS_HEIGHT),
                     egui::Layout::left_to_right(egui::Align::Center),
                     |ui| {
                         ui.spacing_mut().button_padding = egui::vec2(6.0, 0.0);
@@ -404,13 +403,13 @@ pub fn icon_toggle(
             if let Some(image) = crate::theme::icon(icon, color, 16.0) {
                 ui.add(
                     egui::Button::image(image)
-                        .min_size(egui::vec2(MODAL_BUTTON_HEIGHT, MODAL_BUTTON_HEIGHT))
+                        .min_size(egui::vec2(CONTROLS_HEIGHT, CONTROLS_HEIGHT))
                         .corner_radius(egui::CornerRadius::same(8)),
                 )
             } else {
                 ui.add(
                     egui::Button::new(egui::RichText::new(fallback).strong().color(color))
-                        .min_size(egui::vec2(MODAL_BUTTON_HEIGHT, MODAL_BUTTON_HEIGHT))
+                        .min_size(egui::vec2(CONTROLS_HEIGHT, CONTROLS_HEIGHT))
                         .corner_radius(egui::CornerRadius::same(8)),
                 )
             }
@@ -1175,21 +1174,20 @@ impl ProgressModal {
             .fill(palette.card_alt)
             .stroke(egui::Stroke::new(1.0_f32, palette.border))
             .corner_radius(6)
-            .inner_margin(4)
+            .inner_margin(FILE_LIST_INNER_MARGIN as i8)
             .show(ui, |ui| {
-                ui.set_min_height(90.0);
-                ui.set_max_height(90.0);
+                ui.set_min_height(FILE_PROGRESS_LIST_HEIGHT);
+                ui.set_max_height(FILE_PROGRESS_LIST_HEIGHT);
                 if self.files.is_empty() {
                     ui.label(hint_text("Файлов пока нет", palette));
                 } else {
-                    let row_height = 15.0;
                     let total_rows = self.files.len();
                     egui::ScrollArea::vertical()
                         .id_salt("operation_progress_files")
                         .auto_shrink([false, false])
-                        .max_height(82.0)
+                        .max_height(FILE_PROGRESS_SCROLL_HEIGHT)
                         .stick_to_bottom(true)
-                        .show_rows(ui, row_height, total_rows, |ui, row_range| {
+                        .show_rows(ui, ROW_HEIGHT, total_rows, |ui, row_range| {
                             ui.spacing_mut().item_spacing.y = 0.0;
                             for index in row_range {
                                 let entry = &self.files[index];
@@ -1219,14 +1217,14 @@ impl ProgressModal {
                                         .inner_margin(egui::Margin::symmetric(4, 0))
                                         .show(ui, |ui| {
                                             ui.add_sized(
-                                                [ui.available_width(), row_height],
+                                                [ui.available_width(), ROW_HEIGHT],
                                                 egui::Label::new(rich).truncate(),
                                             )
                                         })
                                         .inner
                                 } else {
                                     ui.add_sized(
-                                        [ui.available_width(), row_height],
+                                        [ui.available_width(), ROW_HEIGHT],
                                         egui::Label::new(rich).truncate(),
                                     )
                                 };
@@ -1602,11 +1600,11 @@ mod tests {
             );
         }
         assert_eq!(MODAL_FOOTER_HEIGHT, 48.0);
-        assert_eq!(MODAL_BUTTON_HEIGHT, 30.0);
+        assert_eq!(CONTROLS_HEIGHT, 30.0);
         assert_eq!(rects.len(), 3);
         for rect in &rects {
             assert!(
-                (rect.height() - MODAL_BUTTON_HEIGHT).abs() < 0.6,
+                (rect.height() - CONTROLS_HEIGHT).abs() < 0.6,
                 "кнопка футера должна быть 34 px: {rect:?}"
             );
         }
@@ -1684,7 +1682,7 @@ mod tests {
                         start_x = ui.cursor().min.x;
                         labeled_field(ui, &palette, "Размер, мм", 200.0, |ui| {
                             let (rect, _) = ui.allocate_exact_size(
-                                egui::vec2(ui.available_width(), MODAL_BUTTON_HEIGHT),
+                                egui::vec2(ui.available_width(), CONTROLS_HEIGHT),
                                 egui::Sense::hover(),
                             );
                             control_rect = rect;

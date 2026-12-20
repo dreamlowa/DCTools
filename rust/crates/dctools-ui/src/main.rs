@@ -3,6 +3,7 @@
 #![windows_subsystem = "windows"]
 
 mod app;
+mod metrics;
 mod paths;
 mod progress;
 mod settings;

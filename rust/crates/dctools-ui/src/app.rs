@@ -21,13 +21,14 @@ use eframe::egui;
 
 use chrono::Datelike;
 
+use crate::metrics;
+use crate::metrics::MODAL_FOOTER_HEIGHT;
 use crate::paths::{downloads_dir, pdfium_library, unique_path, zint_exe};
 use crate::progress::{
-    ButtonKind, MODAL_BUTTON_HEIGHT, MODAL_FOOTER_HEIGHT, OperationControl, ProgressModal,
-    ProgressUnit, error_box, field_label_text, format_bytes, format_duration, hint_text,
-    icon_combo, icon_toggle, labeled_field, modal_footer, mono_hint_text, note_text,
-    section_label_text, style_button, style_button_enabled, style_button_response, subtitle_text,
-    title_text, total_text, value_text,
+    ButtonKind, OperationControl, ProgressModal, ProgressUnit, error_box, field_label_text,
+    format_bytes, format_duration, hint_text, icon_combo, icon_toggle, labeled_field, modal_footer,
+    mono_hint_text, note_text, section_label_text, style_button, style_button_enabled,
+    style_button_response, subtitle_text, title_text, total_text, value_text,
 };
 use crate::settings::{Settings, settings_path, shared_config_path};
 use crate::theme::{self, Skin};
@@ -2385,7 +2386,10 @@ impl eframe::App for DctoolsApp {
             .frame(
                 egui::Frame::new()
                     .fill(palette.panel)
-                    .inner_margin(egui::Margin::symmetric(14, 4)),
+                    .inner_margin(egui::Margin::symmetric(
+                        metrics::HEADER_PADDING_X,
+                        metrics::HEADER_PADDING_Y,
+                    )),
             )
             .show(ctx, |ui| {
                 egui::menu::bar(ui, |ui| {
@@ -2575,7 +2579,7 @@ impl eframe::App for DctoolsApp {
                 });
                 ui.add_space(2.0);
                 ui.horizontal(|ui| {
-                    ui.add(theme::logo(24.0));
+                    ui.add(theme::logo(metrics::HEADER_LOGO_SIZE));
                     ui.add_space(10.0);
                     ui.label(egui::RichText::new("DC Tools").size(16.0).strong());
                     ui.add_space(8.0);
@@ -2585,7 +2589,7 @@ impl eframe::App for DctoolsApp {
                             .color(palette.muted),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let size = egui::vec2(30.0, 30.0);
+                        let size = egui::vec2(metrics::CONTROLS_HEIGHT, metrics::CONTROLS_HEIGHT);
                         let (rect, _) = ui.allocate_exact_size(size, egui::Sense::click());
                         let hovered = ui.rect_contains_pointer(rect);
                         if hovered {
@@ -4819,7 +4823,7 @@ impl DctoolsApp {
                             ui.add_space(8.0);
                             ui.checkbox(&mut self.labels.show_code, "Печатать код под меткой");
                         });
-                        labeled_field(ui, &palette, " ", MODAL_BUTTON_HEIGHT, |ui| {
+                        labeled_field(ui, &palette, " ", metrics::CONTROLS_HEIGHT, |ui| {
                             icon_toggle(
                                 ui,
                                 &palette,
@@ -5482,9 +5486,9 @@ fn text_style_options(
                 ui.checkbox(show, "Показ.");
             });
         } else {
-            labeled_field(ui, palette, " ", 30.0, |_ui| {});
+            labeled_field(ui, palette, " ", metrics::CONTROLS_HEIGHT, |_ui| {});
         }
-        labeled_field(ui, palette, " ", MODAL_BUTTON_HEIGHT, |ui| {
+        labeled_field(ui, palette, " ", metrics::CONTROLS_HEIGHT, |ui| {
             icon_toggle(ui, palette, bold, "bold", "Ж", "Жирный шрифт");
         });
         labeled_field(ui, palette, "Шрифт", FONT_SIZE_FIELD_WIDTH, |ui| {
@@ -5505,7 +5509,7 @@ fn path_frame(ui: &mut egui::Ui, palette: &theme::Palette, text: &str, width: f3
         .show(ui, |ui| {
             ui.set_width(inner_width);
             ui.allocate_ui_with_layout(
-                egui::vec2(inner_width, MODAL_BUTTON_HEIGHT),
+                egui::vec2(inner_width, metrics::CONTROLS_HEIGHT),
                 egui::Layout::left_to_right(egui::Align::Center),
                 |ui| {
                     let response = ui.add(
@@ -5856,7 +5860,7 @@ fn icon_button_sized(
 /// файлов (модалка источника). Кнопка «Выбрать…» закреплена сверху отдельно.
 impl DctoolsApp {
     fn source_field_ui(&mut self, ui: &mut egui::Ui, palette: &theme::Palette, width: f32) -> bool {
-        let height = 30.0;
+        let height = metrics::CONTROLS_HEIGHT;
         let mut clicked = false;
         let field_color = if self.labels.source_files.is_empty() {
             palette.muted
@@ -6057,7 +6061,7 @@ fn date_field(
         .cursor_at_end(true)
         .desired_width(width)
         .clip_text(true)
-        .min_size(egui::vec2(width, 30.0))
+        .min_size(egui::vec2(width, metrics::CONTROLS_HEIGHT))
         .show(ui);
     let response = output.response.clone();
     if response.changed() {
@@ -6359,7 +6363,7 @@ fn text_field_max(ui: &mut egui::Ui, text: &mut String, width: f32, max: Option<
         egui::TextEdit::singleline(text)
             .desired_width(width)
             .clip_text(true)
-            .min_size(egui::vec2(width, MODAL_BUTTON_HEIGHT)),
+            .min_size(egui::vec2(width, metrics::CONTROLS_HEIGHT)),
     );
 }
 
@@ -6368,7 +6372,7 @@ fn text_field(ui: &mut egui::Ui, text: &mut String, width: f32) {
         egui::TextEdit::singleline(text)
             .desired_width(width)
             .clip_text(true)
-            .min_size(egui::vec2(width, MODAL_BUTTON_HEIGHT)),
+            .min_size(egui::vec2(width, metrics::CONTROLS_HEIGHT)),
     );
 }
 
@@ -6831,7 +6835,10 @@ fn nav_item(
     active: bool,
 ) -> (bool, egui::Rect) {
     let width = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 29.0), egui::Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(
+        egui::vec2(width, metrics::NAV_ITEM_HEIGHT),
+        egui::Sense::hover(),
+    );
     let hovered = ui.rect_contains_pointer(rect);
     if active {
         ui.painter()
