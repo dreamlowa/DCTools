@@ -22,13 +22,14 @@ use eframe::egui;
 use chrono::Datelike;
 
 use crate::metrics;
-use crate::metrics::{FIELD_LABEL_GAP, MODAL_FOOTER_HEIGHT};
+use crate::metrics::MODAL_FOOTER_HEIGHT;
 use crate::paths::{downloads_dir, pdfium_library, unique_path, zint_exe};
 use crate::progress::{
-    ButtonKind, OperationControl, ProgressModal, ProgressUnit, error_box, field_label_text,
-    format_bytes, format_duration, hint_text, icon_combo, icon_toggle, labeled_field, modal_footer,
-    mono_hint_text, note_text, section_label_text, style_button, style_button_enabled,
-    style_button_response, subtitle_text, title_text, total_text, value_text,
+    ButtonKind, OperationControl, ProgressModal, ProgressUnit, error_box, eye_toggle,
+    field_label_text, format_bytes, format_duration, hint_text, icon_combo, icon_combo_disabled,
+    icon_toggle, labeled_field, modal_footer, mono_hint_text, note_text, section_label_text,
+    style_button, style_button_enabled, style_button_response, subtitle_text, title_text,
+    total_text, value_text,
 };
 use crate::settings::{Settings, settings_path, shared_config_path};
 use crate::theme::{self, Skin};
@@ -118,6 +119,9 @@ struct LabelsState {
     date_alert_deadline: Option<std::time::Instant>,
     code_pos: CodePos,
     dm_cache: HashMap<String, egui::TextureHandle>,
+    /// Временный нотис (тост) на несколько секунд: текст и дедлайн.
+    notice_message: Option<String>,
+    notice_deadline: Option<std::time::Instant>,
 }
 
 impl Default for LabelsState {
@@ -157,6 +161,8 @@ impl Default for LabelsState {
             date_alert_deadline: None,
             code_pos: CodePos::Center,
             dm_cache: HashMap::new(),
+            notice_message: None,
+            notice_deadline: None,
         }
     }
 }
@@ -4399,6 +4405,23 @@ fn scanner_diag_window(
 }
 
 impl DctoolsApp {
+    fn show_notice(&mut self, text: impl Into<String>) {
+        self.labels.notice_message = Some(text.into());
+        self.labels.notice_deadline = Some(std::time::Instant::now() + Duration::from_secs(5));
+    }
+
+    fn notice(&mut self, ctx: &egui::Context) -> Option<String> {
+        let deadline = self.labels.notice_deadline?;
+        let now = std::time::Instant::now();
+        if now >= deadline {
+            self.labels.notice_message = None;
+            self.labels.notice_deadline = None;
+            return None;
+        }
+        ctx.request_repaint_after(deadline.saturating_duration_since(now));
+        self.labels.notice_message.clone()
+    }
+
     /// Скрывает алерт даты до следующей правки поля или смены формата.
     fn dismiss_date_alert(&mut self) {
         self.labels.date_alert_suppressed = true;
@@ -4447,6 +4470,9 @@ impl DctoolsApp {
             self.labels.date_alert_message = None;
             self.labels.date_alert_deadline = None;
             self.labels.date_alert_suppressed = false;
+        }
+        if let Some(message) = self.notice(ctx) {
+            return Some((message, palette.accent));
         }
         if self.tab == Tab::Labels && full_code_size_warning(&self.labels.size, &self.labels.codes)
         {
@@ -4598,7 +4624,6 @@ impl DctoolsApp {
                 &self.single.preview(),
                 preview_width,
                 dm.as_ref(),
-                None,
             );
         });
     }
@@ -4676,12 +4701,27 @@ impl DctoolsApp {
                             .selected_text(self.labels.size.clone())
                             .width(ui.available_width())
                             .show_ui(ui, |ui| {
+                                let square_now = is_square_size(&self.labels.size);
+                                let mut picked_square = false;
                                 for size in SIZES {
-                                    ui.selectable_value(
+                                    let response = ui.selectable_value(
                                         &mut self.labels.size,
                                         (*size).to_string(),
                                         *size,
                                     );
+                                    if response.changed() && is_square_size(size) {
+                                        picked_square = true;
+                                    }
+                                }
+                                if picked_square && !square_now {
+                                    let mut notice =
+                                        "На квадратной этикетке DataMatrix — только по центру"
+                                            .to_string();
+                                    if self.labels.code_pos != CodePos::Center {
+                                        self.labels.code_pos = CodePos::Center;
+                                        notice.push_str(", расположение сброшено");
+                                    }
+                                    self.show_notice(notice);
                                 }
                             });
                     });
@@ -4827,23 +4867,76 @@ impl DctoolsApp {
                     );
                 });
             });
-            ui.add_space(2.0);
-            // «Код идентификации» — следующая строка, ниже блока партии.
-            // Чекбокс первым (включение печати), затем выбор размера шрифта
-            // и кнопка жирного — всё выровнено по середине одной строки.
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = row_gap;
-                ui.vertical(|ui| {
-                    ui.set_width(ui.available_width());
-                    ui.spacing_mut().item_spacing.y = FIELD_LABEL_GAP;
-                    ui.label(field_label_text(" ", &palette));
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = row_gap;
-                        ui.checkbox(&mut self.labels.show_code, "Код идентификации");
-                        labeled_field(ui, &palette, " ", FONT_SIZE_FIELD_WIDTH, |ui| {
+
+            // «Расположение DM» — выпадающий список; в той же строке справа —
+            // переключатель кода идентификации (глаз).
+            // На квадратной этикетке сбоку для текста нет места —
+            // DataMatrix там только сверху по центру, список выключен.
+            let square = is_square_size(&self.labels.size);
+            if square {
+                self.labels.code_pos = CodePos::Center;
+            }
+            let pos_labels = [
+                (CodePos::Center, "по центру"),
+                (CodePos::Left, "слева"),
+                (CodePos::Right, "справа"),
+            ];
+            let selected_label = pos_labels
+                .iter()
+                .find(|(pos, _)| *pos == self.labels.code_pos)
+                .map(|(_, label)| *label)
+                .unwrap_or("по центру");
+            let pos_field_w = 230.0;
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 16.0;
+                labeled_field(
+                    ui,
+                    &palette,
+                    "Расположение DM",
+                    pos_field_w,
+                    |ui| {
+                        if square {
+                            icon_combo_disabled(ui, &palette, "grid-2x2", pos_field_w, |ui| {
+                                egui::ComboBox::from_id_salt("label_code_pos")
+                                    .selected_text(selected_label)
+                                    .width(ui.available_width())
+                                    .show_ui(ui, |_ui| {});
+                            });
+                        } else {
+                            icon_combo(ui, &palette, "grid-2x2", pos_field_w, |ui| {
+                                egui::ComboBox::from_id_salt("label_code_pos")
+                                    .selected_text(selected_label)
+                                    .width(ui.available_width())
+                                    .show_ui(ui, |ui| {
+                                        for (pos, label) in pos_labels {
+                                            ui.selectable_value(
+                                                &mut self.labels.code_pos,
+                                                pos,
+                                                label,
+                                            );
+                                        }
+                                    });
+                            });
+                        }
+                    },
+                );
+                // «Код идентификации» — отдельный блок в той же строке сразу за
+                // «Расположение DM»; начинается с глаза, затем размер шрифта и «Ж».
+                labeled_field(
+                    ui,
+                    &palette,
+                    "Код идентификации",
+                    ui.available_width(),
+                    |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = row_gap;
+                            eye_toggle(
+                                ui,
+                                &palette,
+                                &mut self.labels.show_code,
+                                "Показывать код идентификации под DataMatrix",
+                            );
                             font_size_combo(ui, &palette, &mut self.labels.font_pt, "font_code");
-                        });
-                        labeled_field(ui, &palette, " ", metrics::CONTROLS_HEIGHT, |ui| {
                             icon_toggle(
                                 ui,
                                 &palette,
@@ -4853,32 +4946,55 @@ impl DctoolsApp {
                                 "Жирный шрифт кода",
                             );
                         });
-                    });
-                });
+                    },
+                );
             });
-            ui.add_space(4.0);
-            folder_field(
-                ui,
-                &palette,
-                "Путь для сохранения",
-                form_width,
-                &mut self.labels.output_dir,
-            );
-
-            ui.add_space(8.0);
-            ui.horizontal_wrapped(|ui| {
-                if style_button_response(
-                    ui,
+            if square {
+                ui.add_space(2.0);
+                ui.label(hint_text(
+                    "Квадратная этикетка — DataMatrix только по центру",
                     &palette,
-                    "Сгенерировать PDF",
-                    ButtonKind::Primary,
-                    true,
-                )
-                .on_hover_text("Создать PDF-лист этикеток из загруженных кодов")
-                .clicked()
-                {
-                    self.generate_labels();
-                }
+                ));
+            }
+        });
+
+        ui.add_space(18.0);
+        ui.vertical(|ui| {
+            ui.label(field_label_text("Предпросмотр", &palette));
+            ui.add_space(8.0);
+            let size = self.labels.size.clone();
+            let previews: Vec<String> = self.labels.codes.iter().take(30).cloned().collect();
+            if previews.is_empty() {
+                label_preview(ui, &palette, &self.labels.preview(), preview_width, None);
+            } else {
+                egui::Grid::new("labels_preview_grid")
+                    .num_columns(2)
+                    .spacing([24.0, 16.0])
+                    .show(ui, |ui| {
+                        for code in &previews {
+                            ui.vertical(|ui| {
+                                let dm = self.preview_dm(ui.ctx(), code, &size);
+                                label_preview(
+                                    ui,
+                                    &palette,
+                                    &self.labels.preview(),
+                                    preview_width,
+                                    dm.as_ref(),
+                                );
+                                ui.add_space(4.0);
+                                ui.label(hint_text(describe_ais(code), &palette));
+                            });
+                            ui.end_row();
+                        }
+                    });
+            }
+        });
+
+        // Действия — после предпросмотра.
+        ui.add_space(14.0);
+        ui.vertical(|ui| {
+            ui.set_max_width(form_width);
+            ui.horizontal_wrapped(|ui| {
                 if style_button_response(
                     ui,
                     &palette,
@@ -4917,93 +5033,20 @@ impl DctoolsApp {
                     self.print_last_pdf();
                 }
             });
-        });
-
-        ui.add_space(18.0);
-        ui.vertical(|ui| {
-            // На квадратной этикетке сбоку для текста нет места —
-            // DataMatrix там только сверху по центру.
-            let square = is_square_size(&self.labels.size);
-            if square {
-                self.labels.code_pos = CodePos::Center;
-            }
-            let options_w = ui.available_width();
-            labeled_field(
+            ui.add_space(8.0);
+            folder_field(
                 ui,
                 &palette,
-                "Код на этикетке",
-                options_w,
-                |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        // Не выпадающий список, а видимые варианты: без прокрутки
-                        // и без «прыгающего» меню у нижнего края окна.
-                        ui.selectable_value(
-                            &mut self.labels.code_pos,
-                            CodePos::Center,
-                            "по центру",
-                        );
-                        if !square {
-                            ui.selectable_value(&mut self.labels.code_pos, CodePos::Left, "слева");
-                            ui.selectable_value(
-                                &mut self.labels.code_pos,
-                                CodePos::Right,
-                                "справа",
-                            );
-                        }
-                        if square {
-                            ui.label(hint_text(
-                                "на квадратной этикетке — только по центру",
-                                &palette,
-                            ));
-                        }
-                        ui.add_space(16.0);
-                        ui.label(hint_text(
-                            format!("Кодов в файле: {}", self.labels.codes.len()),
-                            &palette,
-                        ));
-                    });
-                },
+                "Путь для сохранения",
+                form_width,
+                &mut self.labels.output_dir,
             );
-            ui.add_space(4.0);
-            ui.label(field_label_text("Предпросмотр", &palette));
             ui.add_space(8.0);
-            let size = self.labels.size.clone();
-            let previews: Vec<String> = self.labels.codes.iter().take(30).cloned().collect();
-            if previews.is_empty() {
-                ui.label(note_text("Выберите файл с кодами (CSV или PDF)", &palette));
-                ui.add_space(8.0);
-                label_preview(
-                    ui,
-                    &palette,
-                    &self.labels.preview(),
-                    preview_width,
-                    None,
-                    Some("DataMatrix появится после загрузки CSV"),
-                );
-                ui.add_space(4.0);
-                ui.label(hint_text("Образец этикетки без кодов", &palette));
-            } else {
-                egui::Grid::new("labels_preview_grid")
-                    .num_columns(2)
-                    .spacing([24.0, 16.0])
-                    .show(ui, |ui| {
-                        for code in &previews {
-                            ui.vertical(|ui| {
-                                let dm = self.preview_dm(ui.ctx(), code, &size);
-                                label_preview(
-                                    ui,
-                                    &palette,
-                                    &self.labels.preview(),
-                                    preview_width,
-                                    dm.as_ref(),
-                                    None,
-                                );
-                                ui.add_space(4.0);
-                                ui.label(hint_text(describe_ais(code), &palette));
-                            });
-                            ui.end_row();
-                        }
-                    });
+            if style_button_response(ui, &palette, "Сгенерировать PDF", ButtonKind::Primary, true)
+                .on_hover_text("Создать PDF-лист этикеток из загруженных кодов")
+                .clicked()
+            {
+                self.generate_labels();
             }
         });
     }
@@ -5096,7 +5139,6 @@ impl DctoolsApp {
                 &self.quick.preview(),
                 preview_width,
                 dm.as_ref(),
-                None,
             );
         });
     }
@@ -6647,7 +6689,6 @@ fn label_preview(
     data: &PreviewData,
     width: f32,
     dm: Option<&egui::TextureHandle>,
-    placeholder_hint: Option<&str>,
 ) {
     let (w_mm, h_mm) = parse_label_size(&data.size);
     let height = (width * h_mm / w_mm).clamp(90.0, 420.0);
@@ -6754,25 +6795,6 @@ fn label_preview(
         }
     }
 
-    let mut hint_bottom: Option<f32> = None;
-    if dm.is_none()
-        && let Some(hint) = placeholder_hint
-    {
-        let font = egui::FontId::proportional(11.0);
-        let galley = ui.painter().layout(
-            hint.to_string(),
-            font,
-            palette.muted,
-            (inner.width() - 12.0).max(40.0),
-        );
-        let hint_pos = egui::pos2(
-            (inner.center().x - galley.size().x / 2.0).max(inner.left()),
-            dm_rect.bottom() + 4.0,
-        );
-        ui.painter().galley(hint_pos, galley.clone(), palette.muted);
-        hint_bottom = Some(hint_pos.y + galley.size().y);
-    }
-
     // Текстовый столбец: по центру — вся ширина, сбоку — рядом с DM.
     let (text_x, text_w) = match code_pos {
         CodePos::Center => (inner.left(), inner.width()),
@@ -6827,7 +6849,7 @@ fn label_preview(
     let mut y = if side {
         (inner.center().y - total_h / 2.0).max(inner.top())
     } else {
-        hint_bottom.unwrap_or(dm_rect.bottom()) + 4.0
+        dm_rect.bottom() + 4.0
     };
     let painter = ui.painter();
     for (line, px, bold, mono) in lines {
@@ -7656,6 +7678,15 @@ mod tests {
             std::slice::from_ref(&full)
         ));
         assert!(!full_code_size_warning("15 × 15", &[]));
+    }
+
+    #[test]
+    fn square_size_is_detected_for_code_position_control() {
+        assert!(is_square_size("15 × 15"));
+        assert!(is_square_size("25 × 25"));
+        assert!(!is_square_size("15 × 20"));
+        assert!(!is_square_size("20 × 15"));
+        assert!(!is_square_size("30 × 20"));
     }
 
     #[test]

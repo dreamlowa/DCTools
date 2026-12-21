@@ -293,6 +293,8 @@ fn svg_source(name: &str) -> Option<&'static str> {
         }
         "datamatrix" => include_str!("../../../../ui/assets/datamatrix.svg"),
         "download" => include_str!("../../../../ui/assets/lucide/download.svg"),
+        "eye" => include_str!("../../../../ui/assets/lucide/eye.svg"),
+        "eye-off" => include_str!("../../../../ui/assets/lucide/eye-off.svg"),
         "file-spreadsheet" => include_str!("../../../../ui/assets/lucide/file-spreadsheet.svg"),
         "file-text" => include_str!("../../../../ui/assets/lucide/file-text.svg"),
         "files" => include_str!("../../../../ui/assets/lucide/files.svg"),

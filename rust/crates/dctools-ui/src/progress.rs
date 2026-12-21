@@ -290,6 +290,28 @@ pub fn icon_combo<R>(
     width: f32,
     add_combo: impl FnOnce(&mut egui::Ui) -> R,
 ) -> R {
+    icon_combo_impl(ui, palette, icon, width, true, add_combo)
+}
+
+/// То же поле-выбор, но неактивное: список виден и затемнён, раскрыть нельзя.
+pub fn icon_combo_disabled<R>(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    icon: &str,
+    width: f32,
+    add_combo: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    icon_combo_impl(ui, palette, icon, width, false, add_combo)
+}
+
+fn icon_combo_impl<R>(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    icon: &str,
+    width: f32,
+    enabled: bool,
+    add_combo: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
     let frame_width = width.max(80.0);
     let inner_width = (frame_width - 12.0).max(60.0);
     let (rect, _) = ui.allocate_exact_size(
@@ -299,11 +321,11 @@ pub fn icon_combo<R>(
     // Общий ховер на всю плашку (иконка + текст + стрелка): считаем по позиции
     // курсора внутри прямоугольника, а не по отдельному виджету, чтобы дети
     // (комбобокс) не «отбирали» ховер у рамки.
-    let hovered = ui.rect_contains_pointer(rect);
-    let fill = if hovered {
-        palette.card_alt
-    } else {
+    let hovered = enabled && ui.rect_contains_pointer(rect);
+    let fill = if enabled && !hovered {
         palette.field
+    } else {
+        palette.card_alt
     };
     // При ховере плашка подсвечивается заливкой и обводится акцентной рамкой
     // выделения (как стандартное ховер-состояние egui), чтобы было видно,
@@ -321,6 +343,8 @@ pub fn icon_combo<R>(
         egui::Stroke::new(1.0_f32, stroke_color),
         egui::StrokeKind::Inside,
     );
+    let icon_color = palette.muted;
+    let dim_text = palette.muted;
     ui.allocate_new_ui(
         egui::UiBuilder::new()
             .max_rect(rect.shrink2(egui::vec2(8.0, 0.0)))
@@ -329,7 +353,7 @@ pub fn icon_combo<R>(
             ui.set_min_height(CONTROLS_HEIGHT);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
-                if let Some(image) = crate::theme::icon(icon, palette.muted, 16.0) {
+                if let Some(image) = crate::theme::icon(icon, icon_color, 16.0) {
                     ui.add(image);
                 }
                 ui.allocate_ui_with_layout(
@@ -346,13 +370,27 @@ pub fn icon_combo<R>(
                             &mut visuals.widgets.active,
                             &mut visuals.widgets.hovered,
                             &mut visuals.widgets.open,
+                            &mut visuals.widgets.noninteractive,
                         ] {
                             widget.weak_bg_fill = egui::Color32::TRANSPARENT;
                             widget.bg_fill = egui::Color32::TRANSPARENT;
                             widget.bg_stroke = egui::Stroke::NONE;
                             widget.expansion = 0.0;
+                            if !enabled {
+                                widget.fg_stroke = egui::Stroke::new(1.0_f32, dim_text);
+                            }
                         }
-                        add_combo(ui)
+                        if !enabled {
+                            // При выключении egui «затухает» цвета к
+                            // noninteractive.weak_bg_fill: прозрачный фон делал
+                            // текст и стрелку невидимыми, поэтому красим в фон.
+                            visuals.widgets.noninteractive.weak_bg_fill = fill;
+                        }
+                        if enabled {
+                            add_combo(ui)
+                        } else {
+                            ui.add_enabled_ui(false, |ui| add_combo(ui)).inner
+                        }
                     },
                 )
                 .inner
@@ -371,6 +409,50 @@ pub fn icon_toggle(
     value: &mut bool,
     icon: &str,
     fallback: &str,
+    hover_text: &str,
+) -> bool {
+    toggle_button(
+        ui,
+        palette,
+        value,
+        icon,
+        fallback,
+        ICON_TOGGLE_SIZE,
+        16.0,
+        hover_text,
+    )
+}
+
+/// Переключатель «показать/скрыть» с иконкой глаза: открытый глаз — включено,
+/// перечёркнутый — выключено. Размер — в высоту строки, как у плашек форм.
+pub fn eye_toggle(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    value: &mut bool,
+    hover_text: &str,
+) -> bool {
+    let icon = if *value { "eye" } else { "eye-off" };
+    toggle_button(
+        ui,
+        palette,
+        value,
+        icon,
+        "◉",
+        CONTROLS_HEIGHT,
+        18.0,
+        hover_text,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn toggle_button(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    value: &mut bool,
+    icon: &str,
+    fallback: &str,
+    size: f32,
+    icon_size: f32,
     hover_text: &str,
 ) -> bool {
     let selected = *value;
@@ -431,10 +513,10 @@ pub fn icon_toggle(
                 colors.stroke_active,
                 colors.text_active,
             );
-            if let Some(image) = crate::theme::icon(icon, color, 16.0) {
+            if let Some(image) = crate::theme::icon(icon, color, icon_size) {
                 ui.add(
                     egui::Button::image(image)
-                        .min_size(egui::vec2(ICON_TOGGLE_SIZE, ICON_TOGGLE_SIZE))
+                        .min_size(egui::vec2(size, size))
                         .corner_radius(egui::CornerRadius::same(8)),
                 )
             } else {
@@ -444,7 +526,7 @@ pub fn icon_toggle(
                 }
                 ui.add(
                     egui::Button::new(text)
-                        .min_size(egui::vec2(ICON_TOGGLE_SIZE, ICON_TOGGLE_SIZE))
+                        .min_size(egui::vec2(size, size))
                         .corner_radius(egui::CornerRadius::same(8)),
                 )
             }

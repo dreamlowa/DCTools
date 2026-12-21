@@ -73,6 +73,16 @@ pub enum CodePos {
     Right,
 }
 
+/// Итоговое расположение DataMatrix: на квадратной этикетке боковая раскладка
+/// не имеет смысла (текст рядом с кодом не помещается) — только по центру.
+fn effective_code_pos(label_w_mm: f32, label_h_mm: f32, requested: CodePos) -> CodePos {
+    if (label_w_mm - label_h_mm).abs() < 0.01 {
+        CodePos::Center
+    } else {
+        requested
+    }
+}
+
 /// Параметры этикетки.
 #[derive(Debug, Clone)]
 pub struct SheetOptions {
@@ -204,11 +214,7 @@ pub fn generate_sheet_pdf(
             let aspect = px_w / px_h;
 
             // На квадратной этикетке боковая раскладка не имеет смысла.
-            let code_pos = if (label.width_mm - label.height_mm).abs() < 0.01 {
-                CodePos::Center
-            } else {
-                options.code_pos
-            };
+            let code_pos = effective_code_pos(label.width_mm, label.height_mm, options.code_pos);
             let side = matches!(code_pos, CodePos::Left | CodePos::Right);
             // На этикетке меньше 20 мм подписи не помещаются — только DataMatrix.
             let text = has_text(item) && label.width_mm >= 20.0 && label.height_mm >= 20.0;
@@ -385,6 +391,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn square_label_always_centers_datamatrix() {
+        assert_eq!(
+            effective_code_pos(15.0, 15.0, CodePos::Left),
+            CodePos::Center
+        );
+        assert_eq!(
+            effective_code_pos(25.0, 25.0, CodePos::Right),
+            CodePos::Center
+        );
+        assert_eq!(effective_code_pos(30.0, 20.0, CodePos::Left), CodePos::Left);
+        assert_eq!(
+            effective_code_pos(20.0, 30.0, CodePos::Right),
+            CodePos::Right
+        );
+    }
+
+    #[test]
     fn datamatrix_scale_is_85_percent() {
         assert!((DATAMATRIX_SCALE - 0.85).abs() < 1e-6);
     }
@@ -478,5 +501,140 @@ mod tests {
         }
         assert!(has_form, "DataMatrix должна быть векторным SVG XObject");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn show_code_prints_identification_code_only_when_enabled() {
+        let Some(zint) = Zint::find(None) else {
+            eprintln!("zint.exe не найден — тест пропущен");
+            return;
+        };
+        let dir =
+            std::env::temp_dir().join(format!("dctools-sheet-show-code-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("папка");
+        let code = "010880334803571821ABC123/91KEY/92SIG".to_string();
+        let item = LabelItem {
+            code: code.clone(),
+            ..Default::default()
+        };
+        let base = SheetOptions {
+            label_w_mm: 25.0,
+            label_h_mm: 25.0,
+            ..Default::default()
+        };
+        let pdf_on = dir.join("on.pdf");
+        let pdf_off = dir.join("off.pdf");
+        generate_sheet_pdf(
+            &zint,
+            &[item.clone()],
+            &pdf_on,
+            &SheetOptions {
+                show_code: true,
+                ..base.clone()
+            },
+        )
+        .expect("PDF с кодом");
+        generate_sheet_pdf(
+            &zint,
+            &[item],
+            &pdf_off,
+            &SheetOptions {
+                show_code: false,
+                ..base
+            },
+        )
+        .expect("PDF без кода");
+        let on = lopdf::Document::load(&pdf_on).expect("разбор on.pdf");
+        let off = lopdf::Document::load(&pdf_off).expect("разбор off.pdf");
+        let text_on = document_text(&on);
+        let text_off = document_text(&off);
+        // Код идентификации печатается как есть; у выключенного варианта его нет.
+        assert!(text_on.contains("010880334803571821ABC123"), "{text_on:?}");
+        assert!(
+            !text_off.contains("010880334803571821ABC123"),
+            "{text_off:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Текст всех операций `Tj`/`TJ` страниц документа, раскодированный через
+    /// ToUnicode-CMap встроенных шрифтов (printpdf пишет CID-коды).
+    fn document_text(doc: &lopdf::Document) -> String {
+        let mut cmap: std::collections::HashMap<u16, char> = std::collections::HashMap::new();
+        for object in doc.objects.values() {
+            let lopdf::Object::Dictionary(dict) = object else {
+                continue;
+            };
+            let Some(lopdf::Object::Reference(to_unicode)) = dict.get(b"ToUnicode").ok() else {
+                continue;
+            };
+            let Ok(stream) = doc
+                .get_object(*to_unicode)
+                .and_then(lopdf::Object::as_stream)
+            else {
+                continue;
+            };
+            let data = stream
+                .decompressed_content()
+                .unwrap_or_else(|_| stream.content.clone());
+            let text = String::from_utf8_lossy(&data);
+            let mut in_block = false;
+            let mut target: Option<u16> = None;
+            for token in text.split_whitespace() {
+                if token == "beginbfchar" {
+                    in_block = true;
+                } else if token == "endbfchar" {
+                    in_block = false;
+                    target = None;
+                } else if in_block && token.starts_with('<') {
+                    let hex = token.trim_start_matches('<').trim_end_matches('>');
+                    if let Ok(value) = u16::from_str_radix(hex, 16) {
+                        if let Some(src) = target.take() {
+                            cmap.insert(src, char::from_u32(value as u32).unwrap_or('?'));
+                        } else {
+                            target = Some(value);
+                        }
+                    }
+                }
+            }
+        }
+        let mut out = String::new();
+        let mut push_object = |object: &lopdf::Object| match object {
+            lopdf::Object::String(bytes, _) => {
+                for pair in bytes.chunks_exact(2) {
+                    let code = u16::from_be_bytes([pair[0], pair[1]]);
+                    if let Some(ch) = cmap.get(&code) {
+                        out.push(*ch);
+                    }
+                }
+            }
+            lopdf::Object::Array(items) => {
+                for item in items {
+                    if let lopdf::Object::String(bytes, _) = item {
+                        for pair in bytes.chunks_exact(2) {
+                            let code = u16::from_be_bytes([pair[0], pair[1]]);
+                            if let Some(ch) = cmap.get(&code) {
+                                out.push(*ch);
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
+        };
+        for page_id in doc.get_pages().values() {
+            let Ok(content) = doc.get_and_decode_page_content(*page_id) else {
+                continue;
+            };
+            for operation in content.operations {
+                if matches!(operation.operator.as_str(), "Tj" | "TJ") {
+                    if let Some(first) = operation.operands.first() {
+                        push_object(first);
+                    }
+                }
+            }
+        }
+        out
     }
 }
