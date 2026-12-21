@@ -81,17 +81,17 @@ impl Skin {
         match self {
             Self::Sapphire => Palette {
                 dark: true,
-                bg: c(0x0f1115),
-                panel: c(0x12151a),
-                card: c(0x171a20),
-                card_alt: c(0x1c2027),
-                field: c(0x12151a),
+                bg: c(0x0d1015),
+                panel: c(0x13171f),
+                card: c(0x181d27),
+                card_alt: c(0x1d2330),
+                field: c(0x10141c),
                 accent: c(0x3b82f6),
-                accent_soft: c(0x1a2434),
-                text: c(0xe6e9ef),
-                muted: c(0x98a2b3),
-                border: c(0x262b33),
-                success: c(0x4ade80),
+                accent_soft: c(0x18263d),
+                text: c(0xeef2f9),
+                muted: c(0x8b96ab),
+                border: c(0x262d3b),
+                success: c(0x22c55e),
                 danger: c(0xef4444),
             },
             Self::SapphireLight => Palette {
@@ -343,6 +343,7 @@ pub fn icon(name: &str, color: egui::Color32, size: f32) -> Option<egui::Image<'
 }
 
 /// Логотип DC Tools из иконки приложения.
+#[allow(dead_code)]
 pub fn logo(size: f32) -> egui::Image<'static> {
     egui::Image::new(egui::ImageSource::Bytes {
         uri: "bytes://dc-tools-2-logo.png".into(),

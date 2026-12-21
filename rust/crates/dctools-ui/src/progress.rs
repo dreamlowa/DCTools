@@ -254,14 +254,15 @@ pub fn style_button_response(
             colors.stroke_active,
             colors.text_active,
         );
+        let height = CONTROLS_HEIGHT;
         let button = egui::Button::new(
             egui::RichText::new(label)
-                .size(13.5)
+                .size(12.0)
                 .strong()
                 .color(egui::Color32::PLACEHOLDER),
         )
-        .min_size(egui::vec2(0.0, CONTROLS_HEIGHT))
-        .corner_radius(egui::CornerRadius::same(8));
+        .min_size(egui::vec2(0.0, height))
+        .corner_radius(egui::CornerRadius::same(5));
         ui.add_enabled(enabled, button)
     })
     .inner
@@ -1723,7 +1724,7 @@ mod tests {
             );
         }
         assert_eq!(MODAL_FOOTER_HEIGHT, 48.0);
-        assert_eq!(CONTROLS_HEIGHT, 30.0);
+        assert_eq!(CONTROLS_HEIGHT, 25.0);
         assert_eq!(rects.len(), 3);
         for rect in &rects {
             assert!(

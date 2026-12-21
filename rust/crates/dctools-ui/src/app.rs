@@ -2536,59 +2536,6 @@ impl eframe::App for DctoolsApp {
                         }
                     });
                 });
-                ui.add_space(2.0);
-                ui.horizontal(|ui| {
-                    ui.add(theme::logo(metrics::HEADER_LOGO_SIZE));
-                    ui.add_space(10.0);
-                    ui.label(egui::RichText::new("DC Tools").size(16.0).strong());
-                    ui.add_space(8.0);
-                    ui.label(
-                        egui::RichText::new(format!("v{}", crate::display_version()))
-                            .small()
-                            .color(palette.muted),
-                    );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let size = egui::vec2(metrics::CONTROLS_HEIGHT, metrics::CONTROLS_HEIGHT);
-                        let (rect, _) = ui.allocate_exact_size(size, egui::Sense::click());
-                        let hovered = ui.rect_contains_pointer(rect);
-                        if hovered {
-                            ui.painter().rect_filled(
-                                rect,
-                                egui::CornerRadius::same(9),
-                                palette.card_alt,
-                            );
-                        }
-                        let icon_color = if hovered {
-                            palette.accent
-                        } else {
-                            palette.text
-                        };
-                        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(rect), |ui| {
-                            ui.centered_and_justified(|ui| {
-                                if let Some(image) = theme::icon(self.skin.icon(), icon_color, 17.0)
-                                {
-                                    ui.add(image);
-                                } else {
-                                    ui.label(egui::RichText::new("◐").size(16.0).color(icon_color));
-                                }
-                            });
-                        });
-                        let response =
-                            ui.interact(rect, ui.id().with("skin_button"), egui::Sense::click());
-                        let clicked = response.clicked();
-                        if hovered {
-                            response
-                                .clone()
-                                .on_hover_cursor(egui::CursorIcon::PointingHand);
-                        }
-                        response.on_hover_text(format!("Сменить скин: {}", self.skin.title()));
-                        if clicked {
-                            self.skin = self.skin.next();
-                            theme::apply(ctx, self.skin);
-                            let _ = self.current_settings().save(&settings_path());
-                        }
-                    });
-                });
             });
         let header_rect = header_output.response.rect;
         let header_clicked = ctx.input(|input| {
@@ -2604,70 +2551,88 @@ impl eframe::App for DctoolsApp {
 
         egui::SidePanel::left("nav")
             .resizable(false)
-            .exact_width(204.0)
+            .exact_width(metrics::SIDEBAR_WIDTH)
             .frame(
                 egui::Frame::new()
                     .fill(palette.panel)
-                    .inner_margin(egui::Margin::symmetric(8, 10)),
+                    .inner_margin(egui::Margin::symmetric(6, 8)),
             )
             .show(ctx, |ui| {
-                ui.add_space(2.0);
-                let items = [
+                ui.spacing_mut().item_spacing.y = 3.0;
+                let top = [
                     (Tab::Labels, "data-matrix-scan", "Этикетки DataMatrix"),
                     (Tab::Single, "barcode", "Этикетка"),
                     (Tab::Quick, "libre-datamatrix", "Быстрый DataMatrix"),
+                ];
+                let mid = [
                     (Tab::Scanner, "scan-line", "Сканер"),
                     (Tab::PdfToCsv, "file-spreadsheet", "PDF → CSV"),
                     (Tab::Merge, "files", "Объединение PDF"),
                     (Tab::Converter, "arrow-left-right", "Конвертер"),
                     (Tab::Journal, "scroll-text", "Журнал"),
                 ];
-                for (tab, icon, label) in items {
+                for (tab, icon, label) in top {
                     if nav_item(ui, &palette, icon, label, self.tab == tab).0 {
                         self.tab = tab;
                     }
                 }
-                ui.add_space(10.0);
-                ui.separator();
-                ui.add_space(6.0);
-                ui.label(
-                    egui::RichText::new("Rust-версия · ветка rust")
-                        .small()
-                        .color(palette.muted),
+                ui.add_space(1.0);
+                let (sep_rect, _) = ui.allocate_exact_size(
+                    egui::vec2(ui.available_width(), 1.0),
+                    egui::Sense::hover(),
                 );
-                ui.add_space(4.0);
-                ui.label(
-                    egui::RichText::new("Путь для сохранения:")
-                        .small()
-                        .color(palette.muted),
-                );
-                ui.label(
-                    egui::RichText::new(self.output_dir().display().to_string())
-                        .small()
-                        .color(palette.muted),
-                );
+                ui.painter().rect_filled(sep_rect, 0, palette.border);
+                ui.add_space(1.0);
+                for (tab, icon, label) in mid {
+                    if nav_item(ui, &palette, icon, label, self.tab == tab).0 {
+                        self.tab = tab;
+                    }
+                }
+                ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
+                    if nav_item(ui, &palette, "settings", "Настройки", false).0 {
+                        self.show_about = true;
+                    }
+                });
             });
 
         egui::TopBottomPanel::bottom("status")
+            .exact_height(metrics::STATUS_BAR_HEIGHT)
             .frame(
                 egui::Frame::new()
                     .fill(palette.panel)
-                    .inner_margin(egui::Margin::symmetric(14, 6)),
+                    .inner_margin(egui::Margin::symmetric(8, 0)),
             )
             .show(ctx, |ui| {
-                let color = if self.is_error {
-                    palette.danger
-                } else {
-                    palette.success
-                };
-                ui.label(egui::RichText::new(&self.status).color(color).size(12.0));
+                ui.horizontal_centered(|ui| {
+                    ui.spacing_mut().item_spacing.x = 5.0;
+                    let color = if self.is_error {
+                        palette.danger
+                    } else {
+                        palette.success
+                    };
+                    let (dot, _) =
+                        ui.allocate_exact_size(egui::vec2(5.0, 5.0), egui::Sense::hover());
+                    ui.painter().circle_filled(dot.center(), 2.5, color);
+                    ui.label(
+                        egui::RichText::new(&self.status)
+                            .size(9.5)
+                            .color(palette.muted),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            egui::RichText::new(format!("v{} · rust", crate::display_version()))
+                                .size(9.5)
+                                .color(palette.muted),
+                        );
+                    });
+                });
             });
 
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::new()
                     .fill(palette.bg)
-                    .inner_margin(egui::Margin::symmetric(18, 14)),
+                    .inner_margin(egui::Margin::symmetric(10, 8)),
             )
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical()
@@ -4631,8 +4596,8 @@ impl DctoolsApp {
     fn labels_ui(&mut self, ui: &mut egui::Ui) {
         let palette = self.skin.palette();
         let available = ui.available_width();
-        let preview_width = (available * 0.26).clamp(180.0, 280.0);
-        let form_width = (available - 24.0).max(320.0);
+        let preview_width = (available * 0.30).clamp(150.0, 220.0);
+        let form_width = (available - preview_width - 12.0).max(320.0);
         ui.heading("Этикетки DataMatrix");
         ui.add_space(8.0);
 
@@ -6978,6 +6943,7 @@ impl QuickState {
     }
 }
 
+/// Компактный пункт сайдбара: 32×32, иконка 15 px, тултип с названием.
 fn nav_item(
     ui: &mut egui::Ui,
     palette: &theme::Palette,
@@ -6985,46 +6951,43 @@ fn nav_item(
     label: &str,
     active: bool,
 ) -> (bool, egui::Rect) {
-    let width = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(
-        egui::vec2(width, metrics::NAV_ITEM_HEIGHT),
-        egui::Sense::hover(),
-    );
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(32.0, 32.0), egui::Sense::hover());
     let hovered = ui.rect_contains_pointer(rect);
     if active {
         ui.painter()
-            .rect_filled(rect, egui::CornerRadius::same(9), palette.accent_soft);
-        let bar = egui::Rect::from_min_size(
-            egui::pos2(rect.left() + 2.0, rect.center().y - 9.0),
-            egui::vec2(3.0, 18.0),
+            .rect_filled(rect, egui::CornerRadius::same(6), palette.accent_soft);
+        ui.painter().rect_stroke(
+            rect,
+            egui::CornerRadius::same(6),
+            egui::Stroke::new(1.0_f32, palette.accent),
+            egui::StrokeKind::Inside,
         );
-        ui.painter()
-            .rect_filled(bar, egui::CornerRadius::same(2), palette.accent);
     } else if hovered {
         ui.painter()
-            .rect_filled(rect, egui::CornerRadius::same(9), palette.card_alt);
+            .rect_filled(rect, egui::CornerRadius::same(6), palette.card_alt);
     }
     let color = if active {
         palette.accent
     } else {
         palette.muted
     };
-    ui.scope_builder(
-        egui::UiBuilder::new()
-            .max_rect(rect.shrink2(egui::vec2(12.0, 0.0)))
-            .layout(egui::Layout::left_to_right(egui::Align::Center)),
-        |ui| {
-            if let Some(image) = theme::icon(icon, color, 16.0) {
+    ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+        ui.centered_and_justified(|ui| {
+            if let Some(image) = theme::icon(icon, color, 15.0) {
                 ui.add(image);
-                ui.add_space(8.0);
             }
-            ui.label(egui::RichText::new(label).color(palette.text));
-        },
-    );
-    let response = ui
-        .interact(rect, ui.id().with(("nav", label)), egui::Sense::click())
-        .on_hover_cursor(egui::CursorIcon::PointingHand);
-    (response.clicked(), rect)
+        });
+    });
+    let clicked = ui
+        .interact(
+            rect,
+            ui.id().with(("compact_nav", label)),
+            egui::Sense::click(),
+        )
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(label)
+        .clicked();
+    (clicked, rect)
 }
 
 #[cfg(test)]

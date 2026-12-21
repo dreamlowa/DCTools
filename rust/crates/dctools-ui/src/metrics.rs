@@ -16,16 +16,16 @@
 /// (`style_button`, `icon_toggle`), рамок полей (`icon_combo`, `path_frame`,
 /// поле «Источник») и кнопки смены скина в шапке. Все эти элементы лежат на
 /// одной базовой линии, поэтому имеют единую высоту.
-pub const CONTROLS_HEIGHT: f32 = 30.0;
+pub const CONTROLS_HEIGHT: f32 = 25.0;
 
 /// Горизонтальный шаг между интерактивными элементами (`item_spacing.x`).
-pub const ITEM_SPACING_X: f32 = 8.0;
+pub const ITEM_SPACING_X: f32 = 6.0;
 
 /// Вертикальный шаг между интерактивными элементами (`item_spacing.y`).
 pub const ITEM_SPACING_Y: f32 = 3.0;
 
 /// Горизонтальный внутренний отступ кнопок (`button_padding.x`).
-pub const BUTTON_PADDING_X: f32 = 14.0;
+pub const BUTTON_PADDING_X: f32 = 10.0;
 
 /// Вертикальный внутренний отступ кнопок (`button_padding.y`).
 pub const BUTTON_PADDING_Y: f32 = 1.0;
@@ -39,14 +39,23 @@ pub const MODAL_BODY_SIDE_PADDING: f32 = 14.0;
 /// Поля форм: зазор между подписью сверху и управлением под ней.
 pub const FIELD_LABEL_GAP: f32 = 2.0;
 
+/// Сайдбар: ширина иконной колонки (по HTML-эталону).
+pub const SIDEBAR_WIDTH: f32 = 44.0;
+
+/// Правая панель предпросмотра и действий (по HTML-эталону).
+pub const RIGHT_PANEL_WIDTH: f32 = 236.0;
+
+/// Статус-бар: высота полосы.
+pub const STATUS_BAR_HEIGHT: f32 = 20.0;
+
 /// Сайдбар: высота пункта навигации (`nav_item`).
-pub const NAV_ITEM_HEIGHT: f32 = 29.0;
+pub const NAV_ITEM_HEIGHT: f32 = 32.0;
 
 /// Шапка: боковые отступы `inner_margin(symmetric(HEADER_PADDING_X, ...))`.
-pub const HEADER_PADDING_X: i8 = 14;
+pub const HEADER_PADDING_X: i8 = 8;
 
 /// Шапка: вертикальные отступы `inner_margin(symmetric(..., HEADER_PADDING_Y))`.
-pub const HEADER_PADDING_Y: i8 = 4;
+pub const HEADER_PADDING_Y: i8 = 2;
 
 /// Шапка: размер логотипа в углу (квадрат).
 pub const HEADER_LOGO_SIZE: f32 = 24.0;
@@ -85,6 +94,6 @@ mod tests {
 
     #[test]
     fn controls_height_matches_interact_size() {
-        assert_eq!(CONTROLS_HEIGHT, 30.0);
+        assert_eq!(CONTROLS_HEIGHT, 25.0);
     }
 }
