@@ -31,7 +31,7 @@ use crate::progress::{
     style_button, style_button_enabled, style_button_response, subtitle_text, title_text,
     total_text, value_text,
 };
-use crate::settings::{Settings, settings_path, shared_config_path};
+use crate::settings::{AppPrefs, Settings, settings_path, shared_config_path};
 use crate::theme::{self, Skin};
 
 const SIZES: &[&str] = &["15 × 15", "20 × 20", "25 × 25", "30 × 20"];
@@ -499,6 +499,10 @@ pub struct DctoolsApp {
     load_job: Option<Receiver<LoadMessage>>,
     merge_job: Option<Receiver<MergeMessage>>,
     last_tab: Tab,
+    show_settings: bool,
+    settings_tab: usize,
+    prefs: AppPrefs,
+    sidebar_expanded: bool,
 }
 
 impl DctoolsApp {
@@ -534,6 +538,14 @@ impl DctoolsApp {
         if let Some(dpi) = saved.dpi {
             pdf.dpi = dpi;
         }
+        labels.show_date = saved.prefs.show_prod_date_default;
+        labels.show_expiry = saved.prefs.show_expiry_default;
+        labels.show_batch = saved.prefs.show_batch_default;
+        labels.show_code = saved.prefs.show_code_default;
+        labels.bold_date = saved.prefs.default_bold;
+        labels.bold_expiry = saved.prefs.default_bold;
+        labels.bold_batch = saved.prefs.default_bold;
+        labels.bold_code = saved.prefs.default_bold;
         let mut app = Self {
             tab: Tab::Labels,
             labels,
@@ -573,6 +585,10 @@ impl DctoolsApp {
             load_job: None,
             merge_job: None,
             last_tab: Tab::Labels,
+            show_settings: false,
+            settings_tab: 0,
+            sidebar_expanded: saved.prefs.sidebar_expanded,
+            prefs: saved.prefs.clone(),
         };
         if app.auto_theme {
             app.apply_auto_theme(&cc.egui_ctx);
@@ -589,6 +605,7 @@ impl DctoolsApp {
             auto_theme: self.auto_theme,
             recent_files: self.recent_files.clone(),
             skipped_update: self.skipped_update.clone(),
+            prefs: self.prefs.clone(),
         }
     }
 
@@ -2535,6 +2552,41 @@ impl eframe::App for DctoolsApp {
                             ui.close_menu();
                         }
                     });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let (rect, _) =
+                            ui.allocate_exact_size(egui::vec2(26.0, 22.0), egui::Sense::click());
+                        let hovered = ui.rect_contains_pointer(rect);
+                        if hovered {
+                            ui.painter().rect_filled(
+                                rect,
+                                egui::CornerRadius::same(5),
+                                palette.card_alt,
+                            );
+                        }
+                        let color = if hovered { palette.text } else { palette.muted };
+                        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(rect), |ui| {
+                            ui.centered_and_justified(|ui| {
+                                if let Some(image) = theme::icon("panel-left", color, 15.0) {
+                                    ui.add(image);
+                                } else {
+                                    ui.label(egui::RichText::new("◧").size(15.0).color(color));
+                                }
+                            });
+                        });
+                        let response = ui
+                            .interact(rect, ui.id().with("sidebar_toggle"), egui::Sense::click())
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .on_hover_text(if self.sidebar_expanded {
+                                "Свернуть меню"
+                            } else {
+                                "Развернуть меню"
+                            });
+                        if response.clicked() {
+                            self.sidebar_expanded = !self.sidebar_expanded;
+                            self.prefs.sidebar_expanded = self.sidebar_expanded;
+                            let _ = self.current_settings().save(&settings_path());
+                        }
+                    });
                 });
             });
         let header_rect = header_output.response.rect;
@@ -2549,13 +2601,24 @@ impl eframe::App for DctoolsApp {
             self.dismiss_date_alert();
         }
 
+        let sidebar_width = if self.sidebar_expanded {
+            204.0
+        } else {
+            metrics::SIDEBAR_WIDTH
+        };
+        let sidebar_margin = if self.sidebar_expanded {
+            egui::Margin::symmetric(8, 10)
+        } else {
+            egui::Margin::symmetric(6, 8)
+        };
+        let expanded = self.sidebar_expanded;
         egui::SidePanel::left("nav")
             .resizable(false)
-            .exact_width(metrics::SIDEBAR_WIDTH)
+            .exact_width(sidebar_width)
             .frame(
                 egui::Frame::new()
                     .fill(palette.panel)
-                    .inner_margin(egui::Margin::symmetric(6, 8)),
+                    .inner_margin(sidebar_margin),
             )
             .show(ctx, |ui| {
                 ui.spacing_mut().item_spacing.y = 3.0;
@@ -2572,8 +2635,18 @@ impl eframe::App for DctoolsApp {
                     (Tab::Journal, "scroll-text", "Журнал"),
                 ];
                 for (tab, icon, label) in top {
-                    if nav_item(ui, &palette, icon, label, self.tab == tab).0 {
+                    if nav_item(
+                        ui,
+                        &palette,
+                        icon,
+                        label,
+                        self.tab == tab && !self.show_settings,
+                        expanded,
+                    )
+                    .0
+                    {
                         self.tab = tab;
+                        self.show_settings = false;
                     }
                 }
                 ui.add_space(1.0);
@@ -2584,15 +2657,33 @@ impl eframe::App for DctoolsApp {
                 ui.painter().rect_filled(sep_rect, 0, palette.border);
                 ui.add_space(1.0);
                 for (tab, icon, label) in mid {
-                    if nav_item(ui, &palette, icon, label, self.tab == tab).0 {
+                    if nav_item(
+                        ui,
+                        &palette,
+                        icon,
+                        label,
+                        self.tab == tab && !self.show_settings,
+                        expanded,
+                    )
+                    .0
+                    {
                         self.tab = tab;
+                        self.show_settings = false;
                     }
                 }
-                ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
-                    if nav_item(ui, &palette, "settings", "Настройки", false).0 {
-                        self.show_about = true;
-                    }
-                });
+                ui.add_space((ui.available_height() - 34.0).max(0.0));
+                if nav_item(
+                    ui,
+                    &palette,
+                    "settings",
+                    "Настройки",
+                    self.show_settings,
+                    expanded,
+                )
+                .0
+                {
+                    self.show_settings = !self.show_settings;
+                }
             });
 
         egui::TopBottomPanel::bottom("status")
@@ -2635,20 +2726,26 @@ impl eframe::App for DctoolsApp {
                     .inner_margin(egui::Margin::symmetric(10, 8)),
             )
             .show(ctx, |ui| {
-                egui::ScrollArea::vertical()
-                    .id_salt("main_scroll")
-                    .auto_shrink([false, false])
-                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
-                    .show(ui, |ui| match self.tab {
-                        Tab::Labels => self.labels_ui(ui),
-                        Tab::Single => self.single_ui(ui),
-                        Tab::Quick => self.quick_ui(ui),
-                        Tab::Scanner => self.scanner_ui(ui),
-                        Tab::PdfToCsv => self.pdf_ui(ui),
-                        Tab::Merge => self.merge_ui(ui),
-                        Tab::Converter => self.converter_ui(ui),
-                        Tab::Journal => self.journal_ui(ui),
-                    });
+                if self.show_settings {
+                    self.settings_ui(ui);
+                } else {
+                    egui::ScrollArea::vertical()
+                        .id_salt("main_scroll")
+                        .auto_shrink([false, false])
+                        .scroll_bar_visibility(
+                            egui::scroll_area::ScrollBarVisibility::AlwaysVisible,
+                        )
+                        .show(ui, |ui| match self.tab {
+                            Tab::Labels => self.labels_ui(ui),
+                            Tab::Single => self.single_ui(ui),
+                            Tab::Quick => self.quick_ui(ui),
+                            Tab::Scanner => self.scanner_ui(ui),
+                            Tab::PdfToCsv => self.pdf_ui(ui),
+                            Tab::Merge => self.merge_ui(ui),
+                            Tab::Converter => self.converter_ui(ui),
+                            Tab::Journal => self.journal_ui(ui),
+                        });
+                }
             });
 
         if !self.modal_open() {
@@ -4591,6 +4688,689 @@ impl DctoolsApp {
                 dm.as_ref(),
             );
         });
+    }
+
+    fn settings_ui(&mut self, ui: &mut egui::Ui) {
+        let palette = self.skin.palette();
+        let ctx = ui.ctx().clone();
+        let categories = [
+            ("Общие", "settings"),
+            ("Этикетка", "grid-2x2"),
+            ("Экспорт PDF", "file-text"),
+            ("Проверка", "check"),
+            ("Пути и папки", "folder"),
+            ("Журнал", "scroll-text"),
+            ("О программе", "circle-question-mark"),
+        ];
+        let mut changed = false;
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| {
+                ui.set_width(138.0);
+                ui.label(field_label_text("НАСТРОЙКИ", &palette));
+                ui.add_space(6.0);
+                ui.spacing_mut().item_spacing.y = 3.0;
+                for (idx, (title, icon)) in categories.iter().enumerate() {
+                    if settings_category_item(ui, &palette, icon, title, self.settings_tab == idx) {
+                        self.settings_tab = idx;
+                    }
+                }
+            });
+            ui.add_space(8.0);
+            ui.separator();
+            ui.add_space(8.0);
+            ui.vertical(|ui| {
+                ui.set_min_width(ui.available_width());
+                egui::ScrollArea::vertical()
+                    .id_salt("settings_scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 6.0;
+                        let p = &palette;
+                        changed |= match self.settings_tab {
+                            0 => self.settings_general_ui(ui, p, &ctx),
+                            1 => self.settings_label_ui(ui, p),
+                            2 => self.settings_pdf_ui(ui, p),
+                            3 => self.settings_validate_ui(ui, p),
+                            4 => self.settings_paths_ui(ui, p),
+                            5 => self.settings_log_ui(ui, p),
+                            _ => self.settings_about_ui(ui, p, &ctx),
+                        };
+                        ui.add_space(4.0);
+                        ui.label(hint_text("Изменения применяются сразу", p));
+                    });
+            });
+        });
+        if changed {
+            let _ = self.current_settings().save(&settings_path());
+            self.set_status("Настройки сохранены", false);
+        }
+    }
+
+    fn settings_general_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        palette: &theme::Palette,
+        ctx: &egui::Context,
+    ) -> bool {
+        let mut changed = false;
+        settings_card(
+            ui,
+            palette,
+            "Интерфейс",
+            Some("Схема, язык и старт"),
+            |ui| {
+                let mut picked = self.skin;
+                settings_row(
+                    ui,
+                    palette,
+                    "Тема",
+                    Some("Цветовая схема приложения"),
+                    |ui| {
+                        egui::ComboBox::from_id_salt("set_skin")
+                            .selected_text(picked.title())
+                            .width(172.0)
+                            .show_ui(ui, |ui| {
+                                for skin in Skin::ALL {
+                                    ui.selectable_value(&mut picked, skin, skin.title());
+                                }
+                            });
+                    },
+                );
+                if picked != self.skin {
+                    self.skin = picked;
+                    self.auto_theme = false;
+                    theme::apply(ctx, picked);
+                    changed = true;
+                }
+                let mut auto = self.auto_theme;
+                settings_row(
+                    ui,
+                    palette,
+                    "Авто-тема (по времени суток)",
+                    Some("Ночью — тёмная, днём — светлая"),
+                    |ui| {
+                        changed |= settings_toggle(ui, palette, &mut auto);
+                    },
+                );
+                if auto != self.auto_theme {
+                    self.auto_theme = auto;
+                    if auto {
+                        self.apply_auto_theme(ctx);
+                    }
+                    changed = true;
+                }
+                settings_row(
+                    ui,
+                    palette,
+                    "Язык",
+                    Some("Язык интерфейса"),
+                    |ui| {
+                        changed |= settings_combo(
+                            ui,
+                            "set_lang",
+                            &mut self.prefs.language,
+                            &["Русский", "English"],
+                        );
+                    },
+                );
+                settings_row(
+                    ui,
+                    palette,
+                    "Стартовый экран",
+                    Some("Что открывать при запуске"),
+                    |ui| {
+                        changed |= settings_combo(
+                            ui,
+                            "set_start",
+                            &mut self.prefs.start_screen,
+                            &[
+                                "Этикетки DataMatrix",
+                                "Этикетка",
+                                "Быстрый DataMatrix",
+                                "Сканер",
+                                "PDF → CSV",
+                                "Объединение PDF",
+                                "Конвертер",
+                                "Журнал",
+                            ],
+                        );
+                    },
+                );
+            },
+        );
+        settings_card(ui, palette, "Поведение", None, |ui| {
+            settings_row(
+                ui,
+                palette,
+                "Проверять обновления при запуске",
+                Some("Тихая проверка новой версии"),
+                |ui| {
+                    changed |= settings_toggle(ui, palette, &mut self.prefs.check_updates_on_start);
+                },
+            );
+            settings_row(
+                ui,
+                palette,
+                "Подтверждать закрытие",
+                Some("Запрос, если есть несохранённые данные"),
+                |ui| {
+                    changed |= settings_toggle(ui, palette, &mut self.prefs.confirm_on_close);
+                },
+            );
+            settings_row(
+                ui,
+                palette,
+                "Восстанавливать последний экран",
+                Some("Запоминать раздел и открытые файлы"),
+                |ui| {
+                    changed |= settings_toggle(ui, palette, &mut self.prefs.restore_last_screen);
+                },
+            );
+            settings_row(
+                ui,
+                palette,
+                "Показывать подсказки при первом запуске",
+                Some("Онбординг и туториал по разделам"),
+                |ui| {
+                    changed |= settings_toggle(ui, palette, &mut self.prefs.show_onboarding_hints);
+                },
+            );
+        });
+        changed
+    }
+
+    fn settings_label_ui(&mut self, ui: &mut egui::Ui, palette: &theme::Palette) -> bool {
+        let mut changed = false;
+        settings_card(
+            ui,
+            palette,
+            "Параметры по умолчанию",
+            Some("Применяются к новым заданиям"),
+            |ui| {
+                settings_row(ui, palette, "Размер, мм", None, |ui| {
+                    if settings_combo(
+                        ui,
+                        "set_label_size",
+                        &mut self.labels.size,
+                        &["15 × 15", "20 × 20", "25 × 25", "30 × 20"],
+                    ) {
+                        let size = self.labels.size.clone();
+                        self.single.size = size.clone();
+                        self.quick.size = size.clone();
+                        self.merge.size = size;
+                        changed = true;
+                    }
+                });
+                settings_row(
+                    ui,
+                    palette,
+                    "Расположение DataMatrix",
+                    None,
+                    |ui| {
+                        let mut pos = match self.labels.code_pos {
+                            CodePos::Center => "По центру".to_string(),
+                            CodePos::Left => "Слева".to_string(),
+                            CodePos::Right => "Справа".to_string(),
+                        };
+                        if settings_combo(
+                            ui,
+                            "set_code_pos",
+                            &mut pos,
+                            &["По центру", "Слева", "Справа"],
+                        ) {
+                            self.labels.code_pos = match pos.as_str() {
+                                "Слева" => CodePos::Left,
+                                "Справа" => CodePos::Right,
+                                _ => CodePos::Center,
+                            };
+                            changed = true;
+                        }
+                    },
+                );
+                settings_row(ui, palette, "Шрифт", None, |ui| {
+                    changed |= settings_combo(
+                        ui,
+                        "set_font",
+                        &mut self.prefs.default_font,
+                        &["Авто", "Моно", "Condensed"],
+                    );
+                });
+                settings_row(ui, palette, "Формат даты", None, |ui| {
+                    let mut fmt = self.labels.prod_format.label().to_string();
+                    if settings_combo(
+                        ui,
+                        "set_date_fmt",
+                        &mut fmt,
+                        &["ДД.ММ.ГГГГ", "ММ.ГГГГ", "ДД.ММ.ГГ", "ММ.ГГ"],
+                    ) {
+                        let parsed = match fmt.as_str() {
+                            "ММ.ГГГГ" => DateFormat::MonthYear,
+                            "ДД.ММ.ГГ" => DateFormat::DayMonthYearShort,
+                            "ММ.ГГ" => DateFormat::MonthYearShort,
+                            _ => DateFormat::DayMonthYear,
+                        };
+                        self.labels.prod_format = parsed;
+                        self.labels.exp_format = parsed;
+                        changed = true;
+                    }
+                });
+                settings_row(ui, palette, "Начертание", None, |ui| {
+                    if settings_segmented(ui, &mut self.prefs.default_bold, "Обычный", "Жирный")
+                    {
+                        let v = self.prefs.default_bold;
+                        self.labels.bold_date = v;
+                        self.labels.bold_expiry = v;
+                        self.labels.bold_batch = v;
+                        self.labels.bold_code = v;
+                        changed = true;
+                    }
+                });
+            },
+        );
+        settings_card(ui, palette, "Содержимое", None, |ui| {
+            settings_row(
+                ui,
+                palette,
+                "Показывать партию",
+                None,
+                |ui| {
+                    if settings_toggle(ui, palette, &mut self.labels.show_batch) {
+                        self.prefs.show_batch_default = self.labels.show_batch;
+                        changed = true;
+                    }
+                },
+            );
+            settings_row(
+                ui,
+                palette,
+                "Показывать дату производства",
+                None,
+                |ui| {
+                    if settings_toggle(ui, palette, &mut self.labels.show_date) {
+                        self.prefs.show_prod_date_default = self.labels.show_date;
+                        changed = true;
+                    }
+                },
+            );
+            settings_row(
+                ui,
+                palette,
+                "Показывать «Годен до»",
+                None,
+                |ui| {
+                    if settings_toggle(ui, palette, &mut self.labels.show_expiry) {
+                        self.prefs.show_expiry_default = self.labels.show_expiry;
+                        changed = true;
+                    }
+                },
+            );
+            settings_row(
+                ui,
+                palette,
+                "Печатать код идентификации",
+                None,
+                |ui| {
+                    if settings_toggle(ui, palette, &mut self.labels.show_code) {
+                        self.prefs.show_code_default = self.labels.show_code;
+                        changed = true;
+                    }
+                },
+            );
+        });
+        changed
+    }
+
+    fn settings_pdf_ui(&mut self, ui: &mut egui::Ui, palette: &theme::Palette) -> bool {
+        let mut changed = false;
+        settings_card(ui, palette, "Страница", None, |ui| {
+            settings_row(ui, palette, "Формат страницы", None, |ui| {
+                changed |= settings_combo(
+                    ui,
+                    "set_pdf_page",
+                    &mut self.prefs.pdf_page_format,
+                    &["A4", "A5", "A6"],
+                );
+            });
+            settings_row(ui, palette, "Ориентация", None, |ui| {
+                changed |= settings_combo(
+                    ui,
+                    "set_pdf_orient",
+                    &mut self.prefs.pdf_orientation,
+                    &["Книжная", "Альбомная"],
+                );
+            });
+            settings_row(ui, palette, "Раскладка", None, |ui| {
+                changed |= settings_combo(
+                    ui,
+                    "set_pdf_layout",
+                    &mut self.prefs.pdf_layout,
+                    &[
+                        "1 этикетка / страница",
+                        "Сетка 2 × 2",
+                        "Сетка 3 × 3",
+                        "Сетка 4 × 4",
+                    ],
+                );
+            });
+        });
+        settings_card(ui, palette, "Отступы", None, |ui| {
+            settings_row(ui, palette, "Поля страницы", None, |ui| {
+                changed |= settings_number_f32(ui, &mut self.prefs.pdf_margin_mm, 0.0, 50.0, "мм");
+            });
+            settings_row(
+                ui,
+                palette,
+                "Зазор между этикетками",
+                None,
+                |ui| {
+                    changed |= settings_number_f32(ui, &mut self.prefs.pdf_gap_mm, 0.0, 50.0, "мм");
+                },
+            );
+            settings_row(ui, palette, "Метки реза", None, |ui| {
+                changed |= settings_toggle(ui, palette, &mut self.prefs.pdf_cut_marks);
+            });
+        });
+        settings_card(ui, palette, "Качество и сжатие", None, |ui| {
+            settings_row(ui, palette, "Качество", None, |ui| {
+                if settings_combo(
+                    ui,
+                    "set_pdf_quality",
+                    &mut self.prefs.pdf_quality,
+                    &["Обычное (72 dpi)", "Высокое (300 dpi)", "Печать (600 dpi)"],
+                ) {
+                    self.pdf.dpi = match self.prefs.pdf_quality.as_str() {
+                        "Обычное (72 dpi)" => 72,
+                        "Печать (600 dpi)" => 600,
+                        _ => 300,
+                    };
+                    changed = true;
+                }
+            });
+            settings_row(
+                ui,
+                palette,
+                "Встраивать шрифты",
+                None,
+                |ui| {
+                    changed |= settings_toggle(ui, palette, &mut self.prefs.pdf_embed_fonts);
+                },
+            );
+            settings_row(ui, palette, "Сжимать PDF", None, |ui| {
+                changed |= settings_toggle(ui, palette, &mut self.prefs.pdf_compress);
+            });
+        });
+        changed
+    }
+
+    fn settings_validate_ui(&mut self, ui: &mut egui::Ui, palette: &theme::Palette) -> bool {
+        let mut changed = false;
+        settings_card(
+            ui,
+            palette,
+            "Валидация кодов",
+            Some("При загрузке источника"),
+            |ui| {
+                settings_row(
+                    ui,
+                    palette,
+                    "Автопроверка при загрузке",
+                    Some("Проверять формат КМ сразу после импорта"),
+                    |ui| {
+                        changed |=
+                            settings_toggle(ui, palette, &mut self.prefs.auto_validate_on_load);
+                    },
+                );
+                settings_row(
+                    ui,
+                    palette,
+                    "Строгая проверка GTIN",
+                    Some("Сверять контрольный разряд"),
+                    |ui| {
+                        changed |= settings_toggle(ui, palette, &mut self.prefs.strict_gtin_check);
+                    },
+                );
+                settings_row(
+                    ui,
+                    palette,
+                    "Останавливаться при ошибке",
+                    Some("Не продолжать при первой невалидной строке"),
+                    |ui| {
+                        changed |=
+                            settings_toggle(ui, palette, &mut self.prefs.stop_on_validation_error);
+                    },
+                );
+                settings_row(
+                    ui,
+                    palette,
+                    "Пропускать дубликаты",
+                    Some("Игнорировать повторные КМ"),
+                    |ui| {
+                        changed |= settings_toggle(ui, palette, &mut self.prefs.skip_duplicates);
+                    },
+                );
+            },
+        );
+        changed
+    }
+
+    fn settings_paths_ui(&mut self, ui: &mut egui::Ui, palette: &theme::Palette) -> bool {
+        let mut changed = false;
+        settings_card(ui, palette, "Папки", None, |ui| {
+            settings_row(ui, palette, "Папка сохранения", None, |ui| {
+                let mut path = self.labels.output_dir.display().to_string();
+                if settings_path_row(ui, palette, "set_out_dir", &mut path) {
+                    let dir = PathBuf::from(path);
+                    self.labels.output_dir = dir.clone();
+                    self.single.output_dir = dir.clone();
+                    self.quick.output_dir = dir.clone();
+                    self.converter.output_dir = dir.clone();
+                    self.pdf.output_dir = dir.clone();
+                    self.merge.output_dir = dir;
+                    changed = true;
+                }
+            });
+            settings_row(ui, palette, "Папка шаблонов", None, |ui| {
+                changed |=
+                    settings_path_row(ui, palette, "set_tpl_dir", &mut self.prefs.templates_dir);
+            });
+            settings_row(ui, palette, "Папка журналов", None, |ui| {
+                changed |= settings_path_row(ui, palette, "set_log_dir", &mut self.prefs.logs_dir);
+            });
+        });
+        settings_card(ui, palette, "Поведение", None, |ui| {
+            settings_row(
+                ui,
+                palette,
+                "Открывать папку после генерации",
+                Some("Проводник откроется автоматически"),
+                |ui| {
+                    changed |=
+                        settings_toggle(ui, palette, &mut self.prefs.open_folder_after_generate);
+                },
+            );
+        });
+        changed
+    }
+
+    fn settings_log_ui(&mut self, ui: &mut egui::Ui, palette: &theme::Palette) -> bool {
+        let mut changed = false;
+        settings_card(ui, palette, "Логирование", None, |ui| {
+            settings_row(
+                ui,
+                palette,
+                "Уровень логирования",
+                None,
+                |ui| {
+                    changed |= settings_combo(
+                        ui,
+                        "set_log_level",
+                        &mut self.prefs.log_level,
+                        &["ERROR", "WARN", "INFO", "DEBUG"],
+                    );
+                },
+            );
+            settings_row(ui, palette, "Хранить", None, |ui| {
+                changed |=
+                    settings_number_u32(ui, &mut self.prefs.log_retention_days, 1, 3650, "дней");
+            });
+            settings_row(
+                ui,
+                palette,
+                "Максимальный размер файла",
+                None,
+                |ui| {
+                    changed |= settings_number_u32(ui, &mut self.prefs.log_max_mb, 1, 1000, "МБ");
+                },
+            );
+            settings_row(
+                ui,
+                palette,
+                "Автоочистка старых записей",
+                Some("Удалять файлы старше указанного срока"),
+                |ui| {
+                    changed |= settings_toggle(ui, palette, &mut self.prefs.log_auto_cleanup);
+                },
+            );
+        });
+        changed
+    }
+
+    fn settings_about_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        palette: &theme::Palette,
+        ctx: &egui::Context,
+    ) -> bool {
+        let mut changed = false;
+        settings_card(ui, palette, "Сборка", None, |ui| {
+            settings_value_row(ui, palette, "Версия", &crate::display_version());
+            settings_value_row(ui, palette, "Ветка", "rust-3.0.0");
+            let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+            settings_value_row(ui, palette, "Дата сборки", &today);
+            settings_value_row(
+                ui,
+                palette,
+                "Платформа",
+                &format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH),
+            );
+        });
+        settings_card(ui, palette, "Действия", None, |ui| {
+            settings_row(
+                ui,
+                palette,
+                "Проверить обновления",
+                Some("Связаться с сервером обновлений"),
+                |ui| {
+                    if style_button(ui, palette, "Проверить", ButtonKind::Secondary) {
+                        self.open_updates(false);
+                    }
+                },
+            );
+            settings_row(
+                ui,
+                palette,
+                "Открыть папку с логами",
+                Some("Проводник с журналами программы"),
+                |ui| {
+                    if style_button(ui, palette, "Открыть", ButtonKind::Secondary) {
+                        let dir = PathBuf::from(&self.prefs.logs_dir);
+                        let _ = std::fs::create_dir_all(&dir);
+                        let _ = std::process::Command::new("explorer.exe").arg(dir).spawn();
+                    }
+                },
+            );
+            settings_row(
+                ui,
+                palette,
+                "Экспорт настроек",
+                Some("Сохранить все настройки в JSON-файл"),
+                |ui| {
+                    if style_button(ui, palette, "Экспорт", ButtonKind::Secondary) {
+                        self.export_settings();
+                    }
+                },
+            );
+            settings_row(
+                ui,
+                palette,
+                "Импорт настроек",
+                Some("Загрузить настройки из JSON-файла"),
+                |ui| {
+                    if style_button(ui, palette, "Импорт", ButtonKind::Secondary) {
+                        self.import_settings(ctx);
+                        changed = true;
+                    }
+                },
+            );
+            settings_row(
+                ui,
+                palette,
+                "Сообщить об ошибке",
+                Some("Открыть форму обратной связи"),
+                |ui| {
+                    if style_button(ui, palette, "Открыть", ButtonKind::Secondary) {
+                        self.feedback_topic = "Ошибка".to_string();
+                        self.show_feedback = true;
+                    }
+                },
+            );
+            settings_row(
+                ui,
+                palette,
+                "Сбросить все настройки",
+                Some("Вернуть значения по умолчанию"),
+                |ui| {
+                    if style_button(ui, palette, "Сбросить…", ButtonKind::Secondary) {
+                        self.reset_all_settings(ctx);
+                        changed = false;
+                    }
+                },
+            );
+        });
+        changed
+    }
+
+    fn reset_all_settings(&mut self, ctx: &egui::Context) {
+        self.prefs = AppPrefs::default();
+        self.skin = Skin::default();
+        self.auto_theme = false;
+        theme::apply(ctx, self.skin);
+        self.recent_files.clear();
+        self.skipped_update = None;
+        let dir = downloads_dir();
+        for target in [
+            &mut self.labels.output_dir,
+            &mut self.single.output_dir,
+            &mut self.quick.output_dir,
+            &mut self.converter.output_dir,
+            &mut self.pdf.output_dir,
+            &mut self.merge.output_dir,
+        ] {
+            *target = dir.clone();
+        }
+        let size = "15 × 15".to_string();
+        self.labels.size = size.clone();
+        self.single.size = size.clone();
+        self.quick.size = size.clone();
+        self.merge.size = size;
+        self.labels.code_pos = CodePos::Center;
+        self.labels.show_date = true;
+        self.labels.show_expiry = true;
+        self.labels.show_batch = true;
+        self.labels.show_code = true;
+        self.labels.bold_date = false;
+        self.labels.bold_expiry = false;
+        self.labels.bold_batch = false;
+        self.labels.bold_code = false;
+        self.labels.font_pt = 0.0;
+        self.labels.font_date = 0.0;
+        self.labels.font_expiry = 0.0;
+        self.labels.font_batch = 0.0;
+        self.labels.prod_format = DateFormat::DayMonthYear;
+        self.labels.exp_format = DateFormat::DayMonthYear;
+        self.pdf.dpi = 300;
+        let _ = self.current_settings().save(&settings_path());
+        self.set_status("Настройки сброшены к значениям по умолчанию", false);
     }
 
     fn labels_ui(&mut self, ui: &mut egui::Ui) {
@@ -6950,8 +7730,14 @@ fn nav_item(
     icon: &str,
     label: &str,
     active: bool,
+    expanded: bool,
 ) -> (bool, egui::Rect) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(32.0, 32.0), egui::Sense::hover());
+    let (width, height) = if expanded {
+        (ui.available_width(), 29.0)
+    } else {
+        (32.0, 32.0)
+    };
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
     let hovered = ui.rect_contains_pointer(rect);
     if active {
         ui.painter()
@@ -6971,13 +7757,32 @@ fn nav_item(
     } else {
         palette.muted
     };
-    ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
-        ui.centered_and_justified(|ui| {
-            if let Some(image) = theme::icon(icon, color, 15.0) {
-                ui.add(image);
-            }
+    if expanded {
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(rect.shrink2(egui::vec2(9.0, 0.0)))
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+            |ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                if let Some(image) = theme::icon(icon, color, 15.0) {
+                    ui.add(image);
+                }
+                ui.label(egui::RichText::new(label).size(11.5).color(if active {
+                    palette.text
+                } else {
+                    palette.muted
+                }));
+            },
+        );
+    } else {
+        ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+            ui.centered_and_justified(|ui| {
+                if let Some(image) = theme::icon(icon, color, 15.0) {
+                    ui.add(image);
+                }
+            });
         });
-    });
+    }
     let clicked = ui
         .interact(
             rect,
@@ -6988,6 +7793,238 @@ fn nav_item(
         .on_hover_text(label)
         .clicked();
     (clicked, rect)
+}
+
+fn settings_category_item(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    icon: &str,
+    label: &str,
+    active: bool,
+) -> bool {
+    let width = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 28.0), egui::Sense::hover());
+    let hovered = ui.rect_contains_pointer(rect);
+    if active {
+        ui.painter()
+            .rect_filled(rect, egui::CornerRadius::same(5), palette.accent_soft);
+    } else if hovered {
+        ui.painter()
+            .rect_filled(rect, egui::CornerRadius::same(5), palette.card_alt);
+    }
+    let color = if active {
+        palette.accent
+    } else {
+        palette.muted
+    };
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(rect.shrink2(egui::vec2(7.0, 0.0)))
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        |ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            if let Some(image) = theme::icon(icon, color, 13.0) {
+                ui.add(image);
+            }
+            ui.label(egui::RichText::new(label).size(11.0).color(if active {
+                palette.text
+            } else {
+                palette.muted
+            }));
+        },
+    );
+    ui.interact(
+        rect,
+        ui.id().with(("settings_cat", label)),
+        egui::Sense::click(),
+    )
+    .on_hover_cursor(egui::CursorIcon::PointingHand)
+    .clicked()
+}
+
+fn settings_card<R>(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    title: &str,
+    hint: Option<&str>,
+    add_contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    egui::Frame::new()
+        .fill(palette.card)
+        .stroke(egui::Stroke::new(1.0_f32, palette.border))
+        .corner_radius(egui::CornerRadius::same(7))
+        .inner_margin(egui::Margin::symmetric(9, 7))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new(title.to_uppercase())
+                        .size(10.0)
+                        .strong()
+                        .color(palette.muted),
+                );
+                if let Some(hint) = hint {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(egui::RichText::new(hint).size(9.5).color(palette.muted));
+                    });
+                }
+            });
+            ui.add_space(4.0);
+            add_contents(ui)
+        })
+        .inner
+}
+
+fn settings_row<R>(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    title: &str,
+    desc: Option<&str>,
+    add_control: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    let result = ui
+        .push_id(title, |ui| {
+            let result = ui
+                .horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label(egui::RichText::new(title).size(11.0).color(palette.text));
+                        if let Some(desc) = desc {
+                            ui.label(egui::RichText::new(desc).size(9.5).color(palette.muted));
+                        }
+                    });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        add_control(ui)
+                    })
+                    .inner
+                })
+                .inner;
+            let (line, _) =
+                ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
+            ui.painter().rect_filled(line, 0, palette.border);
+            ui.add_space(2.0);
+            result
+        })
+        .inner;
+    result
+}
+
+fn settings_value_row(ui: &mut egui::Ui, palette: &theme::Palette, title: &str, value: &str) {
+    settings_row(ui, palette, title, None, |ui| {
+        ui.label(
+            egui::RichText::new(value)
+                .size(11.0)
+                .color(palette.text)
+                .strong(),
+        );
+    });
+}
+
+fn settings_toggle(ui: &mut egui::Ui, palette: &theme::Palette, value: &mut bool) -> bool {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(30.0, 16.0), egui::Sense::click());
+    let hovered = ui.rect_contains_pointer(rect);
+    let bg = if *value {
+        palette.accent
+    } else if hovered {
+        palette.card_alt
+    } else {
+        palette.border
+    };
+    ui.painter()
+        .rect_filled(rect, egui::CornerRadius::same(8), bg);
+    let knob_x = if *value {
+        rect.right() - 8.0
+    } else {
+        rect.left() + 8.0
+    };
+    ui.painter().circle_filled(
+        egui::pos2(knob_x, rect.center().y),
+        5.5,
+        egui::Color32::WHITE,
+    );
+    let response = ui
+        .interact(rect, ui.id().with("settings_toggle"), egui::Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    if response.clicked() {
+        *value = !*value;
+        true
+    } else {
+        false
+    }
+}
+
+fn settings_combo(ui: &mut egui::Ui, id: &str, value: &mut String, options: &[&str]) -> bool {
+    let before = value.clone();
+    egui::ComboBox::from_id_salt(id)
+        .selected_text(value.clone())
+        .width(172.0)
+        .show_ui(ui, |ui| {
+            for option in options {
+                ui.selectable_value(value, (*option).to_string(), *option);
+            }
+        });
+    *value != before
+}
+
+fn settings_segmented(ui: &mut egui::Ui, value: &mut bool, off: &str, on: &str) -> bool {
+    let before = *value;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        ui.selectable_value(value, false, off);
+        ui.selectable_value(value, true, on);
+    });
+    *value != before
+}
+
+fn settings_number_f32(ui: &mut egui::Ui, value: &mut f32, min: f32, max: f32, unit: &str) -> bool {
+    let before = *value;
+    ui.add(
+        egui::DragValue::new(value)
+            .range(min..=max)
+            .speed(0.5)
+            .max_decimals(1),
+    );
+    ui.label(
+        egui::RichText::new(unit)
+            .size(10.0)
+            .color(ui.visuals().text_color()),
+    );
+    (*value - before).abs() > f32::EPSILON
+}
+
+fn settings_number_u32(ui: &mut egui::Ui, value: &mut u32, min: u32, max: u32, unit: &str) -> bool {
+    let before = *value;
+    ui.add(egui::DragValue::new(value).range(min..=max).speed(1.0));
+    ui.label(
+        egui::RichText::new(unit)
+            .size(10.0)
+            .color(ui.visuals().text_color()),
+    );
+    *value != before
+}
+
+fn settings_path_row(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    id: &str,
+    value: &mut String,
+) -> bool {
+    let before = value.clone();
+    ui.push_id(id, |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.add(
+                egui::TextEdit::singleline(value)
+                    .desired_width(170.0)
+                    .font(egui::TextStyle::Small),
+            );
+            if style_button(ui, palette, "…", ButtonKind::Secondary)
+                && let Some(dir) = rfd::FileDialog::new().pick_folder()
+            {
+                *value = dir.display().to_string();
+            }
+        });
+    });
+    *value != before
 }
 
 #[cfg(test)]
@@ -7009,7 +8046,7 @@ mod tests {
                     .show(ctx, |ui| {
                         ui.add_space(2.0);
                         let (hit, rect) =
-                            nav_item(ui, &palette, "arrow-left-right", "Конвертер", false);
+                            nav_item(ui, &palette, "arrow-left-right", "Конвертер", false, true);
                         row = rect;
                         clicked = hit;
                     });

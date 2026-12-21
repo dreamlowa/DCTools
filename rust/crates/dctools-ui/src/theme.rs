@@ -315,6 +315,8 @@ fn svg_source(name: &str) -> Option<&'static str> {
         "save" => include_str!("../../../../ui/assets/lucide/save.svg"),
         "scan-line" => include_str!("../../../../ui/assets/lucide/scan-line.svg"),
         "scroll-text" => include_str!("../../../../ui/assets/lucide/scroll-text.svg"),
+        "panel-left" => include_str!("../../../../ui/assets/lucide/panel-left.svg"),
+        "settings" => include_str!("../../../../ui/assets/lucide/settings.svg"),
         "sparkles" => include_str!("../../../../ui/assets/lucide/sparkles.svg"),
         "sun" => include_str!("../../../../ui/assets/lucide/sun.svg"),
         "tag" => include_str!("../../../../ui/assets/lucide/tag.svg"),

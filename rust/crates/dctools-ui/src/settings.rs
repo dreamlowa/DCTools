@@ -21,6 +21,97 @@ pub struct Settings {
     pub recent_files: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skipped_update: Option<String>,
+    #[serde(default)]
+    pub prefs: AppPrefs,
+}
+
+/// Расширенные настройки разделов «Настройки» (предложения из HTML-макета).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppPrefs {
+    pub language: String,
+    pub start_screen: String,
+    pub check_updates_on_start: bool,
+    pub confirm_on_close: bool,
+    pub restore_last_screen: bool,
+    pub show_onboarding_hints: bool,
+    pub default_font: String,
+    pub default_bold: bool,
+    pub show_batch_default: bool,
+    pub show_prod_date_default: bool,
+    pub show_expiry_default: bool,
+    pub show_code_default: bool,
+    pub pdf_page_format: String,
+    pub pdf_orientation: String,
+    pub pdf_layout: String,
+    pub pdf_margin_mm: f32,
+    pub pdf_gap_mm: f32,
+    pub pdf_cut_marks: bool,
+    pub pdf_quality: String,
+    pub pdf_embed_fonts: bool,
+    pub pdf_compress: bool,
+    pub auto_validate_on_load: bool,
+    pub strict_gtin_check: bool,
+    pub stop_on_validation_error: bool,
+    pub skip_duplicates: bool,
+    pub templates_dir: String,
+    pub logs_dir: String,
+    pub open_folder_after_generate: bool,
+    pub log_level: String,
+    pub log_retention_days: u32,
+    pub log_max_mb: u32,
+    pub log_auto_cleanup: bool,
+    pub sidebar_expanded: bool,
+}
+
+impl Default for AppPrefs {
+    fn default() -> Self {
+        let base = std::env::var_os("APPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        let docs = std::env::var_os("USERPROFILE")
+            .map(|p| PathBuf::from(p).join("Documents"))
+            .unwrap_or_else(std::env::temp_dir);
+        Self {
+            language: "Русский".to_string(),
+            start_screen: "Этикетки DataMatrix".to_string(),
+            check_updates_on_start: true,
+            confirm_on_close: true,
+            restore_last_screen: true,
+            show_onboarding_hints: false,
+            default_font: "Авто".to_string(),
+            default_bold: false,
+            show_batch_default: true,
+            show_prod_date_default: true,
+            show_expiry_default: true,
+            show_code_default: true,
+            pdf_page_format: "A4".to_string(),
+            pdf_orientation: "Книжная".to_string(),
+            pdf_layout: "1 этикетка / страница".to_string(),
+            pdf_margin_mm: 5.0,
+            pdf_gap_mm: 2.0,
+            pdf_cut_marks: false,
+            pdf_quality: "Высокое (300 dpi)".to_string(),
+            pdf_embed_fonts: true,
+            pdf_compress: true,
+            auto_validate_on_load: true,
+            strict_gtin_check: false,
+            stop_on_validation_error: true,
+            skip_duplicates: false,
+            templates_dir: docs
+                .join("DC Tools")
+                .join("templates")
+                .display()
+                .to_string(),
+            logs_dir: base.join("DCTools").join("logs").display().to_string(),
+            open_folder_after_generate: true,
+            log_level: "INFO".to_string(),
+            log_retention_days: 30,
+            log_max_mb: 10,
+            log_auto_cleanup: true,
+            sidebar_expanded: false,
+        }
+    }
 }
 
 /// Значения, которые берём из общего конфига Python-версии.
@@ -151,6 +242,7 @@ mod tests {
             auto_theme: true,
             recent_files: vec![r"C:\Users\me\Downloads\codes.csv".to_string()],
             skipped_update: Some("binary:2.0.7:20261216-161119".to_string()),
+            prefs: AppPrefs::default(),
         };
         settings.save(&path).expect("сохранение");
         assert_eq!(Settings::load(&path), settings);
@@ -218,6 +310,7 @@ mod tests {
             auto_theme: false,
             recent_files: Vec::new(),
             skipped_update: None,
+            prefs: AppPrefs::default(),
         }
         .save(&rust)
         .expect("файл");
