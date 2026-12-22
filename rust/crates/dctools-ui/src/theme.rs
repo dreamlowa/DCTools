@@ -319,6 +319,7 @@ fn svg_source(name: &str) -> Option<&'static str> {
         "settings" => include_str!("../../../../ui/assets/lucide/settings.svg"),
         "sparkles" => include_str!("../../../../ui/assets/lucide/sparkles.svg"),
         "sun" => include_str!("../../../../ui/assets/lucide/sun.svg"),
+        "table" => include_str!("../../../../ui/assets/lucide/table.svg"),
         "tag" => include_str!("../../../../ui/assets/lucide/tag.svg"),
         "trash" => include_str!("../../../../ui/assets/lucide/trash.svg"),
         "triangle-alert" => include_str!("../../../../ui/assets/lucide/triangle-alert.svg"),

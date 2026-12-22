@@ -527,7 +527,7 @@ mod tests {
         let pdf_off = dir.join("off.pdf");
         generate_sheet_pdf(
             &zint,
-            &[item.clone()],
+            std::slice::from_ref(&item),
             &pdf_on,
             &SheetOptions {
                 show_code: true,

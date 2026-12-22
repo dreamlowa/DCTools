@@ -284,6 +284,61 @@ pub fn style_button(ui: &mut egui::Ui, palette: &Palette, label: &str, kind: But
 
 /// Единое поле-выбор с иконкой внутри общей рамки: иконка слева, выпадающий
 /// список справа. Итоговая ширина поля равна `width`.
+/// Кнопка единого стиля с иконкой слева от подписи (жирная, по центру).
+pub fn style_button_with_icon(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    label: &str,
+    kind: ButtonKind,
+    icon: Option<&str>,
+) -> egui::Response {
+    let colors = button_colors(palette, kind);
+    ui.scope(|ui| {
+        let visuals = ui.visuals_mut();
+        apply_button_state(
+            &mut visuals.widgets.inactive,
+            colors.fill,
+            colors.stroke,
+            colors.text,
+        );
+        apply_button_state(
+            &mut visuals.widgets.hovered,
+            colors.fill_hover,
+            colors.stroke_hover,
+            colors.text_hover,
+        );
+        apply_button_state(
+            &mut visuals.widgets.active,
+            colors.fill_active,
+            colors.stroke_active,
+            colors.text_active,
+        );
+        apply_button_state(
+            &mut visuals.widgets.open,
+            colors.fill_active,
+            colors.stroke_active,
+            colors.text_active,
+        );
+        let height = CONTROLS_HEIGHT;
+        let rich_label = egui::RichText::new(label)
+            .size(12.0)
+            .strong()
+            .color(egui::Color32::PLACEHOLDER);
+        let mut button = if let Some(icon_name) = icon
+            && let Some(image) = crate::theme::icon(icon_name, colors.text, 13.0)
+        {
+            egui::Button::image_and_text(image, rich_label)
+        } else {
+            egui::Button::new(rich_label)
+        };
+        button = button
+            .min_size(egui::vec2(0.0, height))
+            .corner_radius(egui::CornerRadius::same(5));
+        ui.add_enabled(true, button)
+    })
+    .inner
+}
+
 pub fn icon_combo<R>(
     ui: &mut egui::Ui,
     palette: &Palette,
@@ -426,6 +481,7 @@ pub fn icon_toggle(
 
 /// Переключатель «показать/скрыть» с иконкой глаза: открытый глаз — включено,
 /// перечёркнутый — выключено. Размер — в высоту строки, как у плашек форм.
+#[allow(dead_code)]
 pub fn eye_toggle(
     ui: &mut egui::Ui,
     palette: &Palette,

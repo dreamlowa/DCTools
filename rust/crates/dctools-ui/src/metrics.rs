@@ -43,21 +43,25 @@ pub const FIELD_LABEL_GAP: f32 = 2.0;
 pub const SIDEBAR_WIDTH: f32 = 44.0;
 
 /// Правая панель предпросмотра и действий (по HTML-эталону).
-pub const RIGHT_PANEL_WIDTH: f32 = 236.0;
+pub const RIGHT_PANEL_WIDTH: f32 = 232.0;
 
 /// Статус-бар: высота полосы.
 pub const STATUS_BAR_HEIGHT: f32 = 20.0;
 
 /// Сайдбар: высота пункта навигации (`nav_item`).
+#[allow(dead_code)]
 pub const NAV_ITEM_HEIGHT: f32 = 32.0;
 
 /// Шапка: боковые отступы `inner_margin(symmetric(HEADER_PADDING_X, ...))`.
+#[allow(dead_code)]
 pub const HEADER_PADDING_X: i8 = 8;
 
 /// Шапка: вертикальные отступы `inner_margin(symmetric(..., HEADER_PADDING_Y))`.
+#[allow(dead_code)]
 pub const HEADER_PADDING_Y: i8 = 2;
 
 /// Шапка: размер логотипа в углу (квадрат).
+#[allow(dead_code)]
 pub const HEADER_LOGO_SIZE: f32 = 24.0;
 
 /// Кнопка-переключатель «Ж» (и другие иконки-тумблеры): компактный квадрат
