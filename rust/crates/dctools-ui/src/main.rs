@@ -40,7 +40,8 @@ fn main() -> eframe::Result<()> {
         .with_inner_size([800.0, 560.0])
         .with_min_inner_size([800.0, 560.0])
         .with_max_inner_size([800.0, 560.0])
-        .with_title(title.clone());
+        .with_title(title.clone())
+        .with_decorations(false);
     if let Some(icon) = icon() {
         viewport = viewport.with_icon(icon);
     }

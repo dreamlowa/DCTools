@@ -906,11 +906,13 @@ dependencies = [
  "eframe",
  "egui_extras",
  "image 0.25.8",
+ "raw-window-handle",
  "rfd",
  "rxing",
  "serde",
  "serde_json",
  "ureq",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]

@@ -599,6 +599,9 @@ impl DctoolsApp {
         if app.auto_theme {
             app.apply_auto_theme(&cc.egui_ctx);
         }
+        if let Some(hwnd) = window_hwnd(cc) {
+            apply_rounded_window(&cc.egui_ctx, hwnd, 10);
+        }
         app
     }
 
@@ -2390,6 +2393,7 @@ impl eframe::App for DctoolsApp {
             self.dismiss_date_alert();
         }
         let header_alert = self.header_alert(ctx, &palette);
+        self.render_title_bar(ctx, &palette);
 
         let action: Option<MenuAction> = None;
 
@@ -4329,6 +4333,196 @@ impl DctoolsApp {
             || self.progress.is_some()
     }
 
+    /// Собственный заголовок окна поверх всех панелей: логотип, заголовок,
+    /// кнопки свернуть/развернуть/закрыть. Drag-зона перетаскивает окно.
+    /// Как в HTML-макете: 30px, градиентная полоса, кнопки 38×30, текст 11.5px.
+    fn render_title_bar(&mut self, ctx: &egui::Context, palette: &theme::Palette) {
+        let mut close = false;
+        let mut minimize = false;
+        let mut toggle = false;
+        let title_h = 30.0;
+        let buttons_w = 114.0;
+        let top_color = egui::Color32::from_rgb(0x16, 0x1b, 0x25);
+        let bottom_color = egui::Color32::from_rgb(0x12, 0x16, 0x1f);
+        let nav_color = egui::Color32::from_rgb(0xa8, 0xb3, 0xc7);
+        egui::TopBottomPanel::top("title_bar")
+            .resizable(false)
+            .exact_height(title_h)
+            .frame(
+                egui::Frame::new()
+                    .fill(bottom_color)
+                    .inner_margin(egui::Margin::symmetric(0, 0)),
+            )
+            .show(ctx, |ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                let total_w = ui.available_width();
+                // Лёгкий вертикальный градиент: верх 1/3 чуть светлее.
+                let max_rect = ui.max_rect();
+                let separator_y = max_rect.top() + title_h * 0.33;
+                ui.painter().rect_filled(
+                    egui::Rect::from_min_max(
+                        egui::pos2(max_rect.left(), max_rect.top()),
+                        egui::pos2(max_rect.right(), separator_y),
+                    ),
+                    0.0,
+                    top_color,
+                );
+                let drag_w = (total_w - buttons_w).max(120.0);
+                let (drag_rect, response) = ui.allocate_exact_size(
+                    egui::vec2(drag_w, title_h),
+                    egui::Sense::click_and_drag(),
+                );
+                if response.drag_started() {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                }
+                let logo_len = 16.0;
+                let logo_rect = egui::Rect::from_min_size(
+                    egui::pos2(
+                        drag_rect.left() + 8.0,
+                        drag_rect.center().y - logo_len / 2.0,
+                    ),
+                    egui::vec2(logo_len, logo_len),
+                );
+                ui.put(logo_rect, theme::logo(logo_len));
+                let title = format!("DC Tools {}", crate::display_version());
+                let title_rect = egui::Rect::from_min_size(
+                    egui::pos2(logo_rect.right() + 7.0, drag_rect.center().y - 9.0),
+                    egui::vec2(drag_rect.right() - logo_rect.right() - 12.0, 18.0),
+                );
+                ui.painter().text(
+                    title_rect.left_center(),
+                    egui::Align2::LEFT_CENTER,
+                    &title,
+                    egui::FontId::proportional(11.5),
+                    nav_color,
+                );
+                let btn_w = 38.0;
+                let btn_h = 30.0;
+                let buttons_rect = egui::Rect::from_min_size(
+                    egui::pos2(drag_rect.right(), drag_rect.top()),
+                    egui::vec2(buttons_w, btn_h),
+                );
+                let close_rect = egui::Rect::from_min_size(
+                    egui::pos2(buttons_rect.right() - btn_w, buttons_rect.top()),
+                    egui::vec2(btn_w, btn_h),
+                );
+                let toggle_rect = egui::Rect::from_min_size(
+                    egui::pos2(buttons_rect.right() - 2.0 * btn_w, buttons_rect.top()),
+                    egui::vec2(btn_w, btn_h),
+                );
+                let min_rect = egui::Rect::from_min_size(
+                    egui::pos2(buttons_rect.right() - 3.0 * btn_w, buttons_rect.top()),
+                    egui::vec2(btn_w, btn_h),
+                );
+                let response_min = ui.allocate_rect(min_rect, egui::Sense::click());
+                if response_min.clicked() {
+                    minimize = true;
+                }
+                if response_min.hovered() {
+                    ui.painter().rect_filled(
+                        min_rect,
+                        0.0,
+                        egui::Color32::from_rgb(0xff, 0xff, 0xff).linear_multiply(0.06),
+                    );
+                }
+                let min_center = min_rect.center();
+                ui.painter().line_segment(
+                    [
+                        egui::pos2(min_center.x - 5.0, min_center.y),
+                        egui::pos2(min_center.x + 5.0, min_center.y),
+                    ],
+                    egui::Stroke::new(
+                        1.2_f32,
+                        if response_min.hovered() {
+                            egui::Color32::from_rgb(0xee, 0xf2, 0xf9)
+                        } else {
+                            nav_color
+                        },
+                    ),
+                );
+                response_min
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .on_hover_text("Свернуть");
+                let response_toggle = ui.allocate_rect(toggle_rect, egui::Sense::click());
+                if response_toggle.clicked() {
+                    toggle = true;
+                }
+                if response_toggle.hovered() {
+                    ui.painter().rect_filled(
+                        toggle_rect,
+                        0.0,
+                        egui::Color32::from_rgb(0xff, 0xff, 0xff).linear_multiply(0.06),
+                    );
+                }
+                if let Some(image) = theme::icon(
+                    "square",
+                    if response_toggle.hovered() {
+                        egui::Color32::from_rgb(0xee, 0xf2, 0xf9)
+                    } else {
+                        nav_color
+                    },
+                    11.0,
+                ) {
+                    ui.put(
+                        egui::Rect::from_center_size(toggle_rect.center(), egui::vec2(11.0, 11.0)),
+                        image,
+                    );
+                }
+                response_toggle
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .on_hover_text("Развернуть / восстановить");
+                let response_close = ui.allocate_rect(close_rect, egui::Sense::click());
+                if response_close.clicked() {
+                    close = true;
+                }
+                if response_close.hovered() {
+                    ui.painter().rect_filled(
+                        close_rect,
+                        0.0,
+                        egui::Color32::from_rgb(0xe1, 0x1d, 0x48),
+                    );
+                }
+                if let Some(image) = theme::icon(
+                    "x",
+                    if response_close.hovered() {
+                        egui::Color32::WHITE
+                    } else {
+                        nav_color
+                    },
+                    11.0,
+                ) {
+                    ui.put(
+                        egui::Rect::from_center_size(close_rect.center(), egui::vec2(11.0, 11.0)),
+                        image,
+                    );
+                }
+                response_close
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .on_hover_text("Закрыть");
+            });
+        if minimize {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+        }
+        if toggle {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(
+                !ctx.input(|i| i.viewport().maximized.unwrap_or(false)),
+            ));
+        }
+        if close {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        // Тонкая разделительная линия по нижнему краю шапки.
+        egui::TopBottomPanel::top("title_bar_separator")
+            .resizable(false)
+            .exact_height(1.0)
+            .frame(
+                egui::Frame::new()
+                    .fill(palette.border)
+                    .inner_margin(egui::Margin::symmetric(0, 0)),
+            )
+            .show(ctx, |_ui| {});
+    }
+
     /// Текст и цвет плашки в свободной области шапки: ошибка/исправление даты
     /// приоритетнее, иначе предупреждение о мелкой этикетке для полного кода.
     fn header_alert(
@@ -4503,6 +4697,7 @@ impl DctoolsApp {
                 "Сгенерировать PDF",
                 ButtonKind::Primary,
                 Some("download"),
+                true,
             )
             .clicked()
             {
@@ -6302,6 +6497,7 @@ impl DctoolsApp {
                 "Сгенерировать PDF",
                 ButtonKind::Primary,
                 Some("download"),
+                true,
             )
             .clicked()
             {
@@ -6350,7 +6546,15 @@ impl DctoolsApp {
                     .unwrap_or_else(|| "файл не выбран".to_string());
                 let field_w = (ui.available_width() - 112.0).max(80.0);
                 path_frame(ui, &palette, &text, field_w);
-                if style_button(ui, &palette, "Выбрать…", ButtonKind::Secondary)
+                if style_button_with_icon(
+                    ui,
+                    &palette,
+                    "Выбрать…",
+                    ButtonKind::Secondary,
+                    Some("file-text"),
+                    true,
+                )
+                .clicked()
                     && let Some(path) = rfd::FileDialog::new()
                         .add_filter("PDF", &["pdf"])
                         .pick_file()
@@ -6383,12 +6587,16 @@ impl DctoolsApp {
         });
 
         ui.add_space(8.0);
-        if style_button(
+        if style_button_with_icon(
             ui,
             &palette,
             "Распознать и сохранить CSV",
             ButtonKind::Primary,
-        ) {
+            Some("file-spreadsheet"),
+            true,
+        )
+        .clicked()
+        {
             self.convert_pdf();
         }
     }
@@ -6400,14 +6608,31 @@ impl DctoolsApp {
         ui.add_space(6.0);
 
         ui.horizontal(|ui| {
-            if style_button(ui, &palette, "Добавить PDF…", ButtonKind::Primary)
+            if style_button_with_icon(
+                ui,
+                &palette,
+                "Добавить PDF…",
+                ButtonKind::Primary,
+                Some("files"),
+                true,
+            )
+            .clicked()
                 && let Some(paths) = rfd::FileDialog::new()
                     .add_filter("PDF", &["pdf"])
                     .pick_files()
             {
                 self.merge.files.extend(paths);
             }
-            if style_button(ui, &palette, "Очистить список", ButtonKind::Secondary) {
+            if style_button_with_icon(
+                ui,
+                &palette,
+                "Очистить список",
+                ButtonKind::Secondary,
+                Some("trash"),
+                true,
+            )
+            .clicked()
+            {
                 self.merge.files.clear();
             }
         });
@@ -6508,6 +6733,7 @@ impl DctoolsApp {
                 "Объединить PDF",
                 ButtonKind::Primary,
                 Some("files"),
+                true,
             )
             .clicked()
             {
@@ -6558,7 +6784,16 @@ impl DctoolsApp {
                                 }
                             }
                         });
-                    if style_button(ui, &palette, "Обновить", ButtonKind::Secondary) {
+                    if style_button_with_icon(
+                        ui,
+                        &palette,
+                        "Обновить",
+                        ButtonKind::Secondary,
+                        Some("refresh-cw"),
+                        true,
+                    )
+                    .clicked()
+                    {
                         self.scanner.ports = dctools_scan::available_ports()
                             .into_iter()
                             .map(|port| port.port_name)
@@ -6584,11 +6819,29 @@ impl DctoolsApp {
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             let connected = self.scanner.scanner.is_some();
-            if !connected && style_button(ui, &palette, "Подключить", ButtonKind::Primary)
+            if !connected
+                && style_button_with_icon(
+                    ui,
+                    &palette,
+                    "Подключить",
+                    ButtonKind::Primary,
+                    Some("zap"),
+                    true,
+                )
+                .clicked()
             {
                 self.scanner_connect();
             }
-            if connected && style_button(ui, &palette, "Отключить", ButtonKind::Secondary)
+            if connected
+                && style_button_with_icon(
+                    ui,
+                    &palette,
+                    "Отключить",
+                    ButtonKind::Secondary,
+                    Some("power"),
+                    true,
+                )
+                .clicked()
             {
                 self.scanner_disconnect();
             }
@@ -6605,7 +6858,15 @@ impl DctoolsApp {
 
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            if style_button(ui, &palette, "Сохранить CSV…", ButtonKind::Primary)
+            if style_button_with_icon(
+                ui,
+                &palette,
+                "Сохранить CSV…",
+                ButtonKind::Primary,
+                Some("file-spreadsheet"),
+                true,
+            )
+            .clicked()
                 && let Some(path) = rfd::FileDialog::new()
                     .set_file_name("коды.csv")
                     .add_filter("CSV", &["csv"])
@@ -6619,10 +6880,27 @@ impl DctoolsApp {
                     Err(err) => self.set_status(format!("Ошибка записи CSV: {err}"), true),
                 }
             }
-            if style_button(ui, &palette, "Очистить", ButtonKind::Secondary) {
+            if style_button_with_icon(
+                ui,
+                &palette,
+                "Очистить",
+                ButtonKind::Secondary,
+                Some("trash"),
+                true,
+            )
+            .clicked()
+            {
                 self.scanner.codes.clear();
             }
-            if style_button(ui, &palette, "Журнал диагностики…", ButtonKind::Secondary)
+            if style_button_with_icon(
+                ui,
+                &palette,
+                "Журнал диагностики…",
+                ButtonKind::Secondary,
+                Some("scroll-text"),
+                true,
+            )
+            .clicked()
             {
                 self.scanner_diag_text = Some(dctools_scan::collect_diagnostic());
                 self.show_scanner_diag = true;
@@ -6636,7 +6914,15 @@ impl DctoolsApp {
         ui.add_space(6.0);
         let log_path = log_file_path();
         ui.horizontal_wrapped(|ui| {
-            if style_button(ui, &palette, "Открыть файл журнала", ButtonKind::Secondary)
+            if style_button_with_icon(
+                ui,
+                &palette,
+                "Открыть файл журнала",
+                ButtonKind::Secondary,
+                Some("scroll-text"),
+                true,
+            )
+            .clicked()
             {
                 match open_file_with_default_app(&log_path) {
                     Ok(()) => self.set_status(format!("Открываю {}", log_path.display()), false),
@@ -6693,7 +6979,15 @@ impl DctoolsApp {
                     .unwrap_or_else(|| "файл не выбран".to_string());
                 let field_w = (ui.available_width() - 112.0).max(80.0);
                 path_frame(ui, &palette, &text, field_w);
-                if style_button(ui, &palette, "Выбрать…", ButtonKind::Secondary)
+                if style_button_with_icon(
+                    ui,
+                    &palette,
+                    "Выбрать…",
+                    ButtonKind::Secondary,
+                    Some("file-text"),
+                    true,
+                )
+                .clicked()
                     && let Some(path) = rfd::FileDialog::new()
                         .add_filter("Входной файл", &[self.converter.pair.input_extension()])
                         .pick_file()
@@ -6732,6 +7026,7 @@ impl DctoolsApp {
             "Конвертировать",
             ButtonKind::Primary,
             Some("arrow-left-right"),
+            true,
         )
         .clicked()
         {
@@ -6827,6 +7122,7 @@ fn choose_source_buttons(ui: &mut egui::Ui, pick: &mut u8, palette: &theme::Pale
         "Выбрать файлы",
         ButtonKind::Secondary,
         Some("file-text"),
+        true,
     )
     .on_hover_text("CSV/TXT, PDF или изображения (PNG/JPG/BMP/WebP)")
     .clicked();
@@ -6840,6 +7136,7 @@ fn choose_source_buttons(ui: &mut egui::Ui, pick: &mut u8, palette: &theme::Pale
         "Выбрать папку",
         ButtonKind::Secondary,
         Some("folder"),
+        true,
     )
     .on_hover_text("Папка целиком: все CSV/TXT/PDF и изображения рекурсивно")
     .clicked();
@@ -8968,35 +9265,19 @@ fn compact_action_button(
     primary: bool,
     icon: Option<&str>,
 ) -> egui::Response {
-    let (height, fill, stroke, text_color, size) = if primary {
-        (
-            30.0,
-            palette.accent,
-            palette.accent,
-            egui::Color32::WHITE,
-            11.5,
-        )
-    } else {
-        (25.0, palette.card_alt, palette.border, palette.text, 10.5)
-    };
-    let rich = egui::RichText::new(label)
-        .size(size)
-        .strong()
-        .color(text_color);
-    let mut button = if let Some(icon_name) = icon
-        && let Some(image) = theme::icon(icon_name, text_color, 13.0)
-    {
-        egui::Button::image_and_text(image, rich)
-    } else {
-        egui::Button::new(rich)
-    };
-    button = button
-        .fill(fill)
-        .stroke(egui::Stroke::new(1.0_f32, stroke))
-        .min_size(egui::vec2(width, height))
-        .corner_radius(egui::CornerRadius::same(5));
-    ui.add(button)
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
+    let height = if primary { 30.0 } else { 25.0 };
+    crate::progress::centered_button(
+        ui,
+        palette,
+        label,
+        crate::progress::CenteredButtonDims {
+            width,
+            height,
+            primary,
+        },
+        icon,
+        true,
+    )
 }
 
 /// Строка «подпись — шрифт и жирность» в карточке оформления.
@@ -9018,6 +9299,44 @@ fn compact_style_row(
     });
 }
 
+/// Округлого окна: рендерим закруглённую маску через Win32 API.
+#[cfg(windows)]
+fn apply_rounded_window(ctx: &egui::Context, hwnd: *mut std::ffi::c_void, radius: i32) {
+    use windows_sys::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
+
+    let inner = ctx.input(|i| i.viewport().inner_rect);
+    let Some(inner) = inner else { return };
+    let (w, h) = (inner.width() as i32, inner.height() as i32);
+    if w <= 0 || h <= 0 {
+        return;
+    }
+    unsafe {
+        let region = CreateRoundRectRgn(0, 0, w, h, radius * 2, radius * 2);
+        if region != 0 {
+            let _ = SetWindowRgn(hwnd as _, region, 1);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn apply_rounded_window(_ctx: &egui::Context, _hwnd: *mut std::ffi::c_void, _radius: i32) {}
+
+/// Получаем нативный HWND окна.
+#[cfg(windows)]
+fn window_hwnd(cc: &eframe::CreationContext<'_>) -> Option<*mut std::ffi::c_void> {
+    use raw_window_handle::HasWindowHandle;
+    let handle = cc.window_handle().ok()?;
+    let raw = handle.as_raw();
+    match raw {
+        raw_window_handle::RawWindowHandle::Win32(h) => Some(h.hwnd.get() as *mut std::ffi::c_void),
+        _ => None,
+    }
+}
+
+#[cfg(not(windows))]
+fn window_hwnd(_cc: &eframe::CreationContext<'_>) -> Option<*mut std::ffi::c_void> {
+    None
+}
 #[cfg(test)]
 mod tests {
     use super::*;

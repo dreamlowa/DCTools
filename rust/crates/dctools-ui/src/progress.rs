@@ -219,6 +219,96 @@ fn apply_button_state(
     widget.fg_stroke = egui::Stroke::new(1.0_f32, text);
 }
 
+/// Размеры центрированной кнопки.
+#[derive(Clone, Copy)]
+pub struct CenteredButtonDims {
+    pub width: f32,
+    pub height: f32,
+    pub primary: bool,
+}
+
+/// Кнопка с центрированным текстом и иконкой — жирный Segoe UI.
+/// Возвращает Response (щелкнутый).
+pub fn centered_button(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    label: &str,
+    dims: CenteredButtonDims,
+    icon: Option<&str>,
+    enabled: bool,
+) -> egui::Response {
+    let (width, height, primary) = (dims.width, dims.height, dims.primary);
+    let (fill, fill_hover, stroke, text_color) = if primary {
+        (
+            palette.accent,
+            palette.accent.linear_multiply(1.12),
+            palette.accent,
+            egui::Color32::WHITE,
+        )
+    } else {
+        (
+            palette.card_alt,
+            palette.card_alt.linear_multiply(1.12),
+            palette.border,
+            palette.text,
+        )
+    };
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
+    let hovered = response.hovered() && enabled;
+    let pressed = response.is_pointer_button_down_on() && enabled;
+    let bg = if enabled {
+        if pressed {
+            fill.linear_multiply(0.85)
+        } else if hovered {
+            fill_hover
+        } else {
+            fill
+        }
+    } else {
+        fill.linear_multiply(0.65)
+    };
+    ui.painter().rect_filled(rect, 5.0, bg);
+    ui.painter().rect_stroke(
+        rect,
+        5.0,
+        egui::Stroke::new(1.0_f32, stroke),
+        egui::StrokeKind::Inside,
+    );
+    let actual_text = if enabled {
+        text_color
+    } else {
+        text_color.linear_multiply(0.62)
+    };
+    let icon_size = 13.0_f32;
+    let button_size = if primary { 11.5_f32 } else { 10.5_f32 };
+
+    ui.allocate_new_ui(
+        egui::UiBuilder::new()
+            .max_rect(rect)
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        |ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            if let Some(icon_name) = icon
+                && let Some(image) = crate::theme::icon(icon_name, actual_text, icon_size)
+            {
+                ui.add(image);
+            }
+            ui.add(egui::Label::new(
+                egui::RichText::new(label)
+                    .size(button_size)
+                    .family(egui::FontFamily::Name("segoe-bold".into()))
+                    .color(actual_text),
+            ));
+        },
+    );
+
+    if enabled {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        response
+    }
+}
+
 /// Кнопка единого стиля для модалок и разделов.
 pub fn style_button_response(
     ui: &mut egui::Ui,
@@ -285,58 +375,29 @@ pub fn style_button(ui: &mut egui::Ui, palette: &Palette, label: &str, kind: But
 /// Единое поле-выбор с иконкой внутри общей рамки: иконка слева, выпадающий
 /// список справа. Итоговая ширина поля равна `width`.
 /// Кнопка единого стиля с иконкой слева от подписи (жирная, по центру).
+/// `enabled=false` делает кнопку затемнённой и некликабельной.
 pub fn style_button_with_icon(
     ui: &mut egui::Ui,
     palette: &Palette,
     label: &str,
     kind: ButtonKind,
     icon: Option<&str>,
+    enabled: bool,
 ) -> egui::Response {
-    let colors = button_colors(palette, kind);
-    ui.scope(|ui| {
-        let visuals = ui.visuals_mut();
-        apply_button_state(
-            &mut visuals.widgets.inactive,
-            colors.fill,
-            colors.stroke,
-            colors.text,
-        );
-        apply_button_state(
-            &mut visuals.widgets.hovered,
-            colors.fill_hover,
-            colors.stroke_hover,
-            colors.text_hover,
-        );
-        apply_button_state(
-            &mut visuals.widgets.active,
-            colors.fill_active,
-            colors.stroke_active,
-            colors.text_active,
-        );
-        apply_button_state(
-            &mut visuals.widgets.open,
-            colors.fill_active,
-            colors.stroke_active,
-            colors.text_active,
-        );
-        let height = CONTROLS_HEIGHT;
-        let rich_label = egui::RichText::new(label)
-            .size(12.0)
-            .strong()
-            .color(egui::Color32::PLACEHOLDER);
-        let mut button = if let Some(icon_name) = icon
-            && let Some(image) = crate::theme::icon(icon_name, colors.text, 13.0)
-        {
-            egui::Button::image_and_text(image, rich_label)
-        } else {
-            egui::Button::new(rich_label)
-        };
-        button = button
-            .min_size(egui::vec2(0.0, height))
-            .corner_radius(egui::CornerRadius::same(5));
-        ui.add_enabled(true, button)
-    })
-    .inner
+    let primary = matches!(kind, ButtonKind::Primary);
+    let button_width = ui.available_width();
+    centered_button(
+        ui,
+        palette,
+        label,
+        CenteredButtonDims {
+            width: button_width,
+            height: CONTROLS_HEIGHT,
+            primary,
+        },
+        icon,
+        enabled,
+    )
 }
 
 pub fn icon_combo<R>(

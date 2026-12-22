@@ -267,6 +267,17 @@ fn install_fonts(ctx: &egui::Context) {
                 .insert(0, "segoe".to_owned());
         }
     }
+    if let Ok(bytes) = std::fs::read(r"C:\Windows\Fonts\segoeuib.ttf") {
+        fonts.font_data.insert(
+            "segoe-bold".to_owned(),
+            egui::FontData::from_owned(bytes).into(),
+        );
+        fonts
+            .families
+            .entry(egui::FontFamily::Name("segoe-bold".into()))
+            .or_default()
+            .push("segoe-bold".to_owned());
+    }
     ctx.set_fonts(fonts);
 }
 
@@ -315,6 +326,7 @@ fn svg_source(name: &str) -> Option<&'static str> {
         "save" => include_str!("../../../../ui/assets/lucide/save.svg"),
         "scan-line" => include_str!("../../../../ui/assets/lucide/scan-line.svg"),
         "scroll-text" => include_str!("../../../../ui/assets/lucide/scroll-text.svg"),
+        "square" => include_str!("../../../../ui/assets/lucide/square.svg"),
         "panel-left" => include_str!("../../../../ui/assets/lucide/panel-left.svg"),
         "settings" => include_str!("../../../../ui/assets/lucide/settings.svg"),
         "sparkles" => include_str!("../../../../ui/assets/lucide/sparkles.svg"),

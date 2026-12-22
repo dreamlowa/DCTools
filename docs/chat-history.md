@@ -1013,3 +1013,76 @@ eye, 4 строки этикетки — на месте. `cargo fmt`, `cargo cl
 - `cargo fmt`, `cargo clippy --all-targets -- -D warnings`,
   `cargo test -p dctools-ui` (59 passed) — зелёные; `pack.ps1`, установка exe
   выполнены. Коммит/пуш не делались.
+
+
+## 2026-12-22 — Единый стиль кнопок на всех экранах
+
+Все экраны (Этикетки, Single, Quick, PDF→CSV, Объединение PDF, Сканер,
+Конвертер, Журнал) доведены до единого ряда: жирный текст + иконка слева.
+
+Сигнатура style_button_with_icon теперь: (ui, palette, label, kind, icon, enabled).
+Иконки:
+- Merge: Добавить PDF… — files, Очистить список — trash,
+  Объединить PDF — files, Открыть объединённый PDF — folder-open.
+- PDF→CSV: Выбрать… — file-text, Распознать и сохранить CSV — file-spreadsheet.
+- Converter: Выбрать… — file-text (Конвертировать — arrow-left-right).
+- Scanner: Обновить — refresh-cw, Подключить — zap, Отключить — power,
+  Сохранить CSV… — file-spreadsheet, Очистить — trash,
+  Журнал диагностики… — scroll-text.
+- Journal: Открыть файл журнала — scroll-text.
+
+Совместимость сохранена: style_button / style_button_response — не трогались,
+добавлена только style_button_with_icon (уже используется в 9 местах).
+`cargo fmt`, `cargo clippy --all-targets -- -D warnings`,
+`cargo test -p dctools-ui` (59 passed) — зелёные; EXE пересобран и установлен.
+Визуально проверен экран «Этикетки» (иконки + жирность у всех кнопок).
+Коммит/пуш не делались.
+
+
+## 2026-12-22 — Собственная шапка окна вместо системной
+
+- `main.rs`: `with_decorations(false)` — убрать системную шапку и рамку.
+- `app.rs`: новый метод `render_title_bar()`, рисуемый как top panel
+  (36 px высотой) поверх всех панелей: drag-зона слева (логотип + название +
+  версия), справа три кнопки с явными rect — свернуть (минус), развернуть/
+  восстановить (иконка square, цвет/hover), закрыть (иконка x, hover
+  подсвечивается danger-rgba). Клик шлёт `ViewportCommand::Minimized(true)` /
+  `Maximized(bool)` / `Close`; drag вызывает `ViewportCommand::StartDrag`.
+- `theme.rs`: добавлена иконка `square` (есть в lucide, но не в таблице
+  svg_source).
+- Сборка/установка, `cargo clippy --all-targets -- -D warnings`,
+  `cargo test -p dctools-ui` (59 passed) — зелёные; скриншот: шапка с
+  тремя кнопками, системной рамки нет.
+
+
+## 2026-12-22 — Округление окна + шапка как в макете
+
+- main.rs: with_decorations(false) — убрать системную рамку и шапку.
+- app.rs: window_hwnd + apply_rounded_window — округление окна через Win32
+  (SetWindowRgn + CreateRoundRectRgn, radius=10) в шаге `new()`.
+  Зависимость windows-sys (feature Win32_Foundation/Graphics_Gdi/WindowsAndMessaging)
+  + raw-window-handle добавлены в dctools-ui.
+- render_title_bar: 30px высота, градиентная полоса сверху #161b25 → низ #12161f,
+  логотип 16px + «DC Tools <версия>» 11.5px (серый nav_color #a8b3c7),
+  кнопки 38×30 (свернуть/развернуть/закрыть), фон без hover-подсветки у
+  drag-зоны (hover-подсветка только у трёх кнопок), разделитель 1px снизу.
+- Визуально проверено в exe: углы скруглены, системной шапки нет, шапку/разделитель
+  читаются, три кнопки видны.
+
+## 2026-12-22 — Центрированные кнопки с жирным шрифтом и иконкой по центру
+
+- theme.rs: install_fonts загружает C:\Windows\Fonts\segoeuib.ttf под family
+  Name("segoe-bold") — жирный Segoe UI для текста кнопок (обычный segoe —
+  Proportional/Monospace, как раньше).
+- progress.rs: новый helper centered_button + CenteredButtonDims { width, height,
+  primary }: рисует фон round_rect (radius 5), обводку (primary — акцент),
+  затем nested ui с left_to_right(Center), item_spacing 6px, иконка 13px + Label
+  с FontId Name("segoe-bold") 11.5px (primary) / 10.5px (secondary), цвет по
+  enabled-флагу. Кликвабельный response; disabled — затемнён (x0.65) и не
+  интерактивен. style_button_with_icon теперь делегирует в centered_button.
+- app.rs: compact_action_button теперь делегирует в centered_button (раньше
+  egui::Button рисовала иконку слева + текст left-aligned).
+- Визуально проверено: иконка + текст по центру, жирный шрифт, все кнопки блока
+  «Действия» и прежние CTA — единый вид.
+- cargo fmt, clippy -D warnings, cargo test -p dctools-ui (59 passed) — зелёные;
+  EXE пересобран и установлен.
