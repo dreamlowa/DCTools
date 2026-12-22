@@ -62,7 +62,12 @@ pub fn generate_codes_pdf(
     let (font, _) =
         crate::fonts::load_pair(&doc).map_err(|err| LabelsPdfError::Save(err.to_string()))?;
 
-    let temp = std::env::temp_dir().join(format!("dctools-labels-pdf-{}", std::process::id()));
+    static TEMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let temp = std::env::temp_dir().join(format!(
+        "dctools-labels-pdf-{}-{}",
+        std::process::id(),
+        TEMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
     std::fs::create_dir_all(&temp).map_err(|err| LabelsPdfError::Save(err.to_string()))?;
 
     let area_w = A4_W_MM - 2.0 * PAGE_MARGIN_MM;
