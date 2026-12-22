@@ -59,7 +59,12 @@ pub fn generate_codes_pdf(
         .add_builtin_font(BuiltinFont::Helvetica)
         .map_err(|err| LabelsPdfError::Save(err.to_string()))?;
 
-    let temp = std::env::temp_dir().join(format!("dctools-labels-pdf-{}", std::process::id()));
+    static TEMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let temp = std::env::temp_dir().join(format!(
+        "dctools-labels-pdf-{}-{}",
+        std::process::id(),
+        TEMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
     std::fs::create_dir_all(&temp).map_err(|err| LabelsPdfError::Save(err.to_string()))?;
 
     let result = (|| {
