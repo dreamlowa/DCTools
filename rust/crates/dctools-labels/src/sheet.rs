@@ -166,7 +166,12 @@ pub fn generate_sheet_pdf(
     let (font, font_bold) =
         crate::fonts::load_pair(&doc).map_err(|err| SheetError::Save(err.to_string()))?;
 
-    let temp = std::env::temp_dir().join(format!("dctools-sheet-{}", std::process::id()));
+    static TEMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let temp = std::env::temp_dir().join(format!(
+        "dctools-sheet-{}-{}",
+        std::process::id(),
+        TEMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
     std::fs::create_dir_all(&temp).map_err(|err| SheetError::Save(err.to_string()))?;
 
     // Тихая зона уже входит в SVG DataMatrix, поэтому внешние поля не добавляем.
