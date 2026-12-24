@@ -181,7 +181,7 @@ def poll_once(token: str, owner: str, state_path: Path, ack: bool) -> int:
                     log(f"ошибка доставки в MultiTool: {exc}")
                 log(
                     "доставлено в MultiTool" if delivered
-                    else "окно MultiTool не найдено — задание ждёт в inbox"
+                    else "доставка в MultiTool не подтверждена — задание ждёт в inbox"
                 )
     if new_marker and new_marker != marker:
         state["marker"] = new_marker

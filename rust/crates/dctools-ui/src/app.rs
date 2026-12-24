@@ -6683,6 +6683,117 @@ fn label_preview_dm_rect(inner: egui::Rect, code_pos: CodePos) -> (egui::Rect, f
     )
 }
 
+type SmallPreviewLine = (String, bool, f32);
+type SmallPreviewLines = (
+    Vec<SmallPreviewLine>,
+    Vec<SmallPreviewLine>,
+    Vec<SmallPreviewLine>,
+);
+
+struct SmallPreviewPaint<'a> {
+    layout: &'a dctools_labels::SmallSquareLayout,
+    top: &'a [SmallPreviewLine],
+    right: &'a [SmallPreviewLine],
+    bottom: &'a [SmallPreviewLine],
+}
+
+fn small_preview_lines(data: &PreviewData) -> SmallPreviewLines {
+    let mut top = Vec::new();
+    let heading = data.heading.trim();
+    if !heading.is_empty() {
+        top.push((heading.to_string(), true, data.font_heading));
+    }
+    let price = data.price.trim();
+    if !price.is_empty() {
+        top.push((format!("Цена/EAN: {price}"), false, data.font_price));
+    }
+    let batch = data.batch.trim();
+    if !batch.is_empty() {
+        top.push((format!("Партия: {batch}"), data.bold_batch, data.font_batch));
+    }
+
+    let mut right = Vec::new();
+    let date = data.date.trim();
+    if !date.is_empty() {
+        right.push((format!("Дата изг.: {date}"), data.bold_date, data.font_date));
+    }
+    let expiry = data.expiry.trim();
+    if !expiry.is_empty() {
+        right.push((
+            format!("Годен до: {expiry}"),
+            data.bold_expiry,
+            data.font_expiry,
+        ));
+    }
+
+    let mut bottom = Vec::new();
+    if data.show_code
+        && let Some(code) = data.code.as_deref()
+    {
+        let identification = code_identification(code).replace('\u{1d}', "");
+        if !identification.trim().is_empty() {
+            bottom.push((identification, data.bold_code, data.font_code));
+        }
+    }
+    (top, right, bottom)
+}
+
+fn paint_small_preview_text(
+    ui: &egui::Ui,
+    inner: egui::Rect,
+    px_per_mm: f32,
+    paint: &SmallPreviewPaint<'_>,
+    ink: egui::Color32,
+) {
+    let painter = ui.painter();
+    let paint_horizontal =
+        |lines: &[SmallPreviewLine], placements: &[dctools_labels::SmallTextPlacement]| {
+            for ((text, bold, _), place) in lines.iter().zip(placements) {
+                let font_px = (place.font_pt * 0.3528 * px_per_mm).max(1.0);
+                let font = egui::FontId::proportional(font_px);
+                let color = if *bold { ink } else { ink.gamma_multiply(0.9) };
+                let galley = painter.layout(text.clone(), font, color, f32::INFINITY);
+                let center_x = inner.left() + (place.x_mm + place.width_mm / 2.0) * px_per_mm;
+                let x = center_x - galley.size().x / 2.0;
+                let y = inner.top() + place.y_mm * px_per_mm;
+                painter.galley(egui::pos2(x, y), galley.clone(), color);
+                if *bold {
+                    painter.galley(egui::pos2(x + 0.6, y), galley, color);
+                }
+            }
+        };
+    paint_horizontal(paint.top, &paint.layout.top);
+    paint_horizontal(paint.bottom, &paint.layout.bottom);
+
+    for ((text, bold, _), place) in paint.right.iter().zip(&paint.layout.right) {
+        let font_px = (place.font_pt * 0.3528 * px_per_mm).max(1.0);
+        let font = egui::FontId::proportional(font_px);
+        let color = if *bold { ink } else { ink.gamma_multiply(0.9) };
+        let galley = painter.layout(text.clone(), font, color, f32::INFINITY);
+        let target_left = inner.left() + place.x_mm * px_per_mm;
+        let target_top = inner.top() + place.y_mm * px_per_mm;
+        let target_w = place.width_mm * px_per_mm;
+        let target_h = place.height_mm * px_per_mm;
+        let gw = galley.size().x;
+        let gh = galley.size().y;
+        let pos = egui::pos2(
+            target_left + (target_w - gh) / 2.0,
+            target_top + (target_h + gw) / 2.0,
+        );
+        let angle = -std::f32::consts::FRAC_PI_2;
+        painter.add(egui::Shape::Text(
+            egui::epaint::TextShape::new(pos, galley.clone(), color).with_angle(angle),
+        ));
+        if *bold {
+            // В egui нет жирного начертания — дублируем с маленьким сдвигом.
+            painter.add(egui::Shape::Text(
+                egui::epaint::TextShape::new(pos + egui::vec2(0.6, 0.0), galley, color)
+                    .with_angle(angle),
+            ));
+        }
+    }
+}
+
 fn label_preview(
     ui: &mut egui::Ui,
     palette: &theme::Palette,
@@ -6760,7 +6871,42 @@ fn label_preview(
     };
     let side = matches!(code_pos, CodePos::Left | CodePos::Right);
     let gap = 6.0 * 0.3528 * px_per_mm;
-    let (dm_rect, dm_size) = label_preview_dm_rect(inner, code_pos);
+    let small_data = if dctools_labels::is_small_square_label(w_mm, h_mm) {
+        let (top, right, bottom) = small_preview_lines(data);
+        if top.is_empty() && right.is_empty() && bottom.is_empty() {
+            None
+        } else {
+            let top_specs: Vec<dctools_labels::SmallLineSpec> = top
+                .iter()
+                .map(|(text, _, pt)| dctools_labels::SmallLineSpec::for_text(text, *pt))
+                .collect();
+            let right_specs: Vec<dctools_labels::SmallLineSpec> = right
+                .iter()
+                .map(|(text, _, pt)| dctools_labels::SmallLineSpec::for_text(text, *pt))
+                .collect();
+            let bottom_specs: Vec<dctools_labels::SmallLineSpec> = bottom
+                .iter()
+                .map(|(text, _, pt)| dctools_labels::SmallLineSpec::for_text(text, *pt))
+                .collect();
+            dctools_labels::small_square_layout(w_mm, h_mm, &top_specs, &right_specs, &bottom_specs)
+                .map(|layout| (layout, top, right, bottom))
+        }
+    } else {
+        None
+    };
+    let (dm_rect, dm_size) = if let Some((layout, _, _, _)) = &small_data {
+        let dm_size = layout.dm_size_mm * px_per_mm;
+        let dm_rect = egui::Rect::from_min_size(
+            egui::pos2(
+                inner.left() + layout.dm_x_mm * px_per_mm,
+                inner.top() + layout.dm_y_mm * px_per_mm,
+            ),
+            egui::vec2(dm_size, dm_size),
+        );
+        (dm_rect, dm_size)
+    } else {
+        label_preview_dm_rect(inner, code_pos)
+    };
     let cell = dm_size / 8.0;
     if let Some(texture) = dm {
         ui.painter().image(
@@ -6795,6 +6941,16 @@ fn label_preview(
         }
     }
 
+    if let Some((layout, top, right, bottom)) = &small_data {
+        let paint = SmallPreviewPaint {
+            layout,
+            top,
+            right,
+            bottom,
+        };
+        paint_small_preview_text(ui, inner, px_per_mm, &paint, ink);
+        return;
+    }
     // Текстовый столбец: по центру — вся ширина, сбоку — рядом с DM.
     let (text_x, text_w) = match code_pos {
         CodePos::Center => (inner.left(), inner.width()),

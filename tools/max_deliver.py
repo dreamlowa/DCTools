@@ -12,9 +12,14 @@ from __future__ import annotations
 
 import ctypes
 import ctypes.wintypes as wt
+import json
 import os
+import sqlite3
+import subprocess
 import sys
 import time
+import urllib.parse
+from pathlib import Path
 
 user32 = ctypes.windll.user32
 kernel32 = ctypes.windll.kernel32
@@ -23,6 +28,24 @@ CF_UNICODETEXT = 13
 GMEM_MOVEABLE = 0x0002
 SW_RESTORE = 9
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+
+
+def _enable_dpi_awareness() -> None:
+    """Без DPI-осведомлённости GetWindowRect/SetCursorPos работают в
+    виртуальных координатах (при масштабе 125% окно 1662×1040 выглядит как
+    1330×832), и клик в 93% высоты промахивается мимо поля ввода."""
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)
+        return
+    except Exception:
+        pass
+    try:
+        user32.SetProcessDPIAware()
+    except Exception:
+        pass
+
+
+_enable_dpi_awareness()
 
 kernel32.GlobalAlloc.restype = wt.HGLOBAL
 kernel32.GlobalAlloc.argtypes = [wt.UINT, ctypes.c_size_t]
@@ -47,6 +70,44 @@ user32.GetWindowRect.argtypes = [wt.HWND, ctypes.c_void_p]
 user32.IsWindowVisible.argtypes = [wt.HWND]
 user32.GetClassNameW.argtypes = [wt.HWND, wt.LPWSTR, ctypes.c_int]
 user32.EnumWindows.argtypes = [ctypes.c_void_p, wt.LPARAM]
+user32.SendInput.argtypes = [wt.UINT, ctypes.c_void_p, ctypes.c_int]
+user32.SendInput.restype = wt.UINT
+
+INPUT_KEYBOARD = 1
+KEYEVENTF_KEYUP = 0x0002
+KEYEVENTF_UNICODE = 0x0004
+VK_RETURN = 0x0D
+ULONG_PTR = ctypes.c_size_t
+
+
+class KEYBDINPUT(ctypes.Structure):
+    _fields_ = [
+        ("wVk", wt.WORD),
+        ("wScan", wt.WORD),
+        ("dwFlags", wt.DWORD),
+        ("time", wt.DWORD),
+        ("dwExtraInfo", ULONG_PTR),
+    ]
+
+
+class MOUSEINPUT(ctypes.Structure):
+    _fields_ = [
+        ("dx", wt.LONG),
+        ("dy", wt.LONG),
+        ("mouseData", wt.DWORD),
+        ("dwFlags", wt.DWORD),
+        ("time", wt.DWORD),
+        ("dwExtraInfo", ULONG_PTR),
+    ]
+
+
+class INPUT_UNION(ctypes.Union):
+    _fields_ = [("ki", KEYBDINPUT), ("mi", MOUSEINPUT)]
+
+
+class INPUT(ctypes.Structure):
+    _anonymous_ = ("u",)
+    _fields_ = [("type", wt.DWORD), ("u", INPUT_UNION)]
 
 
 class RECT(ctypes.Structure):
@@ -58,7 +119,7 @@ class RECT(ctypes.Structure):
     ]
 
 
-def _process_image_name(pid: int) -> str:
+def _process_image_path(pid: int) -> str:
     handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
     if not handle:
         return ""
@@ -66,10 +127,14 @@ def _process_image_name(pid: int) -> str:
         buffer = ctypes.create_unicode_buffer(1024)
         size = wt.DWORD(len(buffer))
         if kernel32.QueryFullProcessImageNameW(handle, 0, buffer, ctypes.byref(size)):
-            return os.path.basename(buffer.value)
+            return buffer.value
     finally:
         kernel32.CloseHandle(handle)
     return ""
+
+
+def _process_image_name(pid: int) -> str:
+    return os.path.basename(_process_image_path(pid))
 
 
 def find_window() -> int:
@@ -182,36 +247,231 @@ def _key_up(vk: int) -> None:
     user32.keybd_event(vk, 0, 2, 0)
 
 
-def paste_and_send() -> None:
-    """Ctrl+V, затем Enter."""
-    _key_down(0x11)  # Ctrl
-    time.sleep(0.05)
-    _key_down(0x56)  # V
-    time.sleep(0.05)
-    _key_up(0x56)
-    _key_up(0x11)
-    time.sleep(0.4)
-    _key_down(0x0D)  # Enter
-    time.sleep(0.05)
-    _key_up(0x0D)
+def _send_inputs(inputs: list[INPUT]) -> None:
+    if not inputs:
+        return
+    array = (INPUT * len(inputs))(*inputs)
+    sent = user32.SendInput(len(inputs), array, ctypes.sizeof(INPUT))
+    if sent != len(inputs):
+        raise OSError(f"SendInput отправил {sent} из {len(inputs)} событий")
+
+
+def _key_input(vk: int = 0, scan: int = 0, flags: int = 0) -> INPUT:
+    return INPUT(
+        type=INPUT_KEYBOARD,
+        u=INPUT_UNION(ki=KEYBDINPUT(vk, scan, flags, 0, 0)),
+    )
+
+
+def type_and_send(text: str) -> None:
+    """Набирает текст в поле ввода (без плашки вставки) и жмёт Enter."""
+    flat = text.replace("\r", " ").replace("\n", " ")
+    data = flat.encode("utf-16-le")
+    batch: list[INPUT] = []
+    for index in range(0, len(data), 2):
+        unit = int.from_bytes(data[index:index + 2], "little")
+        batch.append(_key_input(scan=unit, flags=KEYEVENTF_UNICODE))
+        batch.append(
+            _key_input(scan=unit, flags=KEYEVENTF_UNICODE | KEYEVENTF_KEYUP)
+        )
+        if len(batch) >= 80:
+            _send_inputs(batch)
+            batch.clear()
+            time.sleep(0.01)
+    _send_inputs(batch)
+    time.sleep(0.25)
+    scan = user32.MapVirtualKeyW(VK_RETURN, 0)
+    _send_inputs([_key_input(vk=VK_RETURN, scan=scan)])
+    _send_inputs([_key_input(vk=VK_RETURN, scan=scan, flags=KEYEVENTF_KEYUP)])
+
+
+def _target_session() -> tuple[str, str] | None:
+    """Находит основной чат проекта DMTools (независимо от открытого чата)."""
+    db = Path(os.path.expanduser("~")) / ".local/share/gigatool/opencode.db"
+    if not db.is_file():
+        return None
+    project_dir = Path(__file__).resolve().parents[1]
+    target_key = os.path.normcase(os.path.normpath(str(project_dir)))
+    try:
+        con = sqlite3.connect("file:" + str(db) + "?mode=ro", uri=True)
+        rows = con.execute(
+            "select id, directory from session "
+            "where parent_id is null and time_archived is null "
+            "order by time_updated desc"
+        )
+        for session_id, directory in rows:
+            if not directory:
+                continue
+            key = os.path.normcase(os.path.normpath(str(directory)))
+            if key == target_key:
+                con.close()
+                return str(session_id), str(directory)
+        con.close()
+    except Exception:
+        pass
+    return None
+
+
+def _main_window_pid(hwnd: int) -> int:
+    pid = wt.DWORD()
+    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    return int(pid.value)
+
+
+def _focus_window(hwnd: int) -> int:
+    user32.ShowWindow(hwnd, SW_RESTORE)
+    worker = user32.GetWindow(hwnd, 6)  # GW_ENABLEDPOPUP
+    target = int(worker) if worker else int(hwnd)
+    fg = user32.GetForegroundWindow()
+    if fg != target:
+        fg_tid = user32.GetWindowThreadProcessId(fg, None)
+        cur_tid = kernel32.GetCurrentThreadId()
+        target_tid = user32.GetWindowThreadProcessId(target, None)
+        user32.AttachThreadInput(cur_tid, fg_tid, True)
+        user32.AttachThreadInput(cur_tid, target_tid, True)
+        user32.BringWindowToTop(target)
+        user32.SetForegroundWindow(target)
+        user32.SetFocus(target)
+        user32.AttachThreadInput(cur_tid, target_tid, False)
+        user32.AttachThreadInput(cur_tid, fg_tid, False)
+    time.sleep(0.3)
+    return target if int(user32.GetForegroundWindow()) == target else hwnd
+
+
+def _deep_link_uri(directory: str, session_id: str) -> str:
+    query = urllib.parse.urlencode({"directory": directory, "session": session_id})
+    return f"multitool://open-session?{query}"
+
+
+def _open_chat_via_exe(exe: str, uri: str) -> bool:
+    try:
+        subprocess.Popen(
+            [exe, uri],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=getattr(subprocess, "DETACHED_PROCESS", 0),
+        )
+        return True
+    except Exception:
+        return False
+
+
+def _route_stamp(directory: str) -> tuple[str, int] | None:
+    """Возвращает (session_id, at) последнего открытого чата проекта из состояния UI."""
+    state = Path(os.environ.get("APPDATA", "")) / "ai.gigatool.desktop" / "opencode.global.dat"
+    if not state.is_file():
+        return None
+    try:
+        raw = json.loads(state.read_text("utf-8", errors="ignore"))
+        page = json.loads(raw.get("layout.page") or "{}")
+        sessions = page.get("lastProjectSession") or {}
+        target_key = os.path.normcase(os.path.normpath(directory))
+        for path, value in sessions.items():
+            key = os.path.normcase(os.path.normpath(str(path)))
+            if key == target_key and isinstance(value, dict):
+                return str(value.get("id") or ""), int(value.get("at") or 0)
+    except Exception:
+        return None
+    return None
+
+
+def ensure_target_chat(hwnd: int) -> tuple[int, bool]:
+    """Открывает нужный чат через deep-link MultiTool, чтобы активный чат не влиял.
+
+    `os.startfile`/Start-Process по протоколу на этом ПК не доводит ссылку до
+    уже запущенного MultiTool, поэтому передаём URI прямо в exe: Electron
+    получает его в argv, а `second-instance` пересылает в open-session.
+    """
+    target = _target_session()
+    if not target:
+        return hwnd, False
+    session_id, directory = target
+    before = _route_stamp(directory)
+    uri = _deep_link_uri(directory, session_id)
+    exe = _process_image_path(_main_window_pid(hwnd))
+    launched = bool(exe) and _open_chat_via_exe(exe, uri)
+    if not launched:
+        try:
+            os.startfile(uri)  # noqa: S606 - намеренный deep-link MultiTool
+            launched = True
+        except Exception:
+            return hwnd, False
+
+    deadline = time.monotonic() + 2.5
+    while time.monotonic() < deadline:
+        stamp = _route_stamp(directory)
+        if stamp is not None and stamp[0] == session_id and stamp != before:
+            break
+        time.sleep(0.2)
+    time.sleep(0.5)
+    current = find_window()
+    if current:
+        hwnd = current
+    hwnd = _focus_window(hwnd)
+    activate(hwnd)
+    return hwnd, True
+
+
+def _session_contains_text(session_id: str, needle: str) -> bool:
+    """Проверяет, что задание реально появилось в нужной сессии (не в чужом чате)."""
+    db = Path(os.path.expanduser("~")) / ".local/share/gigatool/opencode.db"
+    if not db.is_file():
+        return False
+    wanted = " ".join(needle.split())[:120].lower()
+    if not wanted:
+        return False
+    try:
+        con = sqlite3.connect("file:" + str(db) + "?mode=ro", uri=True)
+        rows = con.execute(
+            "select data from part where session_id = ? "
+            "order by time_created desc limit 120",
+            (session_id,),
+        )
+        for (raw,) in rows:
+            text = str(raw)
+            try:
+                obj = json.loads(text)
+                if isinstance(obj, dict) and str(obj.get("type")) == "text":
+                    text = str(obj.get("text") or "")
+            except Exception:
+                pass
+            if wanted in " ".join(text.split()).lower():
+                con.close()
+                return True
+        con.close()
+    except Exception:
+        pass
+    return False
 
 
 def deliver(text: str) -> bool:
-    """Вставляет текст задания в чат MultiTool и отправляет сообщение."""
+    """Открывает чат DMTools, набирает текст задания и проверяет доставку в БД."""
     text = (text or "").strip()
     if not text:
         return False
+    target = _target_session()
+    if not target:
+        return False
+    session_id, _directory = target
     hwnd = find_window()
     if not hwnd:
         return False
     if not activate(hwnd):
         return False
-    click_input(hwnd)
-    if not set_clipboard(text):
+    hwnd, switched = ensure_target_chat(hwnd)
+    if not switched:
         return False
-    time.sleep(0.15)
-    paste_and_send()
-    return True
+    if not activate(hwnd):
+        return False
+    click_input(hwnd)
+    time.sleep(0.2)
+    type_and_send(text)
+    deadline = time.monotonic() + 4.0
+    while time.monotonic() < deadline:
+        if _session_contains_text(session_id, text):
+            return True
+        time.sleep(0.3)
+    return False
 
 
 def main() -> int:

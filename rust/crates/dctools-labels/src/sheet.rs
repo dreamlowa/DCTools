@@ -8,7 +8,7 @@ use std::fs::File;
 use std::io::BufWriter;
 use std::path::Path;
 
-use dctools_core::{zint_data_for_label, zint_data_problem};
+use dctools_core::{code_identification, zint_data_for_label, zint_data_problem};
 use printpdf::*;
 use thiserror::Error;
 
@@ -134,6 +134,274 @@ impl Default for SheetOptions {
     }
 }
 
+/// Одна строка текста для компактной раскладки маленькой квадратной этикетки.
+#[derive(Debug, Clone, Copy)]
+pub struct SmallLineSpec {
+    pub chars: usize,
+    /// Желаемый кегль; 0 или меньше — авто.
+    pub requested_pt: f32,
+}
+
+impl SmallLineSpec {
+    #[must_use]
+    pub fn for_text(text: &str, requested_pt: f32) -> Self {
+        Self {
+            chars: text.chars().count(),
+            requested_pt,
+        }
+    }
+}
+
+/// Размещение строки на маленькой квадратной этикетке, мм от левого верхнего угла.
+///
+/// Для верхней/нижней строки `width_mm` — ширина текста, `height_mm` — высота
+/// строки; для правой вертикальной строки наоборот: `width_mm` — толщина
+/// (высота строки), `height_mm` — длина текста по вертикали.
+#[derive(Debug, Clone, Copy)]
+pub struct SmallTextPlacement {
+    pub font_pt: f32,
+    pub x_mm: f32,
+    pub y_mm: f32,
+    pub width_mm: f32,
+    pub height_mm: f32,
+}
+
+/// Адаптивная раскладка для этикеток 15×15 и 20×20: DataMatrix занимает
+/// максимум свободного места, партия — сверху, даты — справа вертикально.
+#[derive(Debug, Clone, Default)]
+pub struct SmallSquareLayout {
+    pub dm_x_mm: f32,
+    pub dm_y_mm: f32,
+    pub dm_size_mm: f32,
+    pub top: Vec<SmallTextPlacement>,
+    pub right: Vec<SmallTextPlacement>,
+    pub bottom: Vec<SmallTextPlacement>,
+}
+
+/// Применяется ли уплотнённая раскладка «DataMatrix + поля» к размеру.
+#[must_use]
+pub fn is_small_square_label(width_mm: f32, height_mm: f32) -> bool {
+    (width_mm - height_mm).abs() < 0.01 && (14.99..=20.01).contains(&width_mm)
+}
+
+/// Рассчитывает адаптивную раскладку для маленькой квадратной этикетки.
+///
+/// Размеры шрифтов и DataMatrix подбираются от меньшей стороны: поля 3%,
+/// зазор 2%, максимальный кегль 0.24 от стороны. Возвращает `None`, если
+/// размер не относится к 15×15/20×20 или все списки строк пусты.
+#[must_use]
+pub fn small_square_layout(
+    width_mm: f32,
+    height_mm: f32,
+    top: &[SmallLineSpec],
+    right: &[SmallLineSpec],
+    bottom: &[SmallLineSpec],
+) -> Option<SmallSquareLayout> {
+    if !is_small_square_label(width_mm, height_mm) {
+        return None;
+    }
+    if top.is_empty() && right.is_empty() && bottom.is_empty() {
+        return None;
+    }
+    let s = width_mm.min(height_mm);
+    let margin = s * 0.03;
+    let gap = s * 0.02;
+    let line_gap = s * 0.01;
+    let max_pt = s * 0.24;
+    let min_pt = 1.5;
+    // Чуть больше 0.5em: в Arial цифры/заглавные шире, и PDF не должен
+    // вылезать за границы, рассчитанные для превью.
+    let char_w = 0.195;
+    let line_h_factor = 0.3528 * 1.15;
+
+    let size_line = |spec: &SmallLineSpec, available_mm: f32| -> (f32, f32, f32) {
+        let requested = if spec.requested_pt <= 0.0 {
+            max_pt
+        } else {
+            spec.requested_pt.min(max_pt)
+        };
+        let len = spec.chars.max(1) as f32;
+        let fit = available_mm / (len * char_w);
+        let pt = requested.min(fit).max(min_pt);
+        (pt, len * pt * char_w, pt * line_h_factor)
+    };
+
+    let avail_top_width = (s - 2.0 * margin).max(1.0);
+    let top_sized: Vec<(f32, f32, f32)> = top
+        .iter()
+        .map(|spec| size_line(spec, avail_top_width))
+        .collect();
+    let bottom_sized: Vec<(f32, f32, f32)> = bottom
+        .iter()
+        .map(|spec| size_line(spec, avail_top_width))
+        .collect();
+
+    let stack_h = |items: &[(f32, f32, f32)]| -> f32 {
+        if items.is_empty() {
+            0.0
+        } else {
+            items.iter().map(|(_, _, h)| *h).sum::<f32>() + line_gap * (items.len() - 1) as f32
+        }
+    };
+    let top_h = stack_h(&top_sized);
+    let bottom_h = stack_h(&bottom_sized);
+    let top_gap = if top_sized.is_empty() { 0.0 } else { gap };
+    let bottom_gap = if bottom_sized.is_empty() { 0.0 } else { gap };
+
+    // Правая вертикальная колонка должна влезать в свободную высоту между
+    // верхней и нижней строками, иначе она наедет на нижний код в PDF.
+    let free_h = (s - 2.0 * margin - top_h - top_gap - bottom_h - bottom_gap).max(0.0);
+    let avail_right_len = free_h.max(1.0);
+    let right_sized: Vec<(f32, f32, f32)> = right
+        .iter()
+        .map(|spec| size_line(spec, avail_right_len))
+        .collect();
+    let right_w = stack_h(&right_sized);
+    let right_gap = if right_sized.is_empty() { 0.0 } else { gap };
+    let free_w = (s - 2.0 * margin - right_w - right_gap).max(0.0);
+    let dm_size = free_w.min(free_h).max(0.0);
+    let free_top = margin + top_h + top_gap;
+    let dm_x = margin + (free_w - dm_size) / 2.0;
+    let dm_y = free_top + (free_h - dm_size) / 2.0;
+    let center_x = dm_x + dm_size / 2.0;
+    let center_y = dm_y + dm_size / 2.0;
+
+    let mut top_placements = Vec::with_capacity(top_sized.len());
+    let mut y = margin;
+    for (pt, text_w, line_h) in top_sized {
+        let w = text_w.min(avail_top_width);
+        let x = (center_x - w / 2.0).clamp(margin, (s - margin - w).max(margin));
+        top_placements.push(SmallTextPlacement {
+            font_pt: pt,
+            x_mm: x,
+            y_mm: y,
+            width_mm: w,
+            height_mm: line_h,
+        });
+        y += line_h + line_gap;
+    }
+
+    let mut bottom_placements = Vec::with_capacity(bottom_sized.len());
+    let mut y = s - margin - bottom_h;
+    for (pt, text_w, line_h) in bottom_sized {
+        let w = text_w.min(avail_top_width);
+        let x = (center_x - w / 2.0).clamp(margin, (s - margin - w).max(margin));
+        bottom_placements.push(SmallTextPlacement {
+            font_pt: pt,
+            x_mm: x,
+            y_mm: y,
+            width_mm: w,
+            height_mm: line_h,
+        });
+        y += line_h + line_gap;
+    }
+
+    let mut right_placements = Vec::with_capacity(right_sized.len());
+    let mut x = dm_x + dm_size + right_gap;
+    for (pt, text_w, line_h) in right_sized {
+        let h = text_w.min(avail_right_len);
+        right_placements.push(SmallTextPlacement {
+            font_pt: pt,
+            x_mm: x,
+            y_mm: center_y - h / 2.0,
+            width_mm: line_h,
+            height_mm: h,
+        });
+        x += line_h + line_gap;
+    }
+
+    Some(SmallSquareLayout {
+        dm_x_mm: dm_x,
+        dm_y_mm: dm_y,
+        dm_size_mm: dm_size,
+        top: top_placements,
+        right: right_placements,
+        bottom: bottom_placements,
+    })
+}
+
+struct SmallTextRow {
+    text: String,
+    bold: bool,
+    requested_pt: f32,
+}
+
+fn small_lines_for_item(
+    item: &LabelItem,
+    options: &SheetOptions,
+) -> (Vec<SmallTextRow>, Vec<SmallTextRow>, Vec<SmallTextRow>) {
+    let mut top = Vec::new();
+    if let Some(heading) = &item.heading {
+        top.push(SmallTextRow {
+            text: heading.clone(),
+            bold: options.bold_heading,
+            requested_pt: options.font_heading,
+        });
+    }
+    if let Some(price) = &item.price {
+        top.push(SmallTextRow {
+            text: format!("Цена/EAN: {price}"),
+            bold: options.bold_price,
+            requested_pt: options.font_price,
+        });
+    }
+    if let Some(batch) = &item.batch {
+        top.push(SmallTextRow {
+            text: format!("Партия: {batch}"),
+            bold: options.bold_batch,
+            requested_pt: options.font_batch,
+        });
+    }
+
+    let mut right = Vec::new();
+    if let Some(date) = &item.production_date {
+        right.push(SmallTextRow {
+            text: format!("Дата изг.: {date}"),
+            bold: options.bold_date,
+            requested_pt: options.font_date,
+        });
+    }
+    if let Some(expiry) = &item.expiry {
+        right.push(SmallTextRow {
+            text: format!("Годен до: {expiry}"),
+            bold: options.bold_expiry,
+            requested_pt: options.font_expiry,
+        });
+    }
+
+    let mut bottom = Vec::new();
+    if options.show_code {
+        let identification = code_identification(&item.code).replace('\u{1d}', "");
+        if !identification.trim().is_empty() {
+            bottom.push(SmallTextRow {
+                text: identification,
+                bold: options.bold_code,
+                requested_pt: options.font_pt,
+            });
+        }
+    }
+    (top, right, bottom)
+}
+
+fn draw_rotated_text(
+    layer: &PdfLayerReference,
+    text: &str,
+    font_size: f32,
+    x_mm: f32,
+    y_mm: f32,
+    font: &IndirectFontRef,
+) {
+    layer.begin_text_section();
+    layer.set_font(font, font_size);
+    layer.set_text_matrix(TextMatrix::TranslateRotate(
+        Pt::from(Mm(x_mm)),
+        Pt::from(Mm(y_mm)),
+        90.0,
+    ));
+    layer.write_text(text.to_string(), font);
+    layer.end_text_section();
+}
+
 /// Собирает PDF: по одной этикетке на страницу, страница = размер этикетки.
 ///
 /// Возвращает число страниц.
@@ -221,38 +489,78 @@ pub fn generate_sheet_pdf(
             // На квадратной этикетке боковая раскладка не имеет смысла.
             let code_pos = effective_code_pos(label.width_mm, label.height_mm, options.code_pos);
             let side = matches!(code_pos, CodePos::Left | CodePos::Right);
-            // На этикетке меньше 20 мм подписи не помещаются — только DataMatrix.
-            let text = has_text(item) && label.width_mm >= 20.0 && label.height_mm >= 20.0;
-
-            let (image_w, image_h) = if side {
-                let h = avail_h.min(avail_w * 0.52) * DATAMATRIX_SCALE;
-                let w = (h * aspect).min(avail_w * 0.55);
-                (w, (w / aspect).min(avail_h))
-            } else if text {
-                let mut w = (avail_w.min(avail_h) * DATAMATRIX_SCALE).min(avail_w);
-                let mut h = w / aspect;
-                if h > avail_h * 0.62 {
-                    h = avail_h * 0.62;
-                    w = h * aspect;
+            // Подписи разрешены уже с 15×15: для маленьких квадратов ниже
+            // используется отдельная адаптивная раскладка.
+            let text = has_text(item) && label.width_mm >= 15.0 && label.height_mm >= 15.0;
+            let small_data = if text && is_small_square_label(label.width_mm, label.height_mm) {
+                let (top, right, bottom) = small_lines_for_item(item, options);
+                if top.is_empty() && right.is_empty() && bottom.is_empty() {
+                    None
+                } else {
+                    let top_specs: Vec<SmallLineSpec> = top
+                        .iter()
+                        .map(|line| SmallLineSpec::for_text(&line.text, line.requested_pt))
+                        .collect();
+                    let right_specs: Vec<SmallLineSpec> = right
+                        .iter()
+                        .map(|line| SmallLineSpec::for_text(&line.text, line.requested_pt))
+                        .collect();
+                    let bottom_specs: Vec<SmallLineSpec> = bottom
+                        .iter()
+                        .map(|line| SmallLineSpec::for_text(&line.text, line.requested_pt))
+                        .collect();
+                    small_square_layout(
+                        label.width_mm,
+                        label.height_mm,
+                        &top_specs,
+                        &right_specs,
+                        &bottom_specs,
+                    )
+                    .map(|layout| (layout, top, right, bottom))
                 }
-                (w, h)
             } else {
-                let mut w = (avail_w.min(avail_h) * DATAMATRIX_SCALE).min(avail_w);
-                let mut h = w / aspect;
-                if h > avail_h {
-                    h = avail_h;
-                    w = h * aspect;
-                }
-                (w, h)
+                None
             };
 
-            let (image_x, image_y_top) = match code_pos {
-                CodePos::Left => (0.0, (avail_h - image_h) / 2.0),
-                CodePos::Right => (label.width_mm - image_w, (avail_h - image_h) / 2.0),
-                CodePos::Center if text => ((avail_w - image_w) / 2.0, 0.0),
-                CodePos::Center => ((avail_w - image_w) / 2.0, (avail_h - image_h) / 2.0),
-            };
-            let dpi = px_w / (image_w / 25.4);
+            let (image_w, image_h, image_x, image_y_top) =
+                if let Some((layout, _, _, _)) = &small_data {
+                    (
+                        layout.dm_size_mm,
+                        layout.dm_size_mm,
+                        layout.dm_x_mm,
+                        layout.dm_y_mm,
+                    )
+                } else {
+                    let (image_w, image_h) = if side {
+                        let h = avail_h.min(avail_w * 0.52) * DATAMATRIX_SCALE;
+                        let w = (h * aspect).min(avail_w * 0.55);
+                        (w, (w / aspect).min(avail_h))
+                    } else if text {
+                        let mut w = (avail_w.min(avail_h) * DATAMATRIX_SCALE).min(avail_w);
+                        let mut h = w / aspect;
+                        if h > avail_h * 0.62 {
+                            h = avail_h * 0.62;
+                            w = h * aspect;
+                        }
+                        (w, h)
+                    } else {
+                        let mut w = (avail_w.min(avail_h) * DATAMATRIX_SCALE).min(avail_w);
+                        let mut h = w / aspect;
+                        if h > avail_h {
+                            h = avail_h;
+                            w = h * aspect;
+                        }
+                        (w, h)
+                    };
+                    let (image_x, image_y_top) = match code_pos {
+                        CodePos::Left => (0.0, (avail_h - image_h) / 2.0),
+                        CodePos::Right => (label.width_mm - image_w, (avail_h - image_h) / 2.0),
+                        CodePos::Center if text => ((avail_w - image_w) / 2.0, 0.0),
+                        CodePos::Center => ((avail_w - image_w) / 2.0, (avail_h - image_h) / 2.0),
+                    };
+                    (image_w, image_h, image_x, image_y_top)
+                };
+            let dpi = px_w / (image_w.max(0.1) / 25.4);
             svg.add_to_layer(
                 &layer,
                 SvgTransform {
@@ -262,6 +570,46 @@ pub fn generate_sheet_pdf(
                     ..Default::default()
                 },
             );
+
+            if let Some((layout, top, right, bottom)) = &small_data {
+                for (line, place) in top.iter().zip(&layout.top) {
+                    let baseline_top = place.y_mm + place.font_pt * 0.3528 * 0.8;
+                    let font = if line.bold { &font_bold } else { &font };
+                    layer.use_text(
+                        line.text.clone(),
+                        place.font_pt,
+                        Mm(place.x_mm),
+                        Mm(label.height_mm - baseline_top),
+                        font,
+                    );
+                }
+                for (line, place) in right.iter().zip(&layout.right) {
+                    let font = if line.bold { &font_bold } else { &font };
+                    let font_size_mm = place.font_pt * 0.3528;
+                    let baseline_x = place.x_mm + place.width_mm - font_size_mm * 0.2;
+                    let baseline_y = label.height_mm - (place.y_mm + place.height_mm);
+                    draw_rotated_text(
+                        &layer,
+                        &line.text,
+                        place.font_pt,
+                        baseline_x,
+                        baseline_y,
+                        font,
+                    );
+                }
+                for (line, place) in bottom.iter().zip(&layout.bottom) {
+                    let baseline_top = place.y_mm + place.font_pt * 0.3528 * 0.8;
+                    let font = if line.bold { &font_bold } else { &font };
+                    layer.use_text(
+                        line.text.clone(),
+                        place.font_pt,
+                        Mm(place.x_mm),
+                        Mm(label.height_mm - baseline_top),
+                        font,
+                    );
+                }
+                continue;
+            }
 
             // Текстовая колонка: по центру — под кодом, сбоку — рядом с ним.
             let gap = options.gap_mm.max(1.0);
@@ -415,6 +763,93 @@ mod tests {
     #[test]
     fn datamatrix_scale_is_85_percent() {
         assert!((DATAMATRIX_SCALE - 0.85).abs() < 1e-6);
+    }
+
+    #[test]
+    fn small_square_layout_prioritizes_datamatrix_and_centers_texts() {
+        let batch = SmallLineSpec::for_text("Партия: 125", 0.0);
+        let date = SmallLineSpec::for_text("Дата изг.: 17.04.2026", 0.0);
+        let layout15 = small_square_layout(15.0, 15.0, &[batch], &[date], &[]).expect("15×15");
+        let layout20 = small_square_layout(20.0, 20.0, &[batch], &[date], &[]).expect("20×20");
+
+        assert!(layout15.dm_size_mm > 12.0 && layout15.dm_size_mm < 15.0);
+        assert!(layout20.dm_size_mm > layout15.dm_size_mm);
+        assert!(layout15.dm_size_mm > 12.0);
+        assert!(layout20.dm_size_mm > 16.0);
+
+        let cx = layout15.dm_x_mm + layout15.dm_size_mm / 2.0;
+        let cy = layout15.dm_y_mm + layout15.dm_size_mm / 2.0;
+        let top = layout15.top[0];
+        assert!((top.x_mm + top.width_mm / 2.0 - cx).abs() < 0.05);
+        assert!(
+            top.y_mm > 0.2,
+            "партия должна иметь отступ от верхнего края"
+        );
+        assert!(
+            layout15.dm_y_mm > top.y_mm + top.height_mm,
+            "DataMatrix должен быть ниже партии"
+        );
+
+        let right = layout15.right[0];
+        assert!(
+            right.x_mm > layout15.dm_x_mm + layout15.dm_size_mm,
+            "дата должна быть справа от DataMatrix"
+        );
+        assert!((right.y_mm + right.height_mm / 2.0 - cy).abs() < 0.05);
+        assert!(
+            layout15.right[0].height_mm <= 15.0 && layout15.right[0].width_mm < 2.0,
+            "вертикальная дата должна влезать по высоте"
+        );
+        assert!(small_square_layout(25.0, 25.0, &[batch], &[date], &[]).is_none());
+    }
+
+    #[test]
+    fn small_square_right_column_stays_between_top_and_bottom_code() {
+        let batch = SmallLineSpec::for_text("Партия: 125", 0.0);
+        let date = SmallLineSpec::for_text("Дата изг.: 17.04.2026", 0.0);
+        let code = SmallLineSpec::for_text("010880334803571821ABC123", 0.0);
+        let layout = small_square_layout(15.0, 15.0, &[batch], &[date], &[code])
+            .expect("15×15 с нижним кодом");
+        let top = layout.top[0];
+        let right = layout.right[0];
+        let bottom = layout.bottom[0];
+        assert!(
+            right.y_mm >= top.y_mm + top.height_mm,
+            "дата не должна заходить на партию"
+        );
+        assert!(
+            right.y_mm + right.height_mm <= bottom.y_mm,
+            "дата не должна накладываться на нижний код"
+        );
+        assert!(bottom.x_mm >= 0.0 && bottom.x_mm + bottom.width_mm <= 15.0);
+        assert!(layout.dm_size_mm > 9.0);
+    }
+
+    #[test]
+    fn small_label_pdf_generates_with_batch_and_short_date() {
+        let Some(zint) = Zint::find(None) else {
+            eprintln!("zint.exe не найден — тест пропущен");
+            return;
+        };
+        let dir = std::env::temp_dir().join(format!("dctools-small-label-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("папка");
+        let pdf = dir.join("small.pdf");
+        let options = SheetOptions {
+            label_w_mm: 15.0,
+            label_h_mm: 15.0,
+            show_code: false,
+            ..Default::default()
+        };
+        let items = vec![LabelItem {
+            code: "010880334803571821ABC123/91KEY/92SIG".to_string(),
+            production_date: Some("17.04.2026".to_string()),
+            batch: Some("125".to_string()),
+            ..Default::default()
+        }];
+        generate_sheet_pdf(&zint, &items, &pdf, &options).expect("PDF 15×15");
+        assert!(std::fs::metadata(&pdf).is_ok_and(|m| m.len() > 500));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
