@@ -1,29 +1,29 @@
 # Передача: продолжение дома
 
-Обновлено 2026-12-09. Текущая ветка работы — **`rust`**. Прочитай файл целиком
+Обновлено 2026-12-09. Текущая ветка работы — **`rust-3.0`**. Прочитай файл целиком
 перед первой командой.
 
 ## 0. Что сделать первым делом дома
 
 ```powershell
 git pull --ff-only
-git branch --show-current     # ожидается rust
+git branch --show-current     # ожидается rust-3.0
 cargo test --manifest-path rust\Cargo.toml
 ```
 
-Ожидается: ветка `rust`, последний коммит — про метрики/компактность UI,
-**161+ тест** зелёный. Если ветка другая: `git switch rust`.
+Ожидается: ветка `rust-3.0`, последний коммит — про метрики/компактность UI,
+**161+ тест** зелёный. Если ветка другая: `git switch rust-3.0`.
 
 ## 1. Ветки проекта
 
 | Ветка | Назначение |
 |-------|------------|
 | `main` | Python/Qt-поставка, из неё собираются EXE и релизы (актуально 1.9.95) |
-| `rust` | Rust-версия приложения (стабильная, актуально 2.0.9) |
-| `rust-3.0.0` | **Текущая работа**: компактный редизайн 3.0.0 |
+| `rust-2.0` | Rust-версия приложения (стабильная, актуально 2.0.9) |
+| `rust-3.0` | **Текущая работа**: компактный редизайн 3.0.0 |
 | `python-1.9.95` | Снимок релиза 1.9.95 (`e8a097f`) для отката/пересборки |
 
-Правило: Rust-код — только в `rust`; Python и релизы — только в `main`.
+Правило: Rust-код — в `rust-2.0` / `rust-3.0`; Python и релизы — только в `main`.
 Краткая версия — в `BRANCHES.md`.
 
 ## 2. Состояние Rust-версии
@@ -107,7 +107,7 @@ tar -xzf "$env:TEMP\pdfium.tgz" -C rust\vendor\pdfium
 4. **Отчёт в MAX из UI** — ✅ сделано (экран `dctools-feedback`, токен не
    хранится в репозитории).
 5. **Релиз Rust-версии** — ✅ сделано: 2.0.7, 2.0.8, 2.0.9 (тег ставить на
-   коммит ветки `rust`, не `main` — см. §8).
+   коммит ветки `rust-2.0`, не `main` — см. §8).
 
 ## 5. Правила
 
@@ -143,8 +143,8 @@ rust\pack.ps1
 
 ## 8. Обновление Rust-версии
 
-- Манифест — `update-rust.json` в корне **ветки `rust`**:
-  `https://raw.githubusercontent.com/dreamlowa/DCTools/rust/update-rust.json`.
+- Манифест — `update-rust.json` в корне **ветки `rust-3.0`**:
+  `https://raw.githubusercontent.com/dreamlowa/DCTools/rust-3.0/update-rust.json`.
   Поля: `version`, `url` (прямая ссылка на `dctools-rust_setup.exe`), `notes`.
   После слияния в `main` URL надо переключить на `main`.
 - В приложении: «Справка → Проверить обновления…» (проверка при открытии),
@@ -157,7 +157,7 @@ rust\pack.ps1
   Inno Setup 6 ищется в `%LOCALAPPDATA%\Programs\Inno` и стандартных путях;
   результат — `output\dctools-rust_setup.exe`.
 - Выпуск: поднять версию в `rust/Cargo.toml` и `installer-rust.iss`, собрать
-  `pack.ps1 -BuildInstaller`, тег `vX.Y.Z-rust` **на коммите ветки `rust`**
+  `pack.ps1 -BuildInstaller`, тег `vX.Y.Z-rust` **на коммите ветки `rust-2.0`**
   (gh по умолчанию ставит тег на `main` — создавать тег вручную), релиз с
   `DCTools-rust.exe`, `dctools-rust_setup.exe`, `DCTools-rust-X.Y.Z.zip`.
 

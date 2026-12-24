@@ -35,7 +35,13 @@ use crate::settings::{AppPrefs, Settings, settings_path, shared_config_path};
 use crate::theme::{self, Skin};
 
 const SIZES: &[&str] = &["15 × 15", "20 × 20", "25 × 25", "30 × 20"];
+/// Размеры одиночной этикетки по макету 3.0.0: 20 × 20 по умолчанию.
+const SINGLE_SIZES: &[&str] = &["20 × 20", "15 × 15", "20 × 15", "30 × 20"];
 const FONT_SIZE_FIELD_WIDTH: f32 = 116.0;
+/// Правая панель вкладки «Сканер» по макету 3.0.0.
+const SCANNER_RIGHT_PANEL_WIDTH: f32 = 240.0;
+/// Предел длины записи журнала сканера (старые вытесняются).
+const SCANNER_LOG_LIMIT: usize = 500;
 
 /// Сколько секунд показывать красный алерт даты и зелёное «Исправлено!».
 const DATE_ALERT_TTL: Duration = Duration::from_secs(8);
@@ -51,6 +57,21 @@ enum Tab {
     Merge,
     Converter,
     Journal,
+}
+
+impl Tab {
+    fn title(self) -> &'static str {
+        match self {
+            Self::Labels => "Этикетки DataMatrix",
+            Self::Single => "Этикетка",
+            Self::Quick => "Быстрый DataMatrix",
+            Self::Scanner => "Сканер",
+            Self::PdfToCsv => "PDF → CSV",
+            Self::Merge => "Объединение PDF",
+            Self::Converter => "Конвертер",
+            Self::Journal => "Журнал",
+        }
+    }
 }
 
 /// Действие из верхнего меню — применяется после отрисовки панелей.
@@ -182,18 +203,19 @@ struct LabelTemplate {
 
 struct QuickState {
     text: String,
-    size: String,
     heading: String,
     production_date: String,
     expiry: String,
     batch: String,
     output_dir: PathBuf,
     show_code: bool,
+    last_pdf: Option<PathBuf>,
 }
 
 struct SingleState {
     code: String,
     size: String,
+    code_pos: CodePos,
     heading: String,
     price: String,
     production_date: String,
@@ -201,13 +223,15 @@ struct SingleState {
     batch: String,
     output_dir: PathBuf,
     show_code: bool,
+    last_pdf: Option<PathBuf>,
 }
 
 impl Default for SingleState {
     fn default() -> Self {
         Self {
             code: String::new(),
-            size: "15 × 15".to_string(),
+            size: "20 × 20".to_string(),
+            code_pos: CodePos::Center,
             heading: String::new(),
             price: String::new(),
             production_date: String::new(),
@@ -215,6 +239,7 @@ impl Default for SingleState {
             batch: String::new(),
             output_dir: downloads_dir(),
             show_code: true,
+            last_pdf: None,
         }
     }
 }
@@ -223,14 +248,60 @@ impl Default for QuickState {
     fn default() -> Self {
         Self {
             text: String::new(),
-            size: "15 × 15".to_string(),
             heading: String::new(),
             production_date: String::new(),
             expiry: String::new(),
             batch: String::new(),
             output_dir: downloads_dir(),
             show_code: true,
+            last_pdf: None,
         }
+    }
+}
+
+/// Запись журнала потока данных сканера.
+#[derive(Clone)]
+struct ScanLogEntry {
+    time: String,
+    kind: ScanLogKind,
+}
+
+#[derive(Clone)]
+enum ScanLogKind {
+    /// Служебное сообщение (подключение, ожидание, ошибка).
+    Info(String),
+    /// Принятая строка из порта как есть (ASCII/HEX с подсветкой GS/FNC1).
+    Data(Vec<u8>),
+}
+
+impl ScannerState {
+    fn push_log(&mut self, kind: ScanLogKind) {
+        let time = chrono::Local::now().format("%H:%M:%S").to_string();
+        self.log.push(ScanLogEntry { time, kind });
+        if self.log.len() > SCANNER_LOG_LIMIT {
+            self.log.remove(0);
+        }
+    }
+
+    fn push_info(&mut self, text: impl Into<String>) {
+        self.push_log(ScanLogKind::Info(text.into()));
+    }
+
+    fn frame_config(&self) -> dctools_scan::FrameConfig {
+        dctools_scan::FrameConfig {
+            data_bits: self.data_bits,
+            parity: self.parity,
+            stop_bits: self.stop_bits,
+            flow: self.flow,
+        }
+    }
+
+    fn frame_label(&self) -> String {
+        self.frame_config().label()
+    }
+
+    fn connected(&self) -> bool {
+        self.scanner.is_some()
     }
 }
 
@@ -238,9 +309,18 @@ struct ScannerState {
     ports: Vec<String>,
     port: Option<String>,
     baud: u32,
+    data_bits: u8,
+    parity: dctools_scan::Parity,
+    stop_bits: u8,
+    flow: dctools_scan::FlowControl,
     scanner: Option<dctools_scan::SerialScanner>,
-    receiver: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
+    receiver: Option<std::sync::mpsc::Receiver<dctools_scan::ScanEvent>>,
     codes: Vec<String>,
+    last_code: Option<String>,
+    log: Vec<ScanLogEntry>,
+    waiting: bool,
+    connected_label: Option<String>,
+    last_csv: Option<PathBuf>,
 }
 
 impl Default for ScannerState {
@@ -250,13 +330,26 @@ impl Default for ScannerState {
             .map(|port| port.port_name)
             .collect();
         let port = ports.first().cloned();
+        let time = chrono::Local::now().format("%H:%M:%S").to_string();
         Self {
             ports,
             port,
             baud: dctools_scan::DEFAULT_BAUD,
+            data_bits: 8,
+            parity: dctools_scan::Parity::None,
+            stop_bits: 1,
+            flow: dctools_scan::FlowControl::None,
             scanner: None,
             receiver: None,
             codes: Vec::new(),
+            last_code: None,
+            log: vec![ScanLogEntry {
+                time,
+                kind: ScanLogKind::Info("Ожидание подключения…".to_string()),
+            }],
+            waiting: false,
+            connected_label: None,
+            last_csv: None,
         }
     }
 }
@@ -538,7 +631,6 @@ impl DctoolsApp {
             labels.size = size.clone();
             single.size = size.clone();
             merge.size = size.clone();
-            quick.size = size;
         }
         if let Some(dpi) = saved.dpi {
             pdf.dpi = dpi;
@@ -703,7 +795,6 @@ impl DctoolsApp {
         if let Some(size) = settings.label_size.as_ref() {
             self.labels.size = size.clone();
             self.single.size = size.clone();
-            self.quick.size = size.clone();
         }
         if let Some(dpi) = settings.dpi {
             self.pdf.dpi = dpi;
@@ -734,6 +825,48 @@ impl DctoolsApp {
         self.log_event(text.clone());
         self.status = text;
         self.is_error = is_error;
+    }
+
+    /// Краткая сводка для статус-бара вкладки «Этикетка»: сколько полей
+    /// заполнено и готово ли к генерации (как в макете 3.0.0).
+    fn single_status_summary(&self) -> String {
+        let filled = [
+            &self.single.code,
+            &self.single.heading,
+            &self.single.price,
+            &self.single.production_date,
+            &self.single.expiry,
+            &self.single.batch,
+        ]
+        .iter()
+        .filter(|value| !value.trim().is_empty())
+        .count();
+        if filled > 0 {
+            format!("Заполнено полей: {filled} · готово к генерации")
+        } else {
+            "Готово к работе".to_string()
+        }
+    }
+
+    /// Краткая сводка статус-бара вкладки «Быстрый DataMatrix»: число кодов
+    /// и заполненных подписей.
+    fn quick_status_summary(&self) -> String {
+        let codes = parse_csv_codes(&self.quick.text).len();
+        let fields = [
+            &self.quick.heading,
+            &self.quick.production_date,
+            &self.quick.expiry,
+            &self.quick.batch,
+        ]
+        .iter()
+        .filter(|value| !value.trim().is_empty())
+        .count();
+        match (codes, fields) {
+            (0, 0) => "Готово к работе".to_string(),
+            (n, 0) => format!("Кодов: {n} · готово к генерации"),
+            (0, f) => format!("Заполнено полей: {f} · готово к генерации"),
+            (n, f) => format!("Кодов: {n} · заполнено полей: {f}"),
+        }
     }
 
     fn operation_busy(&self) -> bool {
@@ -1533,7 +1666,7 @@ impl DctoolsApp {
     }
 
     fn open_output_dir(&mut self) {
-        let dir = self.labels.output_dir.clone();
+        let dir = self.output_dir().clone();
         match std::process::Command::new("explorer").arg(&dir).spawn() {
             Ok(_) => self.set_status(format!("Открываю {}", dir.display()), false),
             Err(err) => self.set_status(format!("Не удалось открыть папку: {err}"), true),
@@ -1557,7 +1690,12 @@ impl DctoolsApp {
     }
 
     fn print_last_pdf(&mut self) {
-        let Some(path) = self.labels.last_pdf.clone() else {
+        let last = match self.tab {
+            Tab::Single => self.single.last_pdf.clone(),
+            Tab::Quick => self.quick.last_pdf.clone(),
+            _ => self.labels.last_pdf.clone(),
+        };
+        let Some(path) = last else {
             self.set_status("Сначала сгенерируйте PDF", true);
             return;
         };
@@ -1576,7 +1714,7 @@ impl DctoolsApp {
     }
 
     fn poll_scanner(&mut self, ctx: &egui::Context) {
-        let mut received: Vec<Result<String, String>> = Vec::new();
+        let mut received: Vec<dctools_scan::ScanEvent> = Vec::new();
         if let Some(receiver) = self.scanner.receiver.as_ref() {
             while let Ok(message) = receiver.try_recv() {
                 received.push(message);
@@ -1584,24 +1722,52 @@ impl DctoolsApp {
         }
         for message in received {
             match message {
-                Ok(code) => {
-                    self.scanner.codes.push(code.clone());
-                    self.set_status(
-                        format!("Сканер: получен код ({})", self.scanner.codes.len()),
-                        false,
-                    );
+                dctools_scan::ScanEvent::Line(raw) => {
+                    let code = scan_code_from_raw(&raw);
+                    if !code.is_empty() {
+                        self.scanner.codes.push(code.clone());
+                        self.scanner.last_code = Some(code);
+                    }
+                    self.scanner.waiting = false;
+                    self.scanner.push_log(ScanLogKind::Data(raw));
+                    if !self.is_error {
+                        self.status = "Готово к работе".to_string();
+                    }
                 }
-                Err(err) => {
+                dctools_scan::ScanEvent::Error(err) => {
                     self.set_status(format!("Ошибка сканера: {err}"), true);
                     if let Some(scanner) = self.scanner.scanner.take() {
                         scanner.stop();
                     }
                     self.scanner.receiver = None;
+                    self.scanner.connected_label = None;
+                    self.scanner.waiting = false;
+                    self.scanner.push_info(format!("Ошибка чтения: {err}"));
                 }
             }
         }
         if self.scanner.receiver.is_some() {
-            ctx.request_repaint_after(std::time::Duration::from_millis(200));
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        }
+    }
+
+    fn scanner_refresh_ports(&mut self, report: bool) {
+        self.scanner.ports = dctools_scan::available_ports()
+            .into_iter()
+            .map(|port| port.port_name)
+            .collect();
+        let keep = self
+            .scanner
+            .port
+            .as_ref()
+            .is_some_and(|port| self.scanner.ports.contains(port));
+        if !keep {
+            self.scanner.port = self.scanner.ports.first().cloned();
+        }
+        if report {
+            let count = self.scanner.ports.len();
+            self.scanner
+                .push_info(format!("Список COM-портов обновлён: {count}"));
         }
     }
 
@@ -1610,14 +1776,28 @@ impl DctoolsApp {
             self.set_status("Выберите COM-порт", true);
             return;
         };
+        let baud = self.scanner.baud;
+        let config = self.scanner.frame_config();
+        let frame = config.label();
         let (tx, rx) = std::sync::mpsc::channel();
-        match dctools_scan::SerialScanner::start(&port, self.scanner.baud, tx) {
+        match dctools_scan::SerialScanner::start_with_config(&port, baud, config, tx) {
             Ok(scanner) => {
                 self.scanner.scanner = Some(scanner);
                 self.scanner.receiver = Some(rx);
-                self.set_status(format!("Сканер подключён: {port}"), false);
+                self.scanner.waiting = false;
+                self.scanner.connected_label =
+                    Some(format!("Подключено к {port} @ {baud} {frame}"));
+                self.scanner
+                    .push_info(format!("Подключение установлено: {port} @ {baud} {frame}"));
+                self.status = "Готово к работе".to_string();
+                self.is_error = false;
+                self.log_event(format!("Сканер подключён: {port} @ {baud} {frame}"));
             }
-            Err(err) => self.set_status(format!("Не удалось открыть порт: {err}"), true),
+            Err(err) => {
+                self.set_status(format!("Не удалось открыть порт: {err}"), true);
+                self.scanner
+                    .push_info(format!("Не удалось открыть порт: {err}"));
+            }
         }
     }
 
@@ -1626,7 +1806,135 @@ impl DctoolsApp {
             scanner.stop();
         }
         self.scanner.receiver = None;
-        self.set_status("Сканер отключён", false);
+        self.scanner.waiting = false;
+        self.scanner.connected_label = None;
+        self.scanner.push_info("Порт закрыт");
+        self.status = "Готово к работе".to_string();
+        self.is_error = false;
+        self.log_event("Сканер отключён");
+    }
+
+    fn scanner_wait_for_scan(&mut self) {
+        if !self.scanner.connected() {
+            self.set_status("Сначала подключите COM-порт", true);
+            return;
+        }
+        self.scanner.waiting = true;
+        self.scanner.push_info("Ожидание сканирования…");
+    }
+
+    fn scanner_send_test_request(&mut self) {
+        let result = match self.scanner.scanner.as_mut() {
+            Some(scanner) => scanner.write(dctools_scan::TEST_REQUEST),
+            None => {
+                self.set_status("Сначала подключите COM-порт", true);
+                return;
+            }
+        };
+        match result {
+            Ok(()) => {
+                self.scanner.push_info(format!(
+                    "Отправлен тестовый запрос: {}",
+                    dctools_scan::TEST_REQUEST_LABEL
+                ));
+                self.status = "Готово к работе".to_string();
+                self.is_error = false;
+            }
+            Err(err) => self.set_status(format!("Не удалось отправить запрос: {err}"), true),
+        }
+    }
+
+    fn scanner_clear_log(&mut self) {
+        self.scanner.log.clear();
+    }
+
+    fn scanner_clear_all(&mut self) {
+        self.scanner.log.clear();
+        self.scanner.codes.clear();
+        self.scanner.last_code = None;
+        self.scanner.waiting = false;
+        self.status = "Готово к работе".to_string();
+        self.is_error = false;
+    }
+
+    fn scanner_save_csv(&mut self) {
+        if self.scanner.log.is_empty() {
+            self.set_status("Журнал пуст — сохранять нечего", true);
+            return;
+        }
+        let Some(path) = rfd::FileDialog::new()
+            .set_file_name("журнал_сканера.csv")
+            .add_filter("CSV", &["csv"])
+            .save_file()
+        else {
+            return;
+        };
+        let text = scan_log_csv(&self.scanner.log);
+        match std::fs::write(&path, text.as_bytes()) {
+            Ok(()) => {
+                self.scanner.last_csv = Some(path.clone());
+                let name = path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().to_string())
+                    .unwrap_or_else(|| path.display().to_string());
+                self.set_status(format!("CSV сохранён: {name}"), false);
+            }
+            Err(err) => self.set_status(format!("Ошибка записи CSV: {err}"), true),
+        }
+    }
+
+    fn scanner_print_log(&mut self) {
+        let text = scan_log_plain(&self.scanner.log);
+        if text.trim().is_empty() {
+            self.set_status("Журнал пуст — нечего печатать", true);
+            return;
+        }
+        let path =
+            std::env::temp_dir().join(format!("dctools-scan-log-{}.txt", std::process::id()));
+        if let Err(err) = std::fs::write(&path, text.as_bytes()) {
+            self.set_status(format!("Не удалось подготовить печать: {err}"), true);
+            return;
+        }
+        let script = format!("Start-Process -FilePath '{}' -Verb Print", path.display());
+        let mut command = std::process::Command::new("powershell");
+        command.args(["-NoProfile", "-Command", &script]);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        }
+        match command.spawn() {
+            Ok(_) => self.set_status("Отправлено на печать: журнал сканера", false),
+            Err(err) => self.set_status(format!("Не удалось напечатать: {err}"), true),
+        }
+    }
+
+    fn scanner_open_folder(&mut self) {
+        let dir = self
+            .scanner
+            .last_csv
+            .as_ref()
+            .and_then(|path| path.parent().map(PathBuf::from))
+            .unwrap_or_else(downloads_dir);
+        #[cfg(windows)]
+        let result = std::process::Command::new("explorer").arg(&dir).spawn();
+        #[cfg(target_os = "macos")]
+        let result = std::process::Command::new("open").arg(&dir).spawn();
+        #[cfg(all(unix, not(target_os = "macos")))]
+        let result = std::process::Command::new("xdg-open").arg(&dir).spawn();
+        match result {
+            Ok(_) => self.set_status(format!("Открываю {}", dir.display()), false),
+            Err(err) => self.set_status(format!("Не удалось открыть папку: {err}"), true),
+        }
+    }
+
+    fn scanner_status_summary(&self) -> String {
+        if self.scanner.connected() {
+            let port = self.scanner.port.as_deref().unwrap_or("—");
+            format!("Порт {port} открыт · ожидание сканирования")
+        } else {
+            "Готово к работе · порт не открыт".to_string()
+        }
     }
 
     fn single_generate(&mut self) {
@@ -1652,6 +1960,7 @@ impl DctoolsApp {
             label_h_mm: label.height_mm,
             scale: dctools_labels::dm_scale_for(label.width_mm),
             show_code: self.single.show_code,
+            code_pos: self.single.code_pos,
             ..Default::default()
         };
         let item = LabelItem {
@@ -1664,7 +1973,10 @@ impl DctoolsApp {
         };
         let target = unique_path(&self.single.output_dir.join("этикетка.pdf"));
         match generate_sheet_pdf(&zint, &[item], &target, &options) {
-            Ok(_) => self.set_status(format!("Готово: этикетка — {}", target.display()), false),
+            Ok(_) => {
+                self.single.last_pdf = Some(target.clone());
+                self.set_status(format!("Готово: этикетка — {}", target.display()), false);
+            }
             Err(err) => self.set_status(format!("Ошибка генерации: {err}"), true),
         }
     }
@@ -1708,14 +2020,17 @@ impl DctoolsApp {
             .collect();
         let target = unique_path(&self.quick.output_dir.join("этикетки.pdf"));
         match generate_codes_pdf(&zint, &pages, &target) {
-            Ok(pages) => self.set_status(
-                format!(
-                    "Готово: {} стр., по одному коду на лист — {}",
-                    pages,
-                    target.display()
-                ),
-                false,
-            ),
+            Ok(pages) => {
+                self.quick.last_pdf = Some(target.clone());
+                self.set_status(
+                    format!(
+                        "Готово: {} стр., по одному коду на лист — {}",
+                        pages,
+                        target.display()
+                    ),
+                    false,
+                );
+            }
             Err(err) => self.set_status(format!("Ошибка генерации: {err}"), true),
         }
     }
@@ -2423,10 +2738,6 @@ impl eframe::App for DctoolsApp {
                 } else {
                     "Развернуть меню"
                 };
-                ui.vertical_centered(|ui| {
-                    ui.add(theme::logo(22.0));
-                });
-                ui.add_space(3.0);
                 if nav_item(ui, &palette, "panel-left", toggle_label, false, expanded).0 {
                     self.sidebar_expanded = !self.sidebar_expanded;
                     self.prefs.sidebar_expanded = self.sidebar_expanded;
@@ -2528,11 +2839,29 @@ impl eframe::App for DctoolsApp {
                     let (dot, _) =
                         ui.allocate_exact_size(egui::vec2(5.0, 5.0), egui::Sense::hover());
                     ui.painter().circle_filled(dot.center(), 2.5, color);
+                    let single_summary = self.single_status_summary();
+                    let quick_summary = self.quick_status_summary();
+                    let scanner_summary = self.scanner_status_summary();
                     let status_text = if self.tab == Tab::Labels
                         && !self.is_error
                         && !self.labels.compact_status.is_empty()
                     {
                         self.labels.compact_status.as_str()
+                    } else if self.tab == Tab::Single
+                        && !self.is_error
+                        && self.status == "Готово к работе"
+                    {
+                        single_summary.as_str()
+                    } else if self.tab == Tab::Quick
+                        && !self.is_error
+                        && self.status == "Готово к работе"
+                    {
+                        quick_summary.as_str()
+                    } else if self.tab == Tab::Scanner
+                        && !self.is_error
+                        && self.status == "Готово к работе"
+                    {
+                        scanner_summary.as_str()
                     } else {
                         self.status.as_str()
                     };
@@ -2579,6 +2908,18 @@ impl eframe::App for DctoolsApp {
                         });
                 }
             });
+
+        // Тонкий контур окна по скруглённому периметру (1 px, как в макете).
+        let outline_painter = ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Foreground,
+            egui::Id::new("window_outline"),
+        ));
+        outline_painter.rect_stroke(
+            ctx.screen_rect(),
+            egui::CornerRadius::same(10),
+            egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(0x2a, 0x32, 0x44)),
+            egui::StrokeKind::Inside,
+        );
 
         if !self.modal_open() {
             if let Some((message, color, opacity)) = header_alert.as_ref() {
@@ -2673,7 +3014,7 @@ impl eframe::App for DctoolsApp {
                     ));
                     ui.add_space(4.0);
                     ui.label(subtitle_text(
-                        "Ветка rust · сборка без Python-зависимостей",
+                        "Ветка rust-3.0 · сборка без Python-зависимостей",
                         &palette,
                     ));
                     modal_footer(ui, &palette, |ui| {
@@ -4384,7 +4725,11 @@ impl DctoolsApp {
                     egui::vec2(logo_len, logo_len),
                 );
                 ui.put(logo_rect, theme::logo(logo_len));
-                let title = format!("DC Tools {}", crate::display_version());
+                let title = format!(
+                    "DC Tools {} — {}",
+                    crate::display_version(),
+                    self.tab.title()
+                );
                 let title_rect = egui::Rect::from_min_size(
                     egui::pos2(logo_rect.right() + 7.0, drag_rect.center().y - 9.0),
                     egui::vec2(drag_rect.right() - logo_rect.right() - 12.0, 18.0),
@@ -4609,120 +4954,350 @@ impl DctoolsApp {
 
     fn single_ui(&mut self, ui: &mut egui::Ui) {
         let palette = self.skin.palette();
-        let available = ui.available_width();
-        let preview_width = (available * 0.45).clamp(240.0, 520.0);
-        let form_width = (available - 24.0).max(320.0);
-        ui.heading("Этикетка");
-        ui.add_space(6.0);
-        ui.label(subtitle_text(
-            "Одна этикетка: заполните поля и укажите код маркировки.",
-            &palette,
-        ));
-        ui.add_space(6.0);
-
-        ui.vertical(|ui| {
-            ui.set_max_width(form_width);
-            let gap = ui.spacing().item_spacing.x;
-            let size_w = (form_width * 0.28).clamp(120.0, 160.0);
-            let name_w = ((form_width - gap) * 0.62).max(160.0);
-            let price_w = (form_width - gap - name_w).max(100.0);
-            let col_w = ((form_width - gap * 2.0) / 3.0).max(90.0);
-
-            labeled_field(ui, &palette, "Размер, мм", size_w, |ui| {
-                icon_combo(ui, &palette, "ruler", size_w, |ui| {
-                    egui::ComboBox::from_id_salt("single_size")
-                        .selected_text(self.single.size.clone())
-                        .width(ui.available_width())
-                        .show_ui(ui, |ui| {
-                            for size in SIZES {
-                                ui.selectable_value(
-                                    &mut self.single.size,
-                                    (*size).to_string(),
-                                    *size,
-                                );
-                            }
-                        });
-                });
-            });
-            labeled_field(
-                ui,
-                &palette,
-                "Код маркировки",
-                form_width,
-                |ui| {
-                    text_field(ui, &mut self.single.code, ui.available_width());
-                },
-            );
+        let available = (ui.available_width() - 14.0).max(0.0);
+        let gap = 8.0;
+        let right_w = metrics::RIGHT_PANEL_WIDTH;
+        let two_col = available >= 600.0;
+        let left_w = if two_col {
+            (available - right_w - gap).max(0.0)
+        } else {
+            available
+        };
+        let before = self.single_fields_snapshot();
+        if two_col {
             ui.horizontal_top(|ui| {
-                labeled_field(ui, &palette, "Наименование", name_w, |ui| {
-                    text_field(ui, &mut self.single.heading, ui.available_width());
-                });
-                labeled_field(ui, &palette, "Цена / EAN", price_w, |ui| {
-                    text_field(ui, &mut self.single.price, ui.available_width());
-                });
+                ui.spacing_mut().item_spacing.x = gap;
+                self.single_left_column(ui, &palette, left_w);
+                self.single_right_column(ui, &palette, right_w);
             });
-            ui.horizontal_top(|ui| {
-                labeled_field(
+        } else {
+            self.single_left_column(ui, &palette, left_w);
+            ui.add_space(10.0);
+            self.single_right_column(ui, &palette, available);
+        }
+        if before != self.single_fields_snapshot() {
+            self.status = "Готово к работе".to_string();
+            self.is_error = false;
+        }
+    }
+
+    fn single_fields_snapshot(&self) -> [String; 6] {
+        [
+            self.single.code.clone(),
+            self.single.heading.clone(),
+            self.single.price.clone(),
+            self.single.production_date.clone(),
+            self.single.expiry.clone(),
+            self.single.batch.clone(),
+        ]
+    }
+
+    fn single_clear_fields(&mut self) {
+        self.single.code.clear();
+        self.single.heading.clear();
+        self.single.price.clear();
+        self.single.production_date.clear();
+        self.single.expiry.clear();
+        self.single.batch.clear();
+        self.status = "Готово к работе".to_string();
+        self.is_error = false;
+    }
+
+    fn single_left_column(&mut self, ui: &mut egui::Ui, palette: &theme::Palette, width: f32) {
+        ui.scope_builder(
+            egui::UiBuilder::new().layout(egui::Layout::top_down(egui::Align::Min)),
+            |ui| {
+                ui.set_max_width(width);
+                ui.spacing_mut().item_spacing.y = 6.0;
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new("Этикетка").size(12.5).strong());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(
+                                    "Одна этикетка: заполните поля и код маркировки",
+                                )
+                                .size(9.5)
+                                .color(palette.muted),
+                            )
+                            .truncate(),
+                        );
+                    });
+                });
+                let card_w = (width - 18.0).max(120.0);
+                let col_gap = 6.0;
+                let col_w = ((card_w - col_gap) / 2.0).max(90.0);
+                let col3_w = ((card_w - 2.0 * col_gap) / 3.0).max(70.0);
+
+                settings_card(
                     ui,
-                    &palette,
-                    "Дата производства",
-                    col_w,
+                    palette,
+                    "Код и формат",
+                    Some("DataMatrix / GS1"),
                     |ui| {
-                        text_field(ui, &mut self.single.production_date, ui.available_width());
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = col_gap;
+                            ui.vertical(|ui| {
+                                ui.set_width(col_w);
+                                ui.label(field_label_text("Размер, мм", palette));
+                                icon_combo(ui, palette, "ruler", col_w, |ui| {
+                                    egui::ComboBox::from_id_salt("single_size")
+                                        .selected_text(self.single.size.clone())
+                                        .width(ui.available_width())
+                                        .show_ui(ui, |ui| {
+                                            for size in SINGLE_SIZES {
+                                                ui.selectable_value(
+                                                    &mut self.single.size,
+                                                    (*size).to_string(),
+                                                    *size,
+                                                );
+                                            }
+                                        });
+                                });
+                            });
+                            ui.vertical(|ui| {
+                                ui.set_width(col_w);
+                                ui.label(field_label_text("Расположение кода", palette));
+                                let pos_labels = [
+                                    (CodePos::Center, "По центру"),
+                                    (CodePos::Top, "Сверху"),
+                                    (CodePos::Bottom, "Снизу"),
+                                ];
+                                let selected_label = pos_labels
+                                    .iter()
+                                    .find(|(pos, _)| *pos == self.single.code_pos)
+                                    .map(|(_, label)| *label)
+                                    .unwrap_or("По центру");
+                                icon_combo(ui, palette, "grid-2x2", col_w, |ui| {
+                                    egui::ComboBox::from_id_salt("single_code_pos")
+                                        .selected_text(selected_label)
+                                        .width(ui.available_width())
+                                        .show_ui(ui, |ui| {
+                                            for (pos, label) in pos_labels {
+                                                ui.selectable_value(
+                                                    &mut self.single.code_pos,
+                                                    pos,
+                                                    label,
+                                                );
+                                            }
+                                        });
+                                });
+                            });
+                        });
+                        ui.add_space(6.0);
+                        labeled_field(ui, palette, "Код маркировки", card_w, |ui| {
+                            mono_text_field_hint(
+                                ui,
+                                &mut self.single.code,
+                                card_w,
+                                "Вставьте или отсканируйте код: 0104620753720244...",
+                            );
+                        });
+                        ui.add_space(6.0);
+                        ui.checkbox(&mut self.single.show_code, "Печатать код под меткой");
                     },
                 );
-                labeled_field(ui, &palette, "Годен до", col_w, |ui| {
-                    text_field(ui, &mut self.single.expiry, ui.available_width());
-                });
-                labeled_field(ui, &palette, "Партия", col_w, |ui| {
-                    let width = ui.available_width();
-                    let max = field_max_chars(ui, width);
-                    text_field_max(ui, &mut self.single.batch, width, Some(max));
-                });
-            });
-            ui.checkbox(&mut self.single.show_code, "Печатать код под меткой");
-            ui.add_space(6.0);
-            folder_field(
-                ui,
-                &palette,
-                "Путь для сохранения",
-                form_width,
-                &mut self.single.output_dir,
-            );
 
-            ui.add_space(8.0);
-            if style_button_with_icon(
-                ui,
-                &palette,
-                "Сгенерировать PDF",
-                ButtonKind::Primary,
-                Some("download"),
-                true,
-            )
-            .clicked()
-            {
-                self.single_generate();
-            }
-        });
-        ui.add_space(18.0);
-        ui.vertical(|ui| {
-            ui.label(field_label_text("Предпросмотр", &palette));
-            ui.add_space(8.0);
-            let code = self.single.code.trim().to_string();
-            let size = self.single.size.clone();
-            let dm = if code.is_empty() {
-                None
-            } else {
-                self.preview_dm(ui.ctx(), &code, &size)
-            };
-            label_preview(
-                ui,
-                &palette,
-                &self.single.preview(),
-                preview_width,
-                dm.as_ref(),
-            );
-        });
+                settings_card(
+                    ui,
+                    palette,
+                    "Данные этикетки",
+                    Some("Наименование, цена, сроки"),
+                    |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = col_gap;
+                            labeled_field(ui, palette, "Наименование", col_w, |ui| {
+                                text_field_max_hint(
+                                    ui,
+                                    &mut self.single.heading,
+                                    col_w,
+                                    None,
+                                    Some("Например: Крем для рук 50 мл"),
+                                );
+                            });
+                            labeled_field(ui, palette, "Цена / EAN", col_w, |ui| {
+                                text_field_max_hint(
+                                    ui,
+                                    &mut self.single.price,
+                                    col_w,
+                                    None,
+                                    Some("299.00 / 04620753720244"),
+                                );
+                            });
+                        });
+                        ui.add_space(6.0);
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = col_gap;
+                            labeled_field(
+                                ui,
+                                palette,
+                                "Дата производства",
+                                col3_w,
+                                |ui| {
+                                    icon_text_field_hint(
+                                        ui,
+                                        palette,
+                                        &mut self.single.production_date,
+                                        col3_w,
+                                        "calendar",
+                                        "ММ.ГГГГ",
+                                    );
+                                },
+                            );
+                            labeled_field(ui, palette, "Годен до", col3_w, |ui| {
+                                icon_text_field_hint(
+                                    ui,
+                                    palette,
+                                    &mut self.single.expiry,
+                                    col3_w,
+                                    "calendar",
+                                    "ММ.ГГГГ",
+                                );
+                            });
+                            labeled_field(ui, palette, "Партия", col3_w, |ui| {
+                                let max = field_max_chars(ui, col3_w);
+                                text_field_max_hint(
+                                    ui,
+                                    &mut self.single.batch,
+                                    col3_w,
+                                    Some(max),
+                                    Some("LOT-2026-01"),
+                                );
+                            });
+                        });
+                    },
+                );
+
+                settings_card(
+                    ui,
+                    palette,
+                    "Сохранение",
+                    Some("PDF-файл"),
+                    |ui| {
+                        folder_field(
+                            ui,
+                            palette,
+                            "Путь для сохранения",
+                            card_w,
+                            &mut self.single.output_dir,
+                        );
+                    },
+                );
+            },
+        );
+    }
+
+    fn single_right_column(&mut self, ui: &mut egui::Ui, palette: &theme::Palette, width: f32) {
+        ui.scope_builder(
+            egui::UiBuilder::new().layout(egui::Layout::top_down(egui::Align::Min)),
+            |ui| {
+                ui.set_max_width(width);
+                ui.spacing_mut().item_spacing.y = 6.0;
+                let size = self.single.size.clone();
+                let (w_mm, h_mm) = parse_label_size(&size);
+                let warn = w_mm.min(h_mm) < FULL_CODE_MIN_SIDE_MM;
+                settings_card(ui, palette, "Предпросмотр", None, |ui| {
+                    let stage_fill = if palette.dark {
+                        egui::Color32::from_rgb(0x0e, 0x12, 0x18)
+                    } else {
+                        palette.field
+                    };
+                    egui::Frame::new()
+                        .fill(stage_fill)
+                        .stroke(egui::Stroke::new(1.0_f32, palette.border))
+                        .corner_radius(egui::CornerRadius::same(5))
+                        .inner_margin(egui::Margin::same(8))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.horizontal(|ui| {
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        size_badge(ui, palette, &size, warn);
+                                    },
+                                );
+                            });
+                            ui.add_space(2.0);
+                            ui.vertical_centered(|ui| {
+                                let preview_data = self.single.preview();
+                                let code = preview_data.code.clone();
+                                let dm = code
+                                    .as_deref()
+                                    .and_then(|code| self.preview_dm(ui.ctx(), code, &size));
+                                let preview_w = if is_square_size(&size) { 112.0 } else { 130.0 };
+                                label_preview(ui, palette, &preview_data, preview_w, dm.as_ref());
+                                ui.add_space(4.0);
+                            });
+                        });
+                    ui.add_space(2.0);
+                    ui.horizontal(|ui| {
+                        ui.label(hint_text("1 этикетка / стр.", palette));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let orientation = if self.prefs.pdf_orientation.is_empty() {
+                                "Книжная"
+                            } else {
+                                self.prefs.pdf_orientation.as_str()
+                            };
+                            ui.add(egui::Label::new(hint_text(orientation, palette)).truncate());
+                        });
+                    });
+                });
+                settings_card(ui, palette, "Действия", None, |ui| {
+                    let full_w = ui.available_width();
+                    if compact_action_button(
+                        ui,
+                        palette,
+                        "Сгенерировать PDF",
+                        full_w,
+                        true,
+                        Some("download"),
+                    )
+                    .clicked()
+                    {
+                        self.single_generate();
+                    }
+                    ui.add_space(4.0);
+                    ui.columns(2, |cols| {
+                        let w = cols[0].available_width();
+                        if compact_action_button(
+                            &mut cols[0],
+                            palette,
+                            "Печать",
+                            w,
+                            false,
+                            Some("printer"),
+                        )
+                        .clicked()
+                        {
+                            self.print_last_pdf();
+                        }
+                        if compact_action_button(
+                            &mut cols[1],
+                            palette,
+                            "Папка",
+                            w,
+                            false,
+                            Some("folder-open"),
+                        )
+                        .clicked()
+                        {
+                            self.open_output_dir();
+                        }
+                    });
+                    ui.add_space(4.0);
+                    let (line, _) = ui.allocate_exact_size(
+                        egui::vec2(ui.available_width(), 1.0),
+                        egui::Sense::hover(),
+                    );
+                    ui.painter().rect_filled(line, 0, palette.border);
+                    ui.add_space(4.0);
+                    if utility_action_button(ui, palette, "Очистить поля", full_w).clicked()
+                    {
+                        self.single_clear_fields();
+                    }
+                });
+            },
+        );
     }
 
     fn settings_ui(&mut self, ui: &mut egui::Ui) {
@@ -5068,7 +5643,6 @@ impl DctoolsApp {
                     ) {
                         let size = self.labels.size.clone();
                         self.single.size = size.clone();
-                        self.quick.size = size.clone();
                         self.merge.size = size;
                         changed = true;
                     }
@@ -5083,6 +5657,7 @@ impl DctoolsApp {
                             CodePos::Center => "По центру".to_string(),
                             CodePos::Left => "Слева".to_string(),
                             CodePos::Right => "Справа".to_string(),
+                            CodePos::Top | CodePos::Bottom => "По центру".to_string(),
                         };
                         if settings_combo(
                             ui,
@@ -5594,7 +6169,7 @@ impl DctoolsApp {
         let mut changed = false;
         settings_card(ui, palette, "Сборка", None, |ui| {
             settings_value_row(ui, palette, "Версия", &crate::display_version());
-            settings_value_row(ui, palette, "Ветка", "rust-3.0.0");
+            settings_value_row(ui, palette, "Ветка", "rust-3.0");
             let today = chrono::Local::now().format("%Y-%m-%d").to_string();
             settings_value_row(ui, palette, "Дата сборки", &today);
             settings_value_row(
@@ -5747,7 +6322,6 @@ impl DctoolsApp {
         let size = "15 × 15".to_string();
         self.labels.size = size.clone();
         self.single.size = size.clone();
-        self.quick.size = size.clone();
         self.merge.size = size;
         self.labels.code_pos = CodePos::Center;
         self.labels.show_date = true;
@@ -5808,13 +6382,11 @@ impl DctoolsApp {
         } else {
             format!("Маска: {}", self.labels.prod_format.label())
         };
-        ui.allocate_ui_with_layout(
-            egui::vec2(width, ui.available_height()),
-            egui::Layout::top_down(egui::Align::Min),
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .layout(egui::Layout::top_down(egui::Align::Min)),
             |ui| {
-                ui.set_width(width);
                 ui.set_max_width(width);
-                ui.set_clip_rect(ui.available_rect_before_wrap().intersect(ui.clip_rect()));
                 ui.spacing_mut().item_spacing.y = 3.0;
                 ui.horizontal(|ui| {
                     ui.label(
@@ -6228,13 +6800,10 @@ impl DctoolsApp {
 
     fn labels_right_column(&mut self, ui: &mut egui::Ui, palette: &theme::Palette, width: f32) {
         let warning_active = self.labels_size_warning_active();
-        ui.allocate_ui_with_layout(
-            egui::vec2(width, ui.available_height()),
-            egui::Layout::top_down(egui::Align::Min),
+        ui.scope_builder(
+            egui::UiBuilder::new().layout(egui::Layout::top_down(egui::Align::Min)),
             |ui| {
-                ui.set_width(width);
                 ui.set_max_width(width);
-                ui.set_clip_rect(ui.available_rect_before_wrap().intersect(ui.clip_rect()));
                 ui.spacing_mut().item_spacing.y = 6.0;
                 settings_card(ui, palette, "Предпросмотр", None, |ui| {
                     let stage_fill = if palette.dark {
@@ -6430,103 +6999,294 @@ impl DctoolsApp {
 
     fn quick_ui(&mut self, ui: &mut egui::Ui) {
         let palette = self.skin.palette();
-        let available = ui.available_width();
-        let preview_width = (available * 0.45).clamp(240.0, 520.0);
-        let form_width = (available - 24.0).max(320.0);
-        ui.heading("Быстрый DataMatrix");
-        ui.add_space(6.0);
-
-        ui.vertical(|ui| {
-            ui.set_max_width(form_width);
-            let gap = ui.spacing().item_spacing.x;
-            let col_w = ((form_width - gap * 2.0) / 3.0).max(90.0);
-            labeled_field(
-                ui,
-                &palette,
-                "Коды маркировки — по одному в строке",
-                form_width,
-                |ui| {
-                    ui.add(
-                        egui::TextEdit::multiline(&mut self.quick.text)
-                            .desired_rows(8)
-                            .desired_width(ui.available_width())
-                            .hint_text("010880334803571821ABC123…"),
-                    );
-                },
-            );
-            ui.label(hint_text(
-                "Каждый код печатается на отдельном листе A4 и занимает его целиком.",
-                &palette,
-            ));
-            labeled_field(ui, &palette, "Наименование", form_width, |ui| {
-                text_field(ui, &mut self.quick.heading, ui.available_width());
-            });
+        let available = (ui.available_width() - 14.0).max(0.0);
+        let gap = 8.0;
+        let right_w = metrics::RIGHT_PANEL_WIDTH;
+        let two_col = available >= 600.0;
+        let left_w = if two_col {
+            (available - right_w - gap).max(0.0)
+        } else {
+            available
+        };
+        let before = self.quick_fields_snapshot();
+        if two_col {
             ui.horizontal_top(|ui| {
-                labeled_field(
+                ui.spacing_mut().item_spacing.x = gap;
+                self.quick_left_column(ui, &palette, left_w);
+                self.quick_right_column(ui, &palette, right_w);
+            });
+        } else {
+            self.quick_left_column(ui, &palette, left_w);
+            ui.add_space(10.0);
+            self.quick_right_column(ui, &palette, available);
+        }
+        if before != self.quick_fields_snapshot() {
+            self.status = "Готово к работе".to_string();
+            self.is_error = false;
+        }
+    }
+
+    fn quick_fields_snapshot(&self) -> [String; 5] {
+        [
+            self.quick.text.clone(),
+            self.quick.heading.clone(),
+            self.quick.production_date.clone(),
+            self.quick.expiry.clone(),
+            self.quick.batch.clone(),
+        ]
+    }
+
+    fn quick_clear_fields(&mut self) {
+        self.quick.text.clear();
+        self.quick.heading.clear();
+        self.quick.production_date.clear();
+        self.quick.expiry.clear();
+        self.quick.batch.clear();
+        self.status = "Готово к работе".to_string();
+        self.is_error = false;
+    }
+
+    fn quick_left_column(&mut self, ui: &mut egui::Ui, palette: &theme::Palette, width: f32) {
+        ui.scope_builder(
+            egui::UiBuilder::new().layout(egui::Layout::top_down(egui::Align::Min)),
+            |ui| {
+                ui.set_max_width(width);
+                ui.spacing_mut().item_spacing.y = 6.0;
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new("Быстрый DataMatrix")
+                            .size(12.5)
+                            .strong(),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new("Один код на лист A4")
+                                    .size(9.5)
+                                    .color(palette.muted),
+                            )
+                            .truncate(),
+                        );
+                    });
+                });
+                let card_w = (width - 18.0).max(120.0);
+                let col_gap = 6.0;
+                let col3_w = ((card_w - 2.0 * col_gap) / 3.0).max(70.0);
+                let codes_count = parse_csv_codes(&self.quick.text).len();
+
+                settings_card(
                     ui,
-                    &palette,
-                    "Дата производства",
-                    col_w,
+                    palette,
+                    "Коды маркировки",
+                    Some("По одному в строке"),
                     |ui| {
-                        text_field(ui, &mut self.quick.production_date, ui.available_width());
+                        labeled_field(
+                            ui,
+                            palette,
+                            "Коды — по одному в строке",
+                            card_w,
+                            |ui| {
+                                code_list_field(ui, &mut self.quick.text, card_w);
+                            },
+                        );
+                        ui.add_space(4.0);
+                        if codes_count > 0 {
+                            ui.label(hint_text(
+                            format!(
+                                "Кодов: {codes_count} · каждый код печатается на отдельном листе A4"
+                            ),
+                            palette,
+                        ));
+                        } else {
+                            ui.label(hint_text(
+                            "Каждый код печатается на отдельном листе A4 и занимает его целиком.",
+                            palette,
+                        ));
+                        }
                     },
                 );
-                labeled_field(ui, &palette, "Годен до", col_w, |ui| {
-                    text_field(ui, &mut self.quick.expiry, ui.available_width());
-                });
-                labeled_field(ui, &palette, "Партия", col_w, |ui| {
-                    let width = ui.available_width();
-                    let max = field_max_chars(ui, width);
-                    text_field_max(ui, &mut self.quick.batch, width, Some(max));
-                });
-            });
-            ui.checkbox(&mut self.quick.show_code, "Печатать код под меткой");
-            ui.add_space(4.0);
-            folder_field(
-                ui,
-                &palette,
-                "Путь для сохранения",
-                form_width,
-                &mut self.quick.output_dir,
-            );
 
-            ui.add_space(8.0);
-            if style_button_with_icon(
-                ui,
-                &palette,
-                "Сгенерировать PDF",
-                ButtonKind::Primary,
-                Some("download"),
-                true,
-            )
-            .clicked()
-            {
-                self.quick_generate();
-            }
-        });
-        ui.add_space(18.0);
-        ui.vertical(|ui| {
-            ui.label(field_label_text("Предпросмотр", &palette));
-            ui.add_space(8.0);
-            let code = self
-                .quick
-                .text
-                .lines()
-                .map(str::trim)
-                .find(|line| !line.is_empty())
-                .map(str::to_string);
-            let size = self.quick.size.clone();
-            let dm = code
-                .as_deref()
-                .and_then(|code| self.preview_dm(ui.ctx(), code, &size));
-            label_preview(
-                ui,
-                &palette,
-                &self.quick.preview(),
-                preview_width,
-                dm.as_ref(),
-            );
-        });
+                settings_card(
+                    ui,
+                    palette,
+                    "Данные этикетки",
+                    Some("Наименование, сроки"),
+                    |ui| {
+                        labeled_field(ui, palette, "Наименование", card_w, |ui| {
+                            text_field_max_hint(
+                                ui,
+                                &mut self.quick.heading,
+                                card_w,
+                                None,
+                                Some("Например: Крем для рук 50 мл"),
+                            );
+                        });
+                        ui.add_space(6.0);
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = col_gap;
+                            labeled_field(
+                                ui,
+                                palette,
+                                "Дата производства",
+                                col3_w,
+                                |ui| {
+                                    icon_text_field_hint(
+                                        ui,
+                                        palette,
+                                        &mut self.quick.production_date,
+                                        col3_w,
+                                        "calendar",
+                                        "ММ.ГГГГ",
+                                    );
+                                },
+                            );
+                            labeled_field(ui, palette, "Годен до", col3_w, |ui| {
+                                icon_text_field_hint(
+                                    ui,
+                                    palette,
+                                    &mut self.quick.expiry,
+                                    col3_w,
+                                    "calendar",
+                                    "ММ.ГГГГ",
+                                );
+                            });
+                            labeled_field(ui, palette, "Партия", col3_w, |ui| {
+                                let max = field_max_chars(ui, col3_w);
+                                text_field_max_hint(
+                                    ui,
+                                    &mut self.quick.batch,
+                                    col3_w,
+                                    Some(max),
+                                    Some("LOT-2026-01"),
+                                );
+                            });
+                        });
+                        ui.add_space(6.0);
+                        ui.checkbox(&mut self.quick.show_code, "Печатать код под меткой");
+                    },
+                );
+
+                settings_card(
+                    ui,
+                    palette,
+                    "Сохранение",
+                    Some("PDF-файл"),
+                    |ui| {
+                        folder_field(
+                            ui,
+                            palette,
+                            "Путь для сохранения",
+                            card_w,
+                            &mut self.quick.output_dir,
+                        );
+                    },
+                );
+            },
+        );
+    }
+
+    fn quick_right_column(&mut self, ui: &mut egui::Ui, palette: &theme::Palette, width: f32) {
+        ui.scope_builder(
+            egui::UiBuilder::new().layout(egui::Layout::top_down(egui::Align::Min)),
+            |ui| {
+                ui.set_max_width(width);
+                ui.spacing_mut().item_spacing.y = 6.0;
+                settings_card(ui, palette, "Предпросмотр", None, |ui| {
+                    let stage_fill = if palette.dark {
+                        egui::Color32::from_rgb(0x0e, 0x12, 0x18)
+                    } else {
+                        palette.field
+                    };
+                    egui::Frame::new()
+                        .fill(stage_fill)
+                        .stroke(egui::Stroke::new(1.0_f32, palette.border))
+                        .corner_radius(egui::CornerRadius::same(5))
+                        .inner_margin(egui::Margin::same(8))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.horizontal(|ui| {
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        simple_badge(ui, palette, "A4 · 210 × 297 мм");
+                                    },
+                                );
+                            });
+                            ui.add_space(2.0);
+                            ui.vertical_centered(|ui| {
+                                let preview_data = self.quick.preview();
+                                let code = preview_data.code.clone();
+                                let dm = code
+                                    .as_deref()
+                                    .and_then(|code| self.preview_dm(ui.ctx(), code, "210 × 297"));
+                                quick_page_preview(ui, palette, &preview_data, 118.0, dm.as_ref());
+                                ui.add_space(4.0);
+                            });
+                        });
+                    ui.add_space(2.0);
+                    ui.horizontal(|ui| {
+                        ui.label(hint_text("1 код / стр.", palette));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.add(egui::Label::new(hint_text("A4 · Книжная", palette)).truncate());
+                        });
+                    });
+                });
+                settings_card(ui, palette, "Действия", None, |ui| {
+                    let full_w = ui.available_width();
+                    if compact_action_button(
+                        ui,
+                        palette,
+                        "Сгенерировать PDF",
+                        full_w,
+                        true,
+                        Some("download"),
+                    )
+                    .clicked()
+                    {
+                        self.quick_generate();
+                    }
+                    ui.add_space(4.0);
+                    ui.columns(2, |cols| {
+                        let w = cols[0].available_width();
+                        if compact_action_button(
+                            &mut cols[0],
+                            palette,
+                            "Печать",
+                            w,
+                            false,
+                            Some("printer"),
+                        )
+                        .clicked()
+                        {
+                            self.print_last_pdf();
+                        }
+                        if compact_action_button(
+                            &mut cols[1],
+                            palette,
+                            "Папка",
+                            w,
+                            false,
+                            Some("folder-open"),
+                        )
+                        .clicked()
+                        {
+                            self.open_output_dir();
+                        }
+                    });
+                    ui.add_space(4.0);
+                    let (line, _) = ui.allocate_exact_size(
+                        egui::vec2(ui.available_width(), 1.0),
+                        egui::Sense::hover(),
+                    );
+                    ui.painter().rect_filled(line, 0, palette.border);
+                    ui.add_space(4.0);
+                    if utility_action_button(ui, palette, "Очистить поля", full_w).clicked()
+                    {
+                        self.quick_clear_fields();
+                    }
+                });
+            },
+        );
     }
 
     fn pdf_ui(&mut self, ui: &mut egui::Ui) {
@@ -6608,30 +7368,16 @@ impl DctoolsApp {
         ui.add_space(6.0);
 
         ui.horizontal(|ui| {
-            if style_button_with_icon(
-                ui,
-                &palette,
-                "Добавить PDF…",
-                ButtonKind::Primary,
-                Some("files"),
-                true,
-            )
-            .clicked()
+            if compact_action_button(ui, &palette, "Добавить PDF…", 150.0, true, Some("files"))
+                .clicked()
                 && let Some(paths) = rfd::FileDialog::new()
                     .add_filter("PDF", &["pdf"])
                     .pick_files()
             {
                 self.merge.files.extend(paths);
             }
-            if style_button_with_icon(
-                ui,
-                &palette,
-                "Очистить список",
-                ButtonKind::Secondary,
-                Some("trash"),
-                true,
-            )
-            .clicked()
+            if compact_action_button(ui, &palette, "Очистить список", 160.0, false, Some("trash"))
+                .clicked()
             {
                 self.merge.files.clear();
             }
@@ -6727,15 +7473,8 @@ impl DctoolsApp {
 
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            if style_button_with_icon(
-                ui,
-                &palette,
-                "Объединить PDF",
-                ButtonKind::Primary,
-                Some("files"),
-                true,
-            )
-            .clicked()
+            if compact_action_button(ui, &palette, "Объединить PDF", 170.0, true, Some("files"))
+                .clicked()
             {
                 self.merge_pdfs();
             }
@@ -6744,13 +7483,20 @@ impl DctoolsApp {
                 .last_pdf
                 .as_ref()
                 .is_some_and(|path| path.is_file());
-            if style_button_enabled(
+            if crate::progress::centered_button(
                 ui,
                 &palette,
                 "Открыть объединённый PDF",
-                ButtonKind::Secondary,
+                crate::progress::CenteredButtonDims {
+                    width: 230.0,
+                    height: 25.0,
+                    primary: false,
+                },
+                None,
                 can_open,
-            ) {
+            )
+            .clicked()
+            {
                 self.open_merged_pdf();
             }
         });
@@ -6758,154 +7504,504 @@ impl DctoolsApp {
 
     fn scanner_ui(&mut self, ui: &mut egui::Ui) {
         let palette = self.skin.palette();
-        let form_width = ui.available_width();
-        let gap = ui.spacing().item_spacing.x;
-        ui.heading("Сканер");
-        ui.add_space(6.0);
+        let available = (ui.available_width() - 14.0).max(0.0);
+        let gap = 8.0;
+        let right_w = SCANNER_RIGHT_PANEL_WIDTH;
+        let two_col = available >= 600.0;
+        let left_w = if two_col {
+            (available - right_w - gap).max(0.0)
+        } else {
+            available
+        };
+        if two_col {
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                self.scanner_left_column(ui, &palette, left_w);
+                self.scanner_right_column(ui, &palette, right_w);
+            });
+        } else {
+            self.scanner_left_column(ui, &palette, left_w);
+            ui.add_space(10.0);
+            self.scanner_right_column(ui, &palette, available);
+        }
+    }
 
-        let baud_w = 130.0;
-        let port_w = ((form_width - baud_w - gap) * 0.55).clamp(260.0, 420.0);
-        ui.horizontal_top(|ui| {
-            labeled_field(ui, &palette, "COM-порт", port_w, |ui| {
+    fn scanner_left_column(&mut self, ui: &mut egui::Ui, palette: &theme::Palette, width: f32) {
+        ui.scope_builder(
+            egui::UiBuilder::new().layout(egui::Layout::top_down(egui::Align::Min)),
+            |ui| {
+                ui.set_max_width(width);
+                ui.spacing_mut().item_spacing.y = 4.0;
                 ui.horizontal(|ui| {
-                    let current = self
-                        .scanner
-                        .port
-                        .clone()
-                        .unwrap_or_else(|| "нет портов".to_string());
-                    egui::ComboBox::from_id_salt("scanner_port")
-                        .selected_text(current)
-                        .width(140.0)
-                        .show_ui(ui, |ui| {
-                            for port in self.scanner.ports.clone() {
-                                let selected = self.scanner.port.as_deref() == Some(port.as_str());
-                                if ui.selectable_label(selected, &port).clicked() {
-                                    self.scanner.port = Some(port);
+                    ui.label(egui::RichText::new("Сканер").size(12.5).strong());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(
+                                    "Проверка COM-порта и потока DataMatrix в реальном времени",
+                                )
+                                .size(9.5)
+                                .color(palette.muted),
+                            )
+                            .truncate(),
+                        );
+                    });
+                });
+
+                let inner_gap = 6.0;
+                let connected = self.scanner.connected();
+                let pill_text = self
+                    .scanner
+                    .connected_label
+                    .clone()
+                    .unwrap_or_else(|| "Порт закрыт".to_string());
+
+                settings_card_tight(
+                    ui,
+                    palette,
+                    "Настройки COM-порта",
+                    Some("параметры кадра"),
+                    |ui| {
+                        let inner = ui.available_width();
+                        let two_w = ((inner - inner_gap) / 2.0).max(80.0);
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = inner_gap;
+                            labeled_field(ui, palette, "COM-порт", two_w, |ui| {
+                                let current = self
+                                    .scanner
+                                    .port
+                                    .clone()
+                                    .unwrap_or_else(|| "нет портов".to_string());
+                                egui::ComboBox::from_id_salt("scanner_port")
+                                    .selected_text(current)
+                                    .width(two_w)
+                                    .show_ui(ui, |ui| {
+                                        for port in self.scanner.ports.clone() {
+                                            let selected =
+                                                self.scanner.port.as_deref() == Some(port.as_str());
+                                            if ui.selectable_label(selected, &port).clicked() {
+                                                self.scanner.port = Some(port);
+                                            }
+                                        }
+                                    });
+                            });
+                            labeled_field(ui, palette, "Скорость (Baud)", two_w, |ui| {
+                                egui::ComboBox::from_id_salt("scanner_baud")
+                                    .selected_text(self.scanner.baud.to_string())
+                                    .width(two_w)
+                                    .show_ui(ui, |ui| {
+                                        for baud in [9600u32, 19200, 38400, 57600, 115200] {
+                                            ui.selectable_value(
+                                                &mut self.scanner.baud,
+                                                baud,
+                                                baud.to_string(),
+                                            );
+                                        }
+                                    });
+                            });
+                        });
+                        ui.add_space(4.0);
+                        let four_w = ((inner - 3.0 * inner_gap) / 4.0).max(60.0);
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = inner_gap;
+                            labeled_field(ui, palette, "Биты данных", four_w, |ui| {
+                                egui::ComboBox::from_id_salt("scanner_data_bits")
+                                    .selected_text(self.scanner.data_bits.to_string())
+                                    .width(four_w)
+                                    .show_ui(ui, |ui| {
+                                        for bits in [8u8, 7] {
+                                            ui.selectable_value(
+                                                &mut self.scanner.data_bits,
+                                                bits,
+                                                bits.to_string(),
+                                            );
+                                        }
+                                    });
+                            });
+                            labeled_field(ui, palette, "Чётность", four_w, |ui| {
+                                egui::ComboBox::from_id_salt("scanner_parity")
+                                    .selected_text(self.scanner.parity.label())
+                                    .width(four_w)
+                                    .show_ui(ui, |ui| {
+                                        for parity in [
+                                            dctools_scan::Parity::None,
+                                            dctools_scan::Parity::Even,
+                                            dctools_scan::Parity::Odd,
+                                        ] {
+                                            ui.selectable_value(
+                                                &mut self.scanner.parity,
+                                                parity,
+                                                parity.label(),
+                                            );
+                                        }
+                                    });
+                            });
+                            labeled_field(ui, palette, "Стоп-биты", four_w, |ui| {
+                                egui::ComboBox::from_id_salt("scanner_stop_bits")
+                                    .selected_text(self.scanner.stop_bits.to_string())
+                                    .width(four_w)
+                                    .show_ui(ui, |ui| {
+                                        for bits in [1u8, 2] {
+                                            ui.selectable_value(
+                                                &mut self.scanner.stop_bits,
+                                                bits,
+                                                bits.to_string(),
+                                            );
+                                        }
+                                    });
+                            });
+                            labeled_field(ui, palette, "Поток", four_w, |ui| {
+                                egui::ComboBox::from_id_salt("scanner_flow")
+                                    .selected_text(self.scanner.flow.label())
+                                    .width(four_w)
+                                    .show_ui(ui, |ui| {
+                                        for flow in [
+                                            dctools_scan::FlowControl::None,
+                                            dctools_scan::FlowControl::RtsCts,
+                                            dctools_scan::FlowControl::XonXoff,
+                                        ] {
+                                            ui.selectable_value(
+                                                &mut self.scanner.flow,
+                                                flow,
+                                                flow.label(),
+                                            );
+                                        }
+                                    });
+                            });
+                        });
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = inner_gap;
+                            let half = ((inner - inner_gap) / 2.0).max(70.0);
+                            if compact_action_button(
+                                ui,
+                                palette,
+                                "Обновить порты",
+                                half,
+                                false,
+                                None,
+                            )
+                            .clicked()
+                            {
+                                self.scanner_refresh_ports(true);
+                            }
+                            let label = if self.scanner.connected() {
+                                "Отключить"
+                            } else {
+                                "Подключить"
+                            };
+                            if compact_action_button(ui, palette, label, half, false, None)
+                                .clicked()
+                            {
+                                if self.scanner.connected() {
+                                    self.scanner_disconnect();
+                                } else {
+                                    self.scanner_connect();
                                 }
                             }
                         });
-                    if style_button_with_icon(
-                        ui,
-                        &palette,
-                        "Обновить",
-                        ButtonKind::Secondary,
-                        Some("refresh-cw"),
-                        true,
-                    )
-                    .clicked()
+                    },
+                );
+
+                settings_card_right(
+                    ui,
+                    palette,
+                    "Режим проверки",
+                    4,
+                    |ui| scanner_status_pill(ui, palette, connected, &pill_text),
+                    |ui| {
+                        let inner = ui.available_width();
+                        let half = ((inner - inner_gap) / 2.0).max(70.0);
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = inner_gap;
+                            if compact_action_button(
+                                ui,
+                                palette,
+                                "Ожидать сканирование",
+                                half,
+                                false,
+                                None,
+                            )
+                            .clicked()
+                            {
+                                self.scanner_wait_for_scan();
+                            }
+                            if compact_action_button(
+                                ui,
+                                palette,
+                                "Отправить тестовый запрос",
+                                half,
+                                false,
+                                None,
+                            )
+                            .clicked()
+                            {
+                                self.scanner_send_test_request();
+                            }
+                        });
+                        ui.add_space(4.0);
+                        let (line, _) = ui.allocate_exact_size(
+                            egui::vec2(ui.available_width(), 1.0),
+                            egui::Sense::hover(),
+                        );
+                        ui.painter().rect_filled(line, 0, palette.border);
+                        ui.add_space(4.0);
+                        let third = ((inner - 2.0 * inner_gap) / 3.0).max(55.0);
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = inner_gap;
+                            if compact_action_button(
+                                ui,
+                                palette,
+                                "Очистить лог",
+                                third,
+                                false,
+                                None,
+                            )
+                            .clicked()
+                            {
+                                self.scanner_clear_log();
+                            }
+                            if compact_action_button(
+                                ui,
+                                palette,
+                                "Сохранить CSV",
+                                third,
+                                false,
+                                None,
+                            )
+                            .clicked()
+                            {
+                                self.scanner_save_csv();
+                            }
+                            if compact_action_button(
+                                ui,
+                                palette,
+                                "Журнал диагностики",
+                                third,
+                                false,
+                                None,
+                            )
+                            .clicked()
+                            {
+                                self.scanner_diag_text = Some(dctools_scan::collect_diagnostic());
+                                self.show_scanner_diag = true;
+                            }
+                        });
+                    },
+                );
+
+                settings_card_tight(
+                    ui,
+                    palette,
+                    "Поток данных",
+                    Some("ASCII / HEX / время"),
+                    |ui| {
+                        let log_width = ui.available_width();
+                        egui::Frame::new()
+                            .fill(egui::Color32::from_rgb(0x0e, 0x12, 0x18))
+                            .stroke(egui::Stroke::new(1.0_f32, palette.border))
+                            .corner_radius(egui::CornerRadius::same(5))
+                            .inner_margin(egui::Margin::same(6))
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.set_min_height(120.0);
+                                ui.set_max_height(120.0);
+                                egui::ScrollArea::vertical()
+                                    .id_salt("scanner_log")
+                                    .auto_shrink([false, false])
+                                    .stick_to_bottom(true)
+                                    .show(ui, |ui| {
+                                        if self.scanner.log.is_empty() {
+                                            ui.label(
+                                                egui::RichText::new("Журнал пуст")
+                                                    .monospace()
+                                                    .size(10.0)
+                                                    .color(scan_log_muted()),
+                                            );
+                                        } else {
+                                            for entry in &self.scanner.log {
+                                                let job = scan_log_job(
+                                                    entry,
+                                                    (log_width - 12.0).max(80.0),
+                                                );
+                                                ui.add(egui::Label::new(job).selectable(true));
+                                            }
+                                        }
+                                    });
+                            });
+                    },
+                );
+            },
+        );
+    }
+
+    fn scanner_right_column(&mut self, ui: &mut egui::Ui, palette: &theme::Palette, width: f32) {
+        ui.scope_builder(
+            egui::UiBuilder::new().layout(egui::Layout::top_down(egui::Align::Min)),
+            |ui| {
+                ui.set_max_width(width);
+                ui.spacing_mut().item_spacing.y = 6.0;
+                let last_code = self.scanner.last_code.clone();
+                let dm = last_code
+                    .as_deref()
+                    .and_then(|code| self.preview_dm(ui.ctx(), code, "20 × 20"));
+                let count = self.scanner.codes.len();
+                let port = self.scanner.port.clone().unwrap_or_else(|| "—".to_string());
+                let meta = format!(
+                    "{port} @ {} {}",
+                    self.scanner.baud,
+                    self.scanner.frame_label()
+                );
+
+                settings_card(
+                    ui,
+                    palette,
+                    "Последний код",
+                    Some("DataMatrix"),
+                    |ui| {
+                        let stage_fill = if palette.dark {
+                            egui::Color32::from_rgb(0x0e, 0x12, 0x18)
+                        } else {
+                            palette.field
+                        };
+                        egui::Frame::new()
+                            .fill(stage_fill)
+                            .stroke(egui::Stroke::new(1.0_f32, palette.border))
+                            .corner_radius(egui::CornerRadius::same(5))
+                            .inner_margin(egui::Margin::same(8))
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                let (rect, _) = ui.allocate_exact_size(
+                                    egui::vec2(ui.available_width(), 142.0),
+                                    egui::Sense::hover(),
+                                );
+                                if let Some(code) = last_code.as_deref() {
+                                    let dm_rect = egui::Rect::from_center_size(
+                                        egui::pos2(rect.center().x, rect.top() + 46.0),
+                                        egui::vec2(56.0, 56.0),
+                                    );
+                                    ui.painter().rect_filled(
+                                        dm_rect.expand(4.0),
+                                        egui::CornerRadius::same(4),
+                                        egui::Color32::WHITE,
+                                    );
+                                    if let Some(texture) = dm.as_ref() {
+                                        ui.painter().image(
+                                            texture.id(),
+                                            dm_rect,
+                                            egui::Rect::from_min_max(
+                                                egui::pos2(0.0, 0.0),
+                                                egui::pos2(1.0, 1.0),
+                                            ),
+                                            egui::Color32::WHITE,
+                                        );
+                                    } else if let Some(icon) = theme::icon(
+                                        "datamatrix",
+                                        egui::Color32::from_rgb(0x11, 0x11, 0x11),
+                                        44.0,
+                                    ) {
+                                        ui.put(
+                                            egui::Rect::from_center_size(
+                                                dm_rect.center(),
+                                                egui::vec2(44.0, 44.0),
+                                            ),
+                                            icon,
+                                        );
+                                    }
+                                    let display: String =
+                                        code.chars().filter(|c| !c.is_control()).collect();
+                                    let text_rect = egui::Rect::from_min_max(
+                                        egui::pos2(rect.left(), rect.top() + 92.0),
+                                        egui::pos2(rect.right(), rect.bottom()),
+                                    );
+                                    ui.allocate_new_ui(
+                                        egui::UiBuilder::new().max_rect(text_rect),
+                                        |ui| {
+                                            ui.set_width(text_rect.width());
+                                            ui.with_layout(
+                                                egui::Layout::top_down(egui::Align::Center),
+                                                |ui| {
+                                                    ui.add(
+                                                        egui::Label::new(
+                                                            egui::RichText::new(display)
+                                                                .monospace()
+                                                                .size(10.0)
+                                                                .color(palette.text),
+                                                        )
+                                                        .truncate(),
+                                                    );
+                                                },
+                                            );
+                                        },
+                                    );
+                                } else {
+                                    ui.painter().text(
+                                        rect.center(),
+                                        egui::Align2::CENTER_CENTER,
+                                        "—",
+                                        egui::FontId::proportional(20.0),
+                                        palette.muted,
+                                    );
+                                }
+                            });
+                        ui.add_space(2.0);
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                egui::RichText::new(format!("Получено кодов: {count}"))
+                                    .size(10.5)
+                                    .color(palette.muted),
+                            );
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(meta)
+                                                .size(10.5)
+                                                .color(palette.muted),
+                                        )
+                                        .truncate(),
+                                    );
+                                },
+                            );
+                        });
+                    },
+                );
+
+                settings_card(ui, palette, "Действия", None, |ui| {
+                    let full_w = ui.available_width();
+                    if compact_action_button(ui, palette, "Сохранить CSV…", full_w, true, None)
+                        .clicked()
                     {
-                        self.scanner.ports = dctools_scan::available_ports()
-                            .into_iter()
-                            .map(|port| port.port_name)
-                            .collect();
-                        if self.scanner.port.is_none() {
-                            self.scanner.port = self.scanner.ports.first().cloned();
-                        }
+                        self.scanner_save_csv();
                     }
-                });
-            });
-            labeled_field(ui, &palette, "Скорость", baud_w, |ui| {
-                egui::ComboBox::from_id_salt("scanner_baud")
-                    .selected_text(self.scanner.baud.to_string())
-                    .width(ui.available_width())
-                    .show_ui(ui, |ui| {
-                        for baud in [9600u32, 19200, 38400, 57600, 115200] {
-                            ui.selectable_value(&mut self.scanner.baud, baud, baud.to_string());
+                    ui.add_space(4.0);
+                    ui.columns(2, |cols| {
+                        let w = cols[0].available_width();
+                        if compact_action_button(&mut cols[0], palette, "Печать", w, false, None)
+                            .clicked()
+                        {
+                            self.scanner_print_log();
+                        }
+                        if compact_action_button(&mut cols[1], palette, "Папка", w, false, None)
+                            .clicked()
+                        {
+                            self.scanner_open_folder();
                         }
                     });
-            });
-        });
-
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            let connected = self.scanner.scanner.is_some();
-            if !connected
-                && style_button_with_icon(
-                    ui,
-                    &palette,
-                    "Подключить",
-                    ButtonKind::Primary,
-                    Some("zap"),
-                    true,
-                )
-                .clicked()
-            {
-                self.scanner_connect();
-            }
-            if connected
-                && style_button_with_icon(
-                    ui,
-                    &palette,
-                    "Отключить",
-                    ButtonKind::Secondary,
-                    Some("power"),
-                    true,
-                )
-                .clicked()
-            {
-                self.scanner_disconnect();
-            }
-            ui.label(value_text(format!(
-                "Получено кодов: {}",
-                self.scanner.codes.len()
-            )));
-        });
-
-        ui.add_space(8.0);
-        for code in self.scanner.codes.iter().rev() {
-            ui.label(code.replace('\u{1d}', ""));
-        }
-
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            if style_button_with_icon(
-                ui,
-                &palette,
-                "Сохранить CSV…",
-                ButtonKind::Primary,
-                Some("file-spreadsheet"),
-                true,
-            )
-            .clicked()
-                && let Some(path) = rfd::FileDialog::new()
-                    .set_file_name("коды.csv")
-                    .add_filter("CSV", &["csv"])
-                    .save_file()
-            {
-                match write_codes_csv(&path, &self.scanner.codes, Separator::Raw) {
-                    Ok(count) => self.set_status(
-                        format!("Сохранено {count} кодов: {}", path.display()),
-                        false,
-                    ),
-                    Err(err) => self.set_status(format!("Ошибка записи CSV: {err}"), true),
-                }
-            }
-            if style_button_with_icon(
-                ui,
-                &palette,
-                "Очистить",
-                ButtonKind::Secondary,
-                Some("trash"),
-                true,
-            )
-            .clicked()
-            {
-                self.scanner.codes.clear();
-            }
-            if style_button_with_icon(
-                ui,
-                &palette,
-                "Журнал диагностики…",
-                ButtonKind::Secondary,
-                Some("scroll-text"),
-                true,
-            )
-            .clicked()
-            {
-                self.scanner_diag_text = Some(dctools_scan::collect_diagnostic());
-                self.show_scanner_diag = true;
-            }
-        });
+                    ui.add_space(4.0);
+                    let (line, _) = ui.allocate_exact_size(
+                        egui::vec2(ui.available_width(), 1.0),
+                        egui::Sense::hover(),
+                    );
+                    ui.painter().rect_filled(line, 0, palette.border);
+                    ui.add_space(4.0);
+                    if utility_action_button(ui, palette, "Очистить", full_w).clicked() {
+                        self.scanner_clear_all();
+                    }
+                });
+            },
+        );
     }
 
     fn journal_ui(&mut self, ui: &mut egui::Ui) {
@@ -7378,6 +8474,18 @@ fn size_badge(ui: &mut egui::Ui, palette: &theme::Palette, size: &str, warn: boo
             } else {
                 palette.muted
             }));
+        });
+}
+
+/// Нейтральная плашка-бейдж (например, «A4 · 210 × 297 мм»).
+fn simple_badge(ui: &mut egui::Ui, palette: &theme::Palette, text: &str) {
+    egui::Frame::new()
+        .fill(palette.card_alt)
+        .stroke(egui::Stroke::new(1.0_f32, palette.border))
+        .corner_radius(egui::CornerRadius::same(4))
+        .inner_margin(egui::Margin::symmetric(5, 1))
+        .show(ui, |ui| {
+            ui.label(egui::RichText::new(text).size(9.0).color(palette.muted));
         });
 }
 
@@ -8352,6 +9460,109 @@ fn text_field(ui: &mut egui::Ui, text: &mut String, width: f32) {
     );
 }
 
+/// Поле ввода кода маркировки: моноширинный шрифт и приглушённый плейсхолдер.
+fn mono_text_field_hint(ui: &mut egui::Ui, text: &mut String, width: f32, placeholder: &str) {
+    ui.add(
+        egui::TextEdit::singleline(text)
+            .desired_width(width)
+            .clip_text(true)
+            .font(egui::FontId::monospace(10.5))
+            .hint_text(
+                egui::RichText::new(placeholder)
+                    .size(10.5)
+                    .color(egui::Color32::from_rgb(0x6f, 0x7b, 0x91)),
+            )
+            .vertical_align(egui::Align::Center)
+            .min_size(egui::vec2(width, metrics::CONTROLS_HEIGHT)),
+    );
+}
+
+/// Многострочное поле со списком кодов маркировки: моноширинный шрифт и
+/// приглушённый плейсхолдер.
+fn code_list_field(ui: &mut egui::Ui, text: &mut String, width: f32) {
+    ui.add(
+        egui::TextEdit::multiline(text)
+            .desired_rows(5)
+            .desired_width(width)
+            .font(egui::FontId::monospace(10.5))
+            .hint_text(
+                egui::RichText::new("010880334803571821ABC123…")
+                    .size(10.5)
+                    .color(egui::Color32::from_rgb(0x6f, 0x7b, 0x91)),
+            ),
+    );
+}
+
+/// Однострочное поле с иконкой слева и плейсхолдером: только оформление,
+/// без маски и валидации даты (логика вкладки «Этикетка» не меняется).
+fn icon_text_field_hint(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    text: &mut String,
+    width: f32,
+    icon: &str,
+    placeholder: &str,
+) {
+    let hovered = ui.rect_contains_pointer(egui::Rect::from_min_size(
+        ui.cursor().min,
+        egui::vec2(width, metrics::CONTROLS_HEIGHT),
+    ));
+    let fill = if hovered {
+        palette.card_alt
+    } else {
+        palette.field
+    };
+    let stroke_color = if hovered {
+        palette.accent
+    } else {
+        palette.border
+    };
+    ui.allocate_ui_with_layout(
+        egui::vec2(width, metrics::CONTROLS_HEIGHT),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            egui::Frame::new()
+                .fill(fill)
+                .stroke(egui::Stroke::new(1.0_f32, stroke_color))
+                .corner_radius(egui::CornerRadius::same(8))
+                .inner_margin(egui::Margin::symmetric(8, 0))
+                .show(ui, |ui| {
+                    ui.set_min_width((width - 16.0).max(40.0));
+                    ui.set_min_height(metrics::CONTROLS_HEIGHT);
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    let visuals = ui.visuals_mut();
+                    for widget in [
+                        &mut visuals.widgets.inactive,
+                        &mut visuals.widgets.active,
+                        &mut visuals.widgets.hovered,
+                        &mut visuals.widgets.open,
+                    ] {
+                        widget.weak_bg_fill = egui::Color32::TRANSPARENT;
+                        widget.bg_fill = egui::Color32::TRANSPARENT;
+                        widget.bg_stroke = egui::Stroke::NONE;
+                        widget.expansion = 0.0;
+                    }
+                    if let Some(image) = crate::theme::icon(icon, palette.muted, 16.0) {
+                        ui.add(image);
+                    }
+                    let field_w = (width - 24.0 - 20.0).max(40.0);
+                    let hint = egui::RichText::new(placeholder)
+                        .size(13.0)
+                        .color(palette.muted);
+                    ui.add(
+                        egui::TextEdit::singleline(text)
+                            .desired_width(field_w)
+                            .clip_text(true)
+                            .hint_text(hint)
+                            .vertical_align(egui::Align::Center)
+                            .frame(false)
+                            .min_size(egui::vec2(field_w, metrics::CONTROLS_HEIGHT)),
+                    );
+                });
+        },
+    );
+}
+
 fn non_empty(text: &str) -> Option<String> {
     let trimmed = text.trim();
     if trimmed.is_empty() {
@@ -8496,12 +9707,13 @@ fn label_preview_dm_rect(inner: egui::Rect, code_pos: CodePos) -> (egui::Rect, f
     let dm_x = match code_pos {
         CodePos::Left => inner.left(),
         CodePos::Right => inner.right() - dm_size,
-        CodePos::Center => inner.left() + (inner.width() - dm_size) / 2.0,
+        _ => inner.left() + (inner.width() - dm_size) / 2.0,
     };
-    let dm_y = if side {
-        inner.center().y - dm_size / 2.0
-    } else {
-        inner.top()
+    let dm_y = match code_pos {
+        CodePos::Left | CodePos::Right => inner.center().y - dm_size / 2.0,
+        CodePos::Top => inner.top(),
+        CodePos::Bottom => inner.bottom() - dm_size,
+        CodePos::Center => inner.top(),
     };
     (
         egui::Rect::from_min_size(egui::pos2(dm_x, dm_y), egui::vec2(dm_size, dm_size)),
@@ -8645,14 +9857,15 @@ fn label_preview(
     }
 
     // Раскладка как в оригинале: по центру — DM сверху, строки по центру
-    // под ним; слева/справа — DM сбоку по центру высоты, текст в соседней
-    // колонке с отступом 6 pt.
+    // под ним; сверху/снизу — DM над или под текстом; слева/справа — DM
+    // сбоку по центру высоты, текст в соседней колонке с отступом 6 pt.
     // На квадратной этикетке боковая раскладка не имеет смысла.
-    let code_pos = if is_square_size(&data.size) {
-        CodePos::Center
-    } else {
-        data.code_pos
-    };
+    let code_pos =
+        if is_square_size(&data.size) && matches!(data.code_pos, CodePos::Left | CodePos::Right) {
+            CodePos::Center
+        } else {
+            data.code_pos
+        };
     let side = matches!(code_pos, CodePos::Left | CodePos::Right);
     let gap = 6.0 * 0.3528 * px_per_mm;
     let (dm_rect, dm_size) = label_preview_dm_rect(inner, code_pos);
@@ -8697,12 +9910,22 @@ fn label_preview(
         } else {
             ink
         };
-        let start_y = dm_rect.bottom() + 5.0;
+        let lines = preview_small_lines(data);
+        let shown: Vec<&String> = lines.iter().take(4).collect();
         let line_h = 6.5;
+        let bottom_code = matches!(code_pos, CodePos::Bottom);
+        let start_y = if bottom_code {
+            (dm_rect.top() - 5.0 - shown.len() as f32 * line_h).max(inner.top())
+        } else {
+            dm_rect.bottom() + 5.0
+        };
         let painter = ui.painter();
-        for (index, line) in preview_small_lines(data).iter().take(4).enumerate() {
+        for (index, line) in shown.iter().enumerate() {
             let y = start_y + index as f32 * line_h;
             if y + line_h > inner.bottom() + 0.5 {
+                break;
+            }
+            if bottom_code && y + line_h > dm_rect.top() - 1.0 {
                 break;
             }
             painter.text(
@@ -8716,14 +9939,14 @@ fn label_preview(
         return;
     }
 
-    // Текстовый столбец: по центру — вся ширина, сбоку — рядом с DM.
+    // Текстовый столбец: по центру/сверху/снизу — вся ширина, сбоку — рядом с DM.
     let (text_x, text_w) = match code_pos {
-        CodePos::Center => (inner.left(), inner.width()),
         CodePos::Left => (
             inner.left() + dm_size + gap,
             (inner.width() - dm_size - gap).max(8.0),
         ),
         CodePos::Right => (inner.left(), (inner.width() - dm_size - gap).max(8.0)),
+        CodePos::Center | CodePos::Top | CodePos::Bottom => (inner.left(), inner.width()),
     };
     let text_w_mm = text_w / px_per_mm;
     let col_center = text_x + text_w / 2.0;
@@ -8767,13 +9990,21 @@ fn label_preview(
     }
 
     let total_h: f32 = lines.iter().map(|(_, px, _, _)| px * 1.25).sum();
+    let bottom_code = matches!(code_pos, CodePos::Bottom);
+    let limit_y = if bottom_code {
+        (dm_rect.top() - 1.0).max(inner.top())
+    } else {
+        inner.bottom()
+    };
     let mut y = if side {
         (inner.center().y - total_h / 2.0).max(inner.top())
+    } else if bottom_code {
+        (dm_rect.top() - 4.0 - total_h).max(inner.top())
     } else {
         dm_rect.bottom() + 4.0
     };
     for (line, px, bold, mono) in lines {
-        if y + px > inner.bottom() {
+        if y + px > limit_y {
             break;
         }
         let font = if mono {
@@ -8808,6 +10039,125 @@ fn label_preview(
             );
         }
         y += px * 1.25;
+    }
+}
+
+/// Подписи под DataMatrix на листе A4 («Быстрый DataMatrix»): тот же набор,
+/// порядок и перенос, что и в `generate_codes_pdf`.
+fn quick_page_lines(data: &PreviewData) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    let heading = data.heading.trim();
+    if !heading.is_empty() {
+        lines.push(heading.to_string());
+    }
+    let date = data.date.trim();
+    if !date.is_empty() {
+        lines.push(format!("Дата производства: {date}"));
+    }
+    let expiry = data.expiry.trim();
+    if !expiry.is_empty() {
+        lines.push(format!("Годен до: {expiry}"));
+    }
+    let batch = data.batch.trim();
+    if !batch.is_empty() {
+        lines.push(format!("Партия: {batch}"));
+    }
+    if data.show_code
+        && let Some(code) = data.code.as_deref()
+    {
+        let shown = code.replace('\u{1d}', "");
+        if !shown.is_empty() {
+            lines.push(shown);
+        }
+    }
+    lines
+        .into_iter()
+        .flat_map(|line| wrap_preview(&line, 118))
+        .collect()
+}
+
+/// Компактный предпросмотр листа A4: DataMatrix по центру с полями 10 мм и
+/// подписи под ним — та же раскладка, что в `generate_codes_pdf`.
+fn quick_page_preview(
+    ui: &mut egui::Ui,
+    _palette: &theme::Palette,
+    data: &PreviewData,
+    width: f32,
+    dm: Option<&egui::TextureHandle>,
+) {
+    let height = width * 297.0 / 210.0;
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
+    let painter = ui.painter().with_clip_rect(rect);
+    let paper = egui::Color32::WHITE;
+    let ink = egui::Color32::from_rgb(0x11, 0x11, 0x11);
+    ui.painter()
+        .rect_filled(rect, egui::CornerRadius::same(4), paper);
+    painter.rect_stroke(
+        rect,
+        egui::CornerRadius::same(4),
+        egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(0xbf, 0xc5, 0xcf)),
+        egui::StrokeKind::Inside,
+    );
+
+    let px_per_mm = rect.width() / 210.0;
+    let margin = 10.0_f32;
+    let area_w = 210.0 - 2.0 * margin;
+    let lines = quick_page_lines(data);
+    let band = if lines.is_empty() {
+        0.0
+    } else {
+        (3.0 + lines.len() as f32 * 4.2).min(297.0 * 0.35)
+    };
+    let area_h = (297.0 - 2.0 * margin - band).max(20.0);
+    let side_mm = area_w.min(area_h).max(10.0);
+    let side = side_mm * px_per_mm;
+    let dm_x = rect.left() + (rect.width() - side) / 2.0;
+    let dm_y = rect.top() + (margin + (area_h - side_mm) / 2.0) * px_per_mm;
+    let dm_rect = egui::Rect::from_min_size(egui::pos2(dm_x, dm_y), egui::vec2(side, side));
+    if let Some(texture) = dm {
+        painter.image(
+            texture.id(),
+            dm_rect,
+            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+            egui::Color32::WHITE,
+        );
+    } else if let Some(icon) = theme::icon("data-matrix-edit", ink, side) {
+        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(dm_rect), |ui| {
+            ui.centered_and_justified(|ui| {
+                ui.add(icon);
+            });
+        });
+    } else {
+        let cell = side / 8.0;
+        for row in 0..8 {
+            for col in 0..8 {
+                if (row + col) % 3 != 0 {
+                    let cell_rect = egui::Rect::from_min_size(
+                        egui::pos2(dm_x + col as f32 * cell, dm_y + row as f32 * cell),
+                        egui::vec2(cell, cell),
+                    );
+                    ui.painter()
+                        .rect_filled(cell_rect, egui::CornerRadius::ZERO, ink);
+                }
+            }
+        }
+    }
+
+    let font_px = (8.0_f32 * 0.3528 * px_per_mm).clamp(3.5, 8.0);
+    let mut text_y = margin + area_h + 3.0;
+    for line in lines.iter().take(24) {
+        if text_y + 4.2 > 297.0 - margin {
+            break;
+        }
+        let y = rect.top() + text_y * px_per_mm;
+        painter.text(
+            egui::pos2(rect.center().x, y),
+            egui::Align2::CENTER_TOP,
+            line,
+            egui::FontId::proportional(font_px),
+            ink.gamma_multiply(0.9),
+        );
+        text_y += 4.2;
     }
 }
 
@@ -8852,7 +10202,7 @@ impl SingleState {
                 Some(self.code.clone())
             },
             show_code: self.show_code,
-            code_pos: CodePos::Center,
+            code_pos: self.code_pos,
             font_heading: 0.0,
             font_price: 0.0,
             font_date: 0.0,
@@ -8870,7 +10220,7 @@ impl SingleState {
 impl QuickState {
     fn preview(&self) -> PreviewData {
         PreviewData {
-            size: self.size.clone(),
+            size: "210 × 297".to_string(),
             heading: self.heading.clone(),
             price: String::new(),
             date: self.production_date.clone(),
@@ -9017,18 +10367,19 @@ fn settings_category_item(
     .clicked()
 }
 
-fn settings_card<R>(
+fn settings_card_with_margin<R>(
     ui: &mut egui::Ui,
     palette: &theme::Palette,
     title: &str,
     hint: Option<&str>,
+    margin_y: i8,
     add_contents: impl FnOnce(&mut egui::Ui) -> R,
 ) -> R {
     egui::Frame::new()
         .fill(palette.card)
         .stroke(egui::Stroke::new(1.0_f32, palette.border))
         .corner_radius(egui::CornerRadius::same(7))
-        .inner_margin(egui::Margin::symmetric(9, 6))
+        .inner_margin(egui::Margin::symmetric(9, margin_y))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
@@ -9048,6 +10399,245 @@ fn settings_card<R>(
             add_contents(ui)
         })
         .inner
+}
+
+fn settings_card<R>(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    title: &str,
+    hint: Option<&str>,
+    add_contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    settings_card_with_margin(ui, palette, title, hint, 6, add_contents)
+}
+
+/// Более плотная карточка для экрана «Сканер»: три карточки должны целиком
+/// помещаться в окно 800×560 без обрезки.
+fn settings_card_tight<R>(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    title: &str,
+    hint: Option<&str>,
+    add_contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    settings_card_with_margin(ui, palette, title, hint, 4, add_contents)
+}
+
+/// Карточка настроек с произвольным виджетом справа в заголовке
+/// (например, статус-пилюлей «Режима проверки»).
+fn settings_card_right<R>(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    title: &str,
+    margin_y: i8,
+    add_right: impl FnOnce(&mut egui::Ui),
+    add_contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    egui::Frame::new()
+        .fill(palette.card)
+        .stroke(egui::Stroke::new(1.0_f32, palette.border))
+        .corner_radius(egui::CornerRadius::same(7))
+        .inner_margin(egui::Margin::symmetric(9, margin_y))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new(title.to_uppercase())
+                        .size(10.0)
+                        .strong()
+                        .color(palette.muted),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    add_right(ui);
+                });
+            });
+            ui.add_space(2.0);
+            add_contents(ui)
+        })
+        .inner
+}
+
+/// Статус-пилюля подключения COM-порта.
+fn scanner_status_pill(ui: &mut egui::Ui, palette: &theme::Palette, connected: bool, text: &str) {
+    let border = if connected {
+        palette.accent
+    } else {
+        palette.border
+    };
+    egui::Frame::new()
+        .fill(palette.card_alt)
+        .stroke(egui::Stroke::new(1.0_f32, border))
+        .corner_radius(egui::CornerRadius::same(9))
+        .inner_margin(egui::Margin::symmetric(8, 3))
+        .show(ui, |ui| {
+            // Родительский заголовок карточки выровнен справа налево, поэтому
+            // порядок точки и подписи задаём явной раскладкой слева направо.
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                let (dot, _) = ui.allocate_exact_size(egui::vec2(5.0, 5.0), egui::Sense::hover());
+                ui.painter().circle_filled(
+                    dot.center(),
+                    2.5,
+                    if connected {
+                        palette.success
+                    } else {
+                        palette.muted
+                    },
+                );
+                ui.label(egui::RichText::new(text).size(9.5).color(if connected {
+                    palette.text
+                } else {
+                    palette.muted
+                }));
+            });
+        });
+}
+
+/// Текст кода из сырых байтов строки: печатный ASCII, GS и FNC1 становятся
+/// разделителем GS (U+001D), как и в старой версии `extract_codes`.
+fn scan_code_from_raw(raw: &[u8]) -> String {
+    let mut out = String::new();
+    for &byte in raw {
+        match byte {
+            0x1D | 0xE8 => out.push('\u{1d}'),
+            0x20..=0x7E => out.push(byte as char),
+            _ => {}
+        }
+    }
+    out.trim().to_string()
+}
+
+/// ASCII-представление строки для журнала и CSV.
+fn scan_ascii_display(raw: &[u8]) -> String {
+    let mut out = String::new();
+    for &byte in raw {
+        match byte {
+            0x1D => out.push_str("[GS]"),
+            0xE8 => out.push_str("[FNC1]"),
+            0x20..=0x7E => out.push(byte as char),
+            _ => out.push('·'),
+        }
+    }
+    out
+}
+
+/// HEX-представление строки: байты через пробел в верхнем регистре.
+fn scan_hex_display(raw: &[u8]) -> String {
+    raw.iter()
+        .map(|byte| format!("{byte:02X}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn csv_field(value: &str) -> String {
+    if value.contains([';', '"', '\n', '\r']) {
+        format!("\"{}\"", value.replace('"', "\"\""))
+    } else {
+        value.to_string()
+    }
+}
+
+/// CSV журнала сканера: колонки время, ASCII, HEX.
+fn scan_log_csv(entries: &[ScanLogEntry]) -> String {
+    let mut out = String::from("Время;ASCII;HEX\r\n");
+    for entry in entries {
+        let (ascii, hex) = match &entry.kind {
+            ScanLogKind::Info(text) => (text.clone(), String::new()),
+            ScanLogKind::Data(raw) => (scan_ascii_display(raw), scan_hex_display(raw)),
+        };
+        out.push_str(&csv_field(&entry.time));
+        out.push(';');
+        out.push_str(&csv_field(&ascii));
+        out.push(';');
+        out.push_str(&csv_field(&hex));
+        out.push_str("\r\n");
+    }
+    out
+}
+
+/// Текст журнала для печати: время, ASCII и HEX через табуляцию.
+fn scan_log_plain(entries: &[ScanLogEntry]) -> String {
+    let mut out = String::new();
+    for entry in entries {
+        match &entry.kind {
+            ScanLogKind::Info(text) => {
+                out.push_str(&format!("{}\t{}\r\n", entry.time, text));
+            }
+            ScanLogKind::Data(raw) => {
+                out.push_str(&format!(
+                    "{}\t{}\t{}\r\n",
+                    entry.time,
+                    scan_ascii_display(raw),
+                    scan_hex_display(raw)
+                ));
+            }
+        }
+    }
+    out
+}
+
+/// Приглушённый цвет служебных сообщений на тёмном фоне журнала.
+fn scan_log_muted() -> egui::Color32 {
+    egui::Color32::from_rgb(0x6f, 0x7b, 0x91)
+}
+
+/// Строка журнала с подсветкой: GS (0x1D) зелёный, FNC1 (0xE8) красный.
+fn scan_log_job(entry: &ScanLogEntry, max_width: f32) -> egui::text::LayoutJob {
+    use egui::text::{LayoutJob, TextFormat};
+
+    let muted = scan_log_muted();
+    let dim = egui::Color32::from_rgb(0x8b, 0x96, 0xab);
+    let normal = egui::Color32::from_rgb(0xe6, 0xed, 0xf7);
+    let gs = egui::Color32::from_rgb(0x86, 0xef, 0xac);
+    let fnc1 = egui::Color32::from_rgb(0xfc, 0xa5, 0xa5);
+
+    let mut job = LayoutJob::default();
+    job.wrap.max_width = max_width;
+    let font = egui::FontId::monospace(10.0);
+    let append = |job: &mut LayoutJob, text: &str, color: egui::Color32| {
+        job.append(
+            text,
+            0.0,
+            TextFormat {
+                font_id: font.clone(),
+                color,
+                ..Default::default()
+            },
+        );
+    };
+    append(&mut job, &entry.time, muted);
+    append(&mut job, "  ", dim);
+    match &entry.kind {
+        ScanLogKind::Info(text) => append(&mut job, text, normal),
+        ScanLogKind::Data(raw) => {
+            for &byte in raw {
+                match byte {
+                    0x1D => append(&mut job, "[GS]", gs),
+                    0xE8 => append(&mut job, "[FNC1]", fnc1),
+                    0x20..=0x7E => {
+                        let ch = (byte as char).to_string();
+                        append(&mut job, &ch, normal);
+                    }
+                    _ => append(&mut job, "·", dim),
+                }
+            }
+            append(&mut job, "  |  ", dim);
+            for (index, &byte) in raw.iter().enumerate() {
+                let token = if index + 1 == raw.len() {
+                    format!("{byte:02X}")
+                } else {
+                    format!("{byte:02X} ")
+                };
+                let color = match byte {
+                    0x1D => gs,
+                    0xE8 => fnc1,
+                    _ => dim,
+                };
+                append(&mut job, &token, color);
+            }
+        }
+    }
+    job
 }
 
 fn settings_row<R>(
@@ -9278,6 +10868,47 @@ fn compact_action_button(
         icon,
         true,
     )
+}
+
+/// Утилитарная кнопка (23 px, прозрачный фон, тонкая рамка) в карточке действий.
+fn utility_action_button(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    label: &str,
+    width: f32,
+) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 23.0), egui::Sense::click());
+    let hovered = response.hovered();
+    ui.painter().rect_filled(
+        rect,
+        egui::CornerRadius::same(5),
+        if hovered {
+            palette.card_alt
+        } else {
+            egui::Color32::TRANSPARENT
+        },
+    );
+    ui.painter().rect_stroke(
+        rect,
+        egui::CornerRadius::same(5),
+        egui::Stroke::new(
+            1.0_f32,
+            if hovered {
+                palette.accent
+            } else {
+                palette.border
+            },
+        ),
+        egui::StrokeKind::Inside,
+    );
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        label,
+        egui::FontId::proportional(10.0),
+        if hovered { palette.text } else { palette.muted },
+    );
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// Строка «подпись — шрифт и жирность» в карточке оформления.
@@ -10036,6 +11667,55 @@ mod tests {
     }
 
     #[test]
+    fn code_top_bottom_preview_sticks_to_vertical_edges() {
+        let inner = egui::Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(300.0, 180.0));
+        let (top, top_size) = label_preview_dm_rect(inner, CodePos::Top);
+        let (bottom, bottom_size) = label_preview_dm_rect(inner, CodePos::Bottom);
+        assert!((top_size - bottom_size).abs() < 0.01);
+        assert!((top.center().x - inner.center().x).abs() < 0.01);
+        assert!((bottom.center().x - inner.center().x).abs() < 0.01);
+        assert!((top.top() - inner.top()).abs() < 0.01);
+        assert!((bottom.bottom() - inner.bottom()).abs() < 0.01);
+    }
+
+    #[test]
+    fn quick_page_lines_follow_generated_pdf_format() {
+        let data = PreviewData {
+            size: "210 × 297".to_string(),
+            heading: "Крем для рук".to_string(),
+            price: String::new(),
+            date: "05.2026".to_string(),
+            expiry: "05.2027".to_string(),
+            batch: "B1".to_string(),
+            code: Some(format!("010462075372024421ABC{GS}91999")),
+            show_code: true,
+            code_pos: CodePos::Center,
+            font_heading: 0.0,
+            font_price: 0.0,
+            font_date: 0.0,
+            font_expiry: 0.0,
+            font_batch: 0.0,
+            font_code: 0.0,
+            bold_date: false,
+            bold_expiry: false,
+            bold_batch: false,
+            bold_code: false,
+        };
+        let lines = quick_page_lines(&data);
+        assert_eq!(lines[0], "Крем для рук");
+        assert_eq!(lines[1], "Дата производства: 05.2026");
+        assert_eq!(lines[2], "Годен до: 05.2027");
+        assert_eq!(lines[3], "Партия: B1");
+        assert!(!lines[4].contains('\u{1d}'));
+        assert!(lines[4].starts_with("010462075372024421ABC"));
+
+        let mut hidden = data;
+        hidden.show_code = false;
+        let lines = quick_page_lines(&hidden);
+        assert_eq!(lines.len(), 4);
+    }
+
+    #[test]
     fn full_code_size_warning_depends_on_label_size() {
         assert!(full_code_size_warning("15 × 15", &[]));
         assert!(full_code_size_warning("15 × 20", &[]));
@@ -10199,5 +11879,56 @@ mod tests {
             );
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn scanner_ascii_and_hex_mark_gs_and_fnc1() {
+        let raw = b"01A\x1d91B\xe892C";
+        assert_eq!(scan_ascii_display(raw), "01A[GS]91B[FNC1]92C");
+        assert_eq!(scan_hex_display(raw), "30 31 41 1D 39 31 42 E8 39 32 43");
+        let code = scan_code_from_raw(raw);
+        assert_eq!(code, "01A\u{1d}91B\u{1d}92C");
+    }
+
+    #[test]
+    fn scanner_log_csv_has_time_ascii_hex_columns() {
+        let entries = vec![
+            ScanLogEntry {
+                time: "12:00:00".to_string(),
+                kind: ScanLogKind::Info("Подключение установлено".to_string()),
+            },
+            ScanLogEntry {
+                time: "12:00:01".to_string(),
+                kind: ScanLogKind::Data(b"01A\x1d91B".to_vec()),
+            },
+        ];
+        let csv = scan_log_csv(&entries);
+        let lines: Vec<&str> = csv.trim_end().split("\r\n").collect();
+        assert_eq!(lines.len(), 3);
+        assert_eq!(lines[0], "Время;ASCII;HEX");
+        assert_eq!(lines[1], "12:00:00;Подключение установлено;");
+        assert_eq!(lines[2], "12:00:01;01A[GS]91B;30 31 41 1D 39 31 42");
+    }
+
+    #[test]
+    fn scanner_log_job_highlights_control_tokens() {
+        let entry = ScanLogEntry {
+            time: "12:00:01".to_string(),
+            kind: ScanLogKind::Data(b"01A\x1d91B\xe892C".to_vec()),
+        };
+        let job = scan_log_job(&entry, 400.0);
+        assert!(job.text.contains("[GS]"));
+        assert!(job.text.contains("[FNC1]"));
+        assert!(job.text.contains("1D"));
+        assert!(job.text.contains("E8"));
+        let green = job
+            .sections
+            .iter()
+            .any(|section| section.format.color == egui::Color32::from_rgb(0x86, 0xef, 0xac));
+        let red = job
+            .sections
+            .iter()
+            .any(|section| section.format.color == egui::Color32::from_rgb(0xfc, 0xa5, 0xa5));
+        assert!(green && red);
     }
 }

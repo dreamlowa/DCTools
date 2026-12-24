@@ -1,6 +1,6 @@
 """Ссылка на установщик Rust-версии DCTools.
 
-Чистая логика без Tk: читает `update-rust.json` из ветки `rust`, проверяет
+Чистая логика без Tk: читает `update-rust.json` из ветки `rust-3.0`, проверяет
 поля и возвращает версию, прямую ссылку и примечания. При любой ошибке
 отдаёт запасную ссылку на последний релиз, чтобы кнопка не «умирала».
 """
@@ -11,7 +11,7 @@ import json
 import urllib.request
 
 RUST_MANIFEST_URL = (
-    "https://raw.githubusercontent.com/dreamlowa/DCTools/rust/update-rust.json"
+    "https://raw.githubusercontent.com/dreamlowa/DCTools/rust-3.0/update-rust.json"
 )
 FALLBACK_INSTALLER_URL = (
     "https://github.com/dreamlowa/DCTools/releases/latest/download/"

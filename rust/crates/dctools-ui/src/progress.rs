@@ -281,25 +281,34 @@ pub fn centered_button(
     };
     let icon_size = 13.0_f32;
     let button_size = if primary { 11.5_f32 } else { 10.5_f32 };
-
-    ui.allocate_new_ui(
-        egui::UiBuilder::new()
-            .max_rect(rect)
-            .layout(egui::Layout::left_to_right(egui::Align::Center)),
-        |ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            if let Some(icon_name) = icon
-                && let Some(image) = crate::theme::icon(icon_name, actual_text, icon_size)
-            {
-                ui.add(image);
-            }
-            ui.add(egui::Label::new(
-                egui::RichText::new(label)
-                    .size(button_size)
-                    .family(egui::FontFamily::Name("segoe-bold".into()))
-                    .color(actual_text),
-            ));
-        },
+    let painter = ui.painter().with_clip_rect(rect);
+    let font_id = egui::FontId::new(button_size, egui::FontFamily::Name("segoe-bold".into()));
+    let galley = painter.layout_no_wrap(label.to_owned(), font_id, actual_text);
+    let icon_image = icon.and_then(|name| crate::theme::icon(name, actual_text, icon_size));
+    let gap = if icon_image.is_some() { 6.0 } else { 0.0 };
+    let icon_width = if icon_image.is_some() { icon_size } else { 0.0 };
+    let total_width = icon_width + gap + galley.size().x;
+    let start_x = rect.center().x - total_width / 2.0;
+    if let Some(image) = icon_image {
+        let icon_rect = egui::Rect::from_center_size(
+            egui::pos2(start_x + icon_size / 2.0, rect.center().y),
+            egui::vec2(icon_size, icon_size),
+        );
+        // Дочерний Ui без продвижения курсора родителя: иначе кнопки в строке
+        // накладываются друг на друга, как только содержимое уже нарисовано.
+        let mut icon_ui = ui.new_child(egui::UiBuilder::new().max_rect(icon_rect).layout(
+            egui::Layout::centered_and_justified(egui::Direction::TopDown),
+        ));
+        icon_ui.set_clip_rect(rect);
+        icon_ui.add(image);
+    }
+    painter.galley(
+        egui::pos2(
+            start_x + icon_width + gap,
+            rect.center().y - galley.size().y / 2.0,
+        ),
+        galley,
+        actual_text,
     );
 
     if enabled {
@@ -1941,6 +1950,52 @@ mod tests {
             "поле должно быть слева под подписью: поле {control_rect:?}, старт x={start_x}"
         );
         assert!((control_rect.width() - 200.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn centered_buttons_in_row_keep_full_width() {
+        let ctx = egui::Context::default();
+        let palette = crate::theme::Skin::default().palette();
+        crate::theme::apply(&ctx, crate::theme::Skin::default());
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 200.0));
+        let mut rects: Vec<egui::Rect> = Vec::new();
+        for _ in 0..3 {
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            let dims = CenteredButtonDims {
+                                width: 220.0,
+                                height: 25.0,
+                                primary: false,
+                            };
+                            let first =
+                                centered_button(ui, &palette, "Обновить порты", dims, None, true);
+                            let second =
+                                centered_button(ui, &palette, "Подключить", dims, None, true);
+                            rects = vec![first.rect, second.rect];
+                        });
+                    });
+                },
+            );
+        }
+        assert_eq!(rects.len(), 2);
+        for rect in &rects {
+            assert!(
+                (rect.width() - 220.0).abs() < 0.6,
+                "ширина кнопки: {rect:?}"
+            );
+        }
+        let gap = rects[1].min.x - rects[0].max.x;
+        assert!(
+            (gap - 6.0).abs() < 0.6,
+            "кнопки не должны накладываться, зазор {gap}: {rects:?}"
+        );
     }
 
     #[test]

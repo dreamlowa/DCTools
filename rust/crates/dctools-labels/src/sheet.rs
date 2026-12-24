@@ -71,12 +71,16 @@ pub enum CodePos {
     Center,
     Left,
     Right,
+    Top,
+    Bottom,
 }
 
 /// Итоговое расположение DataMatrix: на квадратной этикетке боковая раскладка
 /// не имеет смысла (текст рядом с кодом не помещается) — только по центру.
+/// Верх/низ на квадрате допустимы: код над или под текстовым блоком.
 fn effective_code_pos(label_w_mm: f32, label_h_mm: f32, requested: CodePos) -> CodePos {
-    if (label_w_mm - label_h_mm).abs() < 0.01 {
+    if (label_w_mm - label_h_mm).abs() < 0.01 && matches!(requested, CodePos::Left | CodePos::Right)
+    {
         CodePos::Center
     } else {
         requested
@@ -249,8 +253,9 @@ pub fn generate_sheet_pdf(
             let (image_x, image_y_top) = match code_pos {
                 CodePos::Left => (0.0, (avail_h - image_h) / 2.0),
                 CodePos::Right => (label.width_mm - image_w, (avail_h - image_h) / 2.0),
-                CodePos::Center if text => ((avail_w - image_w) / 2.0, 0.0),
-                CodePos::Center => ((avail_w - image_w) / 2.0, (avail_h - image_h) / 2.0),
+                CodePos::Center | CodePos::Top if text => ((avail_w - image_w) / 2.0, 0.0),
+                CodePos::Bottom if text => ((avail_w - image_w) / 2.0, avail_h - image_h),
+                _ => ((avail_w - image_w) / 2.0, (avail_h - image_h) / 2.0),
             };
             let dpi = px_w / (image_w / 25.4);
             svg.add_to_layer(
@@ -263,10 +268,10 @@ pub fn generate_sheet_pdf(
                 },
             );
 
-            // Текстовая колонка: по центру — под кодом, сбоку — рядом с ним.
+            // Текстовая колонка: по центру/сверху/снизу — на всю ширину,
+            // сбоку — рядом с кодом.
             let gap = options.gap_mm.max(1.0);
             let (text_x, text_w) = match code_pos {
-                CodePos::Center => (text_margin, (label.width_mm - 2.0 * text_margin).max(4.0)),
                 CodePos::Left => {
                     let x = image_w + gap;
                     (x, (label.width_mm - x - text_margin).max(4.0))
@@ -275,6 +280,9 @@ pub fn generate_sheet_pdf(
                     text_margin,
                     (label.width_mm - image_w - gap - text_margin).max(4.0),
                 ),
+                CodePos::Center | CodePos::Top | CodePos::Bottom => {
+                    (text_margin, (label.width_mm - 2.0 * text_margin).max(4.0))
+                }
             };
 
             let mut raw_lines: Vec<(String, bool, f32)> = Vec::new();
@@ -329,16 +337,25 @@ pub fn generate_sheet_pdf(
                 .map(|(_, _, pt, _)| pt * 0.3528 * 1.15)
                 .collect();
             let total_h: f32 = heights.iter().sum();
+            let bottom_pos = matches!(code_pos, CodePos::Bottom) && text;
             let mut cursor = if side {
                 text_margin + ((label.height_mm - 2.0 * text_margin - total_h) / 2.0).max(0.0)
+            } else if bottom_pos {
+                // Код снизу: текст центрируем в свободной полосе над DataMatrix.
+                text_margin + ((image_y_top - text_margin - total_h) / 2.0).max(0.0)
             } else {
                 image_y_top + image_h + 1.0
+            };
+            let bottom_limit = if bottom_pos {
+                (image_y_top - 0.5).max(text_margin)
+            } else {
+                label.height_mm - text_margin
             };
 
             for ((line, bold, font_pt, line_w), line_h) in lines.into_iter().zip(heights) {
                 // Базовая линия текста идёт ниже верхней кромки строки.
                 let baseline = cursor + font_pt * 0.3528 * 0.8;
-                if baseline > label.height_mm - text_margin {
+                if baseline > bottom_limit {
                     break;
                 }
                 let x = text_x + ((text_w - line_w) / 2.0).max(0.0);
@@ -409,6 +426,15 @@ mod tests {
         assert_eq!(
             effective_code_pos(20.0, 30.0, CodePos::Right),
             CodePos::Right
+        );
+    }
+
+    #[test]
+    fn square_label_keeps_vertical_code_position() {
+        assert_eq!(effective_code_pos(20.0, 20.0, CodePos::Top), CodePos::Top);
+        assert_eq!(
+            effective_code_pos(20.0, 20.0, CodePos::Bottom),
+            CodePos::Bottom
         );
     }
 
@@ -560,6 +586,35 @@ mod tests {
             !text_off.contains("010880334803571821ABC123"),
             "{text_off:?}"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bottom_code_position_generates_pdf_with_text() {
+        let Some(zint) = Zint::find(None) else {
+            eprintln!("zint.exe не найден — тест пропущен");
+            return;
+        };
+        let dir = std::env::temp_dir().join(format!("dctools-sheet-bottom-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("папка");
+        let pdf = dir.join("bottom.pdf");
+        let options = SheetOptions {
+            label_w_mm: 20.0,
+            label_h_mm: 20.0,
+            code_pos: CodePos::Bottom,
+            show_code: true,
+            ..Default::default()
+        };
+        let items = vec![LabelItem {
+            code: "010880334803571821ABC123/91KEY/92SIG".to_string(),
+            heading: Some("Крем для рук".to_string()),
+            ..Default::default()
+        }];
+        generate_sheet_pdf(&zint, &items, &pdf, &options).expect("PDF с кодом снизу");
+        let doc = lopdf::Document::load(&pdf).expect("разбор PDF");
+        let text = document_text(&doc);
+        assert!(text.contains("Крем для рук"), "{text:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

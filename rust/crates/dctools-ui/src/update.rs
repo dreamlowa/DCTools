@@ -1,6 +1,6 @@
 //! Проверка и установка обновлений Rust-версии DCTools.
 //!
-//! Манифест `update-rust.json` лежит в ветке `rust` и содержит версию,
+//! Манифест `update-rust.json` лежит в ветке `rust-3.0` и содержит версию,
 //! прямую ссылку на установщик и примечания к выпуску.
 
 use std::path::{Path, PathBuf};
@@ -12,7 +12,7 @@ use crate::progress::OperationControl;
 
 /// Манифест релизных обновлений Rust-версии (установщик).
 pub(crate) const MANIFEST_URL: &str =
-    "https://raw.githubusercontent.com/dreamlowa/DCTools/rust/update-rust.json";
+    "https://raw.githubusercontent.com/dreamlowa/DCTools/rust-3.0/update-rust.json";
 
 /// Манифест бинарного канала (ветка rust-binary, без GitHub Release и установщика).
 pub(crate) const BINARY_MANIFEST_URL: &str =
