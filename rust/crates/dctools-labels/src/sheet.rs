@@ -13,6 +13,7 @@ use printpdf::*;
 use thiserror::Error;
 
 use crate::grid::{LabelSize, dm_scale_for};
+use crate::uniform::uniform_label_layout;
 use crate::zint::{Zint, ZintError};
 
 const CHAR_W_MM: f32 = 1.3;
@@ -60,8 +61,11 @@ pub struct LabelItem {
     pub code: String,
     pub heading: Option<String>,
     pub price: Option<String>,
+    pub gtin: Option<String>,
     pub production_date: Option<String>,
     pub expiry: Option<String>,
+    /// Готовая строка срока годности, например «Срок годности: 2 года».
+    pub shelf_life: Option<String>,
     pub batch: Option<String>,
 }
 
@@ -92,6 +96,12 @@ pub struct SheetOptions {
     pub gap_mm: f32,
     pub scale: u32,
     pub show_code: bool,
+    /// Печать только текста, без DataMatrix.
+    pub without_dm: bool,
+    /// Показывать строку GTIN (если она задана в `LabelItem::gtin`).
+    pub show_gtin: bool,
+    /// Адаптивная «единая» вёрстка: один шрифт, толщина и кегль для всех строк.
+    pub uniform_layout: bool,
     pub code_pos: CodePos,
     pub font_pt: f32,
     pub font_heading: f32,
@@ -117,6 +127,9 @@ impl Default for SheetOptions {
             gap_mm: 2.0,
             scale: dm_scale_for(label_w_mm),
             show_code: true,
+            without_dm: false,
+            show_gtin: false,
+            uniform_layout: false,
             code_pos: CodePos::Center,
             font_pt: 0.0,
             font_heading: 0.0,
@@ -383,6 +396,39 @@ fn small_lines_for_item(
     (top, right, bottom)
 }
 
+/// Строки адаптивной «единой» вёрстки после наименования.
+fn uniform_fixed_lines(item: &LabelItem, options: &SheetOptions) -> Vec<String> {
+    let mut fixed = Vec::new();
+    if let Some(price) = &item.price {
+        fixed.push(format!("Цена/EAN: {price}"));
+    }
+    if let Some(date) = &item.production_date {
+        fixed.push(format!("Дата изг.: {date}"));
+    }
+    if let Some(shelf) = &item.shelf_life {
+        fixed.push(shelf.clone());
+    }
+    if let Some(expiry) = &item.expiry {
+        fixed.push(format!("Годен до: {expiry}"));
+    }
+    if options.show_gtin
+        && let Some(gtin) = &item.gtin
+        && !gtin.trim().is_empty()
+    {
+        fixed.push(format!("GTIN {}", gtin.trim()));
+    }
+    if let Some(batch) = &item.batch {
+        fixed.push(format!("Партия: {batch}"));
+    }
+    if options.show_code && !options.without_dm && !item.code.trim().is_empty() {
+        let identification = code_identification(&item.code).replace('\u{1d}', "");
+        if !identification.trim().is_empty() {
+            fixed.push(identification);
+        }
+    }
+    fixed
+}
+
 fn draw_rotated_text(
     layer: &PdfLayerReference,
     text: &str,
@@ -448,14 +494,85 @@ pub fn generate_sheet_pdf(
     let has_text = |item: &LabelItem| {
         item.heading.is_some()
             || item.price.is_some()
+            || item.gtin.is_some()
             || item.production_date.is_some()
             || item.expiry.is_some()
+            || item.shelf_life.is_some()
             || item.batch.is_some()
             || options.show_code
     };
 
     let result = (|| {
         for (index, item) in items.iter().enumerate() {
+            if options.uniform_layout {
+                let (page_index, layer_index) = if index == 0 {
+                    (first_page, first_layer)
+                } else {
+                    doc.add_page(Mm(label.width_mm), Mm(label.height_mm), "Labels")
+                };
+                let layer = doc.get_page(page_index).get_layer(layer_index);
+                let fixed = uniform_fixed_lines(item, options);
+                let name = item.heading.clone().unwrap_or_default();
+                let layout = uniform_label_layout(
+                    label.width_mm,
+                    label.height_mm,
+                    options.without_dm,
+                    &name,
+                    &fixed,
+                );
+                if !options.without_dm {
+                    let data = zint_data_for_label(&item.code, label.width_mm, label.height_mm);
+                    if let Some(problem) = zint_data_problem(&data) {
+                        return Err(SheetError::Item {
+                            index: index + 1,
+                            code: short_code(&item.code),
+                            reason: format!(
+                                "не удалось подготовить данные GS1 для zint: {problem}"
+                            ),
+                        });
+                    }
+                    let svg_path = temp.join(format!("{index}.svg"));
+                    if let Err(err) = zint.render_datamatrix_svg(&data, &svg_path) {
+                        return Err(SheetError::Item {
+                            index: index + 1,
+                            code: short_code(&item.code),
+                            reason: format!("zint не смог построить DataMatrix: {err}"),
+                        });
+                    }
+                    let svg_text = std::fs::read_to_string(&svg_path)
+                        .map_err(|err| SheetError::Svg(err.to_string()))?;
+                    let svg =
+                        Svg::parse(&svg_text).map_err(|err| SheetError::Svg(err.to_string()))?;
+                    let px_w = svg.width.0 as f32;
+                    let dm_size = layout.dm_size_mm.max(0.1);
+                    let dpi = px_w / (dm_size / 25.4);
+                    svg.add_to_layer(
+                        &layer,
+                        SvgTransform {
+                            translate_x: Some(Mm(layout.dm_x_mm).into()),
+                            translate_y: Some(
+                                Mm(label.height_mm - layout.dm_y_mm - layout.dm_size_mm).into(),
+                            ),
+                            dpi: Some(dpi),
+                            ..Default::default()
+                        },
+                    );
+                }
+                let font_mm = layout.font_pt * 0.3528;
+                for line in &layout.lines {
+                    let baseline_top = line.y_mm + font_mm * 0.8;
+                    layer.begin_text_section();
+                    layer.set_font(&font, layout.font_pt);
+                    layer.set_character_spacing(line.letter_spacing_em * layout.font_pt);
+                    layer.set_text_cursor(Mm(line.x_mm), Mm(label.height_mm - baseline_top));
+                    layer.write_text(line.text.clone(), &font);
+                    layer.end_text_section();
+                }
+                layer.begin_text_section();
+                layer.set_character_spacing(0.0);
+                layer.end_text_section();
+                continue;
+            }
             let data = zint_data_for_label(&item.code, label.width_mm, label.height_mm);
             if let Some(problem) = zint_data_problem(&data) {
                 return Err(SheetError::Item {
@@ -967,7 +1084,7 @@ mod tests {
         let pdf_off = dir.join("off.pdf");
         generate_sheet_pdf(
             &zint,
-            &[item.clone()],
+            std::slice::from_ref(&item),
             &pdf_on,
             &SheetOptions {
                 show_code: true,
@@ -995,6 +1112,54 @@ mod tests {
             !text_off.contains("010880334803571821ABC123"),
             "{text_off:?}"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn uniform_label_without_dm_builds_pdf_without_zint() {
+        let dir = std::env::temp_dir().join(format!("dctools-uniform-nodm-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("папка");
+        let pdf = dir.join("uniform.pdf");
+        let options = SheetOptions {
+            label_w_mm: 30.0,
+            label_h_mm: 20.0,
+            show_code: false,
+            without_dm: true,
+            show_gtin: true,
+            uniform_layout: true,
+            ..Default::default()
+        };
+        let items = vec![LabelItem {
+            code: "010880334803571821ABC123/91KEY/92SIG".to_string(),
+            heading: Some("Крем для рук увлажняющий с маслом шиповника 50 мл".to_string()),
+            production_date: Some("05.2026".to_string()),
+            shelf_life: Some("Срок годности: 2 года".to_string()),
+            gtin: Some("08803348035718".to_string()),
+            ..Default::default()
+        }];
+        generate_sheet_pdf(&Zint::new("missing-zint.exe"), &items, &pdf, &options)
+            .expect("PDF без DataMatrix");
+        let doc = lopdf::Document::load(&pdf).expect("разбор PDF");
+        let text = document_text(&doc);
+        assert!(text.contains("Дата изг.: 05.2026"), "{text:?}");
+        assert!(text.contains("Срок годности: 2 года"), "{text:?}");
+        assert!(text.contains("GTIN 08803348035718"), "{text:?}");
+        assert!(text.contains("50 мл"), "{text:?}");
+        let mut has_form = false;
+        for object in doc.objects.values() {
+            let dict = match object {
+                lopdf::Object::Dictionary(dict) => dict,
+                lopdf::Object::Stream(stream) => &stream.dict,
+                _ => continue,
+            };
+            if let Ok(subtype) = dict.get(b"Subtype").and_then(lopdf::Object::as_name)
+                && subtype == b"Form"
+            {
+                has_form = true;
+            }
+        }
+        assert!(!has_form, "без ДМ не должно быть SVG-XObject");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -11,8 +11,9 @@ use dctools_core::{
     validate_date_today, write_codes_csv, zint_data_for_label, zint_data_problem,
 };
 use dctools_labels::{
-    CodePos, LabelItem, LabelSize, PageCode, SheetError, SheetOptions, Zint, generate_codes_pdf,
-    generate_sheet_pdf,
+    CodePos, LabelItem, LabelSize, PageCode, SheetError, SheetOptions, ShelfUnit, Zint,
+    compute_expiry, generate_codes_pdf, generate_sheet_pdf, gtin_from_code, shelf_life_line,
+    uniform_label_layout,
 };
 use dctools_pdf::recognize::{
     PdfCodesError, bind_pdfium, decode_pdf_codes, decode_pdf_codes_with_control,
@@ -187,13 +188,25 @@ struct QuickState {
     show_code: bool,
 }
 
+/// Что печатать в строке срока: «Срок годности: 2 года» или «Годен до: 05.2028».
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SinglePrintMode {
+    Shelf,
+    Expiry,
+}
+
 struct SingleState {
     code: String,
     size: String,
     heading: String,
     price: String,
+    gtin: String,
+    show_gtin: bool,
+    without_dm: bool,
     production_date: String,
-    expiry: String,
+    shelf_num: String,
+    shelf_unit: ShelfUnit,
+    print_mode: SinglePrintMode,
     batch: String,
     output_dir: PathBuf,
     show_code: bool,
@@ -203,15 +216,30 @@ impl Default for SingleState {
     fn default() -> Self {
         Self {
             code: String::new(),
-            size: "15 × 15".to_string(),
+            size: "30 × 20".to_string(),
             heading: String::new(),
             price: String::new(),
+            gtin: String::new(),
+            show_gtin: true,
+            without_dm: true,
             production_date: String::new(),
-            expiry: String::new(),
+            shelf_num: "2".to_string(),
+            shelf_unit: ShelfUnit::Years,
+            print_mode: SinglePrintMode::Shelf,
             batch: String::new(),
             output_dir: downloads_dir(),
             show_code: true,
         }
+    }
+}
+
+impl SingleState {
+    fn shelf_count(&self) -> u32 {
+        self.shelf_num.trim().parse::<u32>().unwrap_or(1).max(1)
+    }
+
+    fn effective_gtin(&self) -> Option<String> {
+        non_empty(&self.gtin).or_else(|| gtin_from_code(self.code.trim()))
     }
 }
 
@@ -845,8 +873,10 @@ impl DctoolsApp {
                 code: code.clone(),
                 heading: None,
                 price: None,
+                gtin: None,
                 production_date: non_empty(&self.labels.production_date),
                 expiry: non_empty(&self.labels.expiry),
+                shelf_life: None,
                 batch: non_empty(&self.labels.batch),
             })
             .collect();
@@ -1575,16 +1605,21 @@ impl DctoolsApp {
     }
 
     fn single_generate(&mut self) {
-        let code = self.single.code.trim();
-        if code.is_empty() {
+        let without_dm = self.single.without_dm;
+        let code = self.single.code.trim().to_string();
+        if !without_dm && code.is_empty() {
             self.set_status("Введите код маркировки", true);
             return;
         }
-        let Some(zint_path) = zint_exe() else {
-            self.set_status("Не найден zint.exe — положите его рядом с программой", true);
-            return;
+        let zint = if without_dm {
+            Zint::new("zint.exe")
+        } else {
+            let Some(zint_path) = zint_exe() else {
+                self.set_status("Не найден zint.exe — положите его рядом с программой", true);
+                return;
+            };
+            Zint::new(zint_path)
         };
-        let zint = Zint::new(zint_path);
         let label = match dctools_labels::LabelSize::parse(&self.single.size) {
             Ok(size) => size,
             Err(err) => {
@@ -1597,14 +1632,39 @@ impl DctoolsApp {
             label_h_mm: label.height_mm,
             scale: dctools_labels::dm_scale_for(label.width_mm),
             show_code: self.single.show_code,
+            without_dm,
+            show_gtin: self.single.show_gtin,
+            uniform_layout: true,
             ..Default::default()
         };
+        let shelf_n = self.single.shelf_count();
+        let (shelf_life, expiry) = match self.single.print_mode {
+            SinglePrintMode::Shelf => {
+                (Some(shelf_life_line(shelf_n, self.single.shelf_unit)), None)
+            }
+            SinglePrintMode::Expiry => {
+                let Some(expiry) = compute_expiry(
+                    &self.single.production_date,
+                    shelf_n,
+                    self.single.shelf_unit,
+                ) else {
+                    self.set_status(
+                        "Укажите дату изготовления в формате ММ.ГГГГ (или ДД.ММ.ГГГГ)",
+                        true,
+                    );
+                    return;
+                };
+                (None, Some(expiry))
+            }
+        };
         let item = LabelItem {
-            code: code.to_string(),
+            code,
             heading: non_empty(&self.single.heading),
             price: non_empty(&self.single.price),
+            gtin: self.single.effective_gtin(),
             production_date: non_empty(&self.single.production_date),
-            expiry: non_empty(&self.single.expiry),
+            expiry,
+            shelf_life,
             batch: non_empty(&self.single.batch),
         };
         let target = unique_path(&self.single.output_dir.join("этикетка.pdf"));
@@ -4527,7 +4587,7 @@ impl DctoolsApp {
         ui.heading("Этикетка");
         ui.add_space(6.0);
         ui.label(subtitle_text(
-            "Одна этикетка: заполните поля и укажите код маркировки.",
+            "Одна этикетка: заполните поля и укажите код маркировки (или печатайте без DataMatrix).",
             &palette,
         ));
         ui.add_space(6.0);
@@ -4536,35 +4596,47 @@ impl DctoolsApp {
             ui.set_max_width(form_width);
             let gap = ui.spacing().item_spacing.x;
             let size_w = (form_width * 0.28).clamp(120.0, 160.0);
+            let mode_w = (form_width - gap - size_w).max(160.0);
             let name_w = ((form_width - gap) * 0.62).max(160.0);
             let price_w = (form_width - gap - name_w).max(100.0);
             let col_w = ((form_width - gap * 2.0) / 3.0).max(90.0);
+            let double_w = ((form_width - gap) * 0.55).max(140.0);
 
-            labeled_field(ui, &palette, "Размер, мм", size_w, |ui| {
-                icon_combo(ui, &palette, "ruler", size_w, |ui| {
-                    egui::ComboBox::from_id_salt("single_size")
-                        .selected_text(self.single.size.clone())
-                        .width(ui.available_width())
-                        .show_ui(ui, |ui| {
-                            for size in SIZES {
-                                ui.selectable_value(
-                                    &mut self.single.size,
-                                    (*size).to_string(),
-                                    *size,
-                                );
-                            }
-                        });
+            ui.horizontal_top(|ui| {
+                labeled_field(ui, &palette, "Размер, мм", size_w, |ui| {
+                    icon_combo(ui, &palette, "ruler", size_w, |ui| {
+                        egui::ComboBox::from_id_salt("single_size")
+                            .selected_text(self.single.size.clone())
+                            .width(ui.available_width())
+                            .show_ui(ui, |ui| {
+                                for size in SIZES {
+                                    ui.selectable_value(
+                                        &mut self.single.size,
+                                        (*size).to_string(),
+                                        *size,
+                                    );
+                                }
+                            });
+                    });
+                });
+                labeled_field(ui, &palette, "Печать", mode_w, |ui| {
+                    ui.checkbox(
+                        &mut self.single.without_dm,
+                        "Печатать без DataMatrix — только текст",
+                    );
                 });
             });
-            labeled_field(
-                ui,
-                &palette,
-                "Код маркировки",
-                form_width,
-                |ui| {
+            let without_dm = self.single.without_dm;
+            let code_label = if without_dm {
+                "Код маркировки (не используется без ДМ)"
+            } else {
+                "Код маркировки"
+            };
+            labeled_field(ui, &palette, code_label, form_width, |ui| {
+                ui.add_enabled_ui(!without_dm, |ui| {
                     text_field(ui, &mut self.single.code, ui.available_width());
-                },
-            );
+                });
+            });
             ui.horizontal_top(|ui| {
                 labeled_field(ui, &palette, "Наименование", name_w, |ui| {
                     text_field(ui, &mut self.single.heading, ui.available_width());
@@ -4577,22 +4649,135 @@ impl DctoolsApp {
                 labeled_field(
                     ui,
                     &palette,
-                    "Дата производства",
+                    "GTIN (необязательно)",
+                    double_w,
+                    |ui| {
+                        text_field(ui, &mut self.single.gtin, ui.available_width());
+                    },
+                );
+                let gtin_check_w = (form_width - gap - double_w).max(140.0);
+                labeled_field(
+                    ui,
+                    &palette,
+                    "GTIN на этикетке",
+                    gtin_check_w,
+                    |ui| {
+                        ui.checkbox(&mut self.single.show_gtin, "показывать GTIN");
+                    },
+                );
+            });
+            if self.single.gtin.trim().is_empty()
+                && let Some(gtin) = gtin_from_code(self.single.code.trim())
+            {
+                ui.label(hint_text(
+                    format!("GTIN из кода маркировки: {gtin}"),
+                    &palette,
+                ));
+            }
+            ui.add_space(4.0);
+            ui.label(field_label_text("Дата и срок годности", &palette));
+            let shelf_n = self.single.shelf_count();
+            let computed_expiry = compute_expiry(
+                &self.single.production_date,
+                shelf_n,
+                self.single.shelf_unit,
+            );
+            ui.horizontal_top(|ui| {
+                labeled_field(
+                    ui,
+                    &palette,
+                    "Дата изготовления",
                     col_w,
                     |ui| {
                         text_field(ui, &mut self.single.production_date, ui.available_width());
                     },
                 );
-                labeled_field(ui, &palette, "Годен до", col_w, |ui| {
-                    text_field(ui, &mut self.single.expiry, ui.available_width());
+                labeled_field(ui, &palette, "Срок годности", col_w, |ui| {
+                    let width = ui.available_width();
+                    let max = field_max_chars(ui, width);
+                    text_field_max(ui, &mut self.single.shelf_num, width, Some(max));
                 });
+                labeled_field(ui, &palette, "Единица", col_w, |ui| {
+                    let selected = match self.single.shelf_unit {
+                        ShelfUnit::Years => "годы",
+                        ShelfUnit::Months => "месяцы",
+                    };
+                    egui::ComboBox::from_id_salt("single_shelf_unit")
+                        .selected_text(selected)
+                        .width(ui.available_width())
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(
+                                &mut self.single.shelf_unit,
+                                ShelfUnit::Years,
+                                "годы",
+                            );
+                            ui.selectable_value(
+                                &mut self.single.shelf_unit,
+                                ShelfUnit::Months,
+                                "месяцы",
+                            );
+                        });
+                });
+            });
+            ui.horizontal_top(|ui| {
+                labeled_field(
+                    ui,
+                    &palette,
+                    "Годен до (рассчитано)",
+                    col_w,
+                    |ui| {
+                        let mut shown = computed_expiry.clone().unwrap_or_default();
+                        let width = ui.available_width();
+                        ui.add_enabled_ui(false, |ui| {
+                            text_field(ui, &mut shown, width);
+                        });
+                    },
+                );
+                let print_w = (form_width - gap - col_w).max(140.0);
+                labeled_field(
+                    ui,
+                    &palette,
+                    "Что печатать на этикетке",
+                    print_w,
+                    |ui| {
+                        ui.horizontal(|ui| {
+                            ui.selectable_value(
+                                &mut self.single.print_mode,
+                                SinglePrintMode::Shelf,
+                                "Срок годности",
+                            );
+                            ui.selectable_value(
+                                &mut self.single.print_mode,
+                                SinglePrintMode::Expiry,
+                                "Годен до",
+                            );
+                        });
+                    },
+                );
+            });
+            ui.label(hint_text(
+                "«Годен до» рассчитывается автоматически из даты изготовления и срока годности.",
+                &palette,
+            ));
+            ui.horizontal_top(|ui| {
                 labeled_field(ui, &palette, "Партия", col_w, |ui| {
                     let width = ui.available_width();
                     let max = field_max_chars(ui, width);
                     text_field_max(ui, &mut self.single.batch, width, Some(max));
                 });
+                let code_check_w = (form_width - gap - col_w).max(140.0);
+                labeled_field(
+                    ui,
+                    &palette,
+                    "Код под меткой",
+                    code_check_w,
+                    |ui| {
+                        ui.add_enabled_ui(!without_dm, |ui| {
+                            ui.checkbox(&mut self.single.show_code, "Печатать код под меткой");
+                        });
+                    },
+                );
             });
-            ui.checkbox(&mut self.single.show_code, "Печатать код под меткой");
             ui.add_space(6.0);
             folder_field(
                 ui,
@@ -4613,18 +4798,26 @@ impl DctoolsApp {
             ui.add_space(8.0);
             let code = self.single.code.trim().to_string();
             let size = self.single.size.clone();
-            let dm = if code.is_empty() {
+            let dm = if self.single.without_dm || code.is_empty() {
                 None
             } else {
                 self.preview_dm(ui.ctx(), &code, &size)
             };
-            label_preview(
-                ui,
+            let data = self.single.preview();
+            label_preview(ui, &palette, &data, preview_width, dm.as_ref());
+            ui.add_space(6.0);
+            ui.label(hint_text(
+                format!(
+                    "{} · {} · единый кегль подбирается автоматически · 1:1 к печати",
+                    data.size,
+                    if self.single.without_dm {
+                        "без DataMatrix"
+                    } else {
+                        "с DataMatrix"
+                    }
+                ),
                 &palette,
-                &self.single.preview(),
-                preview_width,
-                dm.as_ref(),
-            );
+            ));
         });
     }
 
@@ -6556,6 +6749,12 @@ struct PreviewData {
     bold_expiry: bool,
     bold_batch: bool,
     bold_code: bool,
+    /// Адаптивная «единая» вёрстка (вкладка «Этикетка»).
+    uniform: bool,
+    without_dm: bool,
+    gtin: Option<String>,
+    show_gtin: bool,
+    shelf_life: Option<String>,
 }
 
 fn parse_label_size(size: &str) -> (f32, f32) {
@@ -6794,6 +6993,125 @@ fn paint_small_preview_text(
     }
 }
 
+/// Строки адаптивного превью после наименования (как в PDF).
+fn uniform_preview_lines(data: &PreviewData) -> Vec<String> {
+    let mut fixed = Vec::new();
+    if !data.price.trim().is_empty() {
+        fixed.push(format!("Цена/EAN: {}", data.price.trim()));
+    }
+    if !data.date.trim().is_empty() {
+        fixed.push(format!("Дата изг.: {}", data.date.trim()));
+    }
+    if let Some(shelf) = data.shelf_life.as_deref()
+        && !shelf.trim().is_empty()
+    {
+        fixed.push(shelf.trim().to_string());
+    }
+    if !data.expiry.trim().is_empty() {
+        fixed.push(format!("Годен до: {}", data.expiry.trim()));
+    }
+    if data.show_gtin
+        && let Some(gtin) = data.gtin.as_deref()
+        && !gtin.trim().is_empty()
+    {
+        fixed.push(format!("GTIN {}", gtin.trim()));
+    }
+    if !data.batch.trim().is_empty() {
+        fixed.push(format!("Партия: {}", data.batch.trim()));
+    }
+    if data.show_code
+        && !data.without_dm
+        && let Some(code) = data.code.as_deref()
+    {
+        let identification = code_identification(code).replace('\u{1d}', "");
+        if !identification.trim().is_empty() {
+            fixed.push(identification);
+        }
+    }
+    fixed
+}
+
+/// Рисует DataMatrix (реальную текстуру, иконку-заглушку или шаблон).
+fn paint_preview_dm(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    dm: Option<&egui::TextureHandle>,
+    dm_rect: egui::Rect,
+    ink: egui::Color32,
+) {
+    let dm_size = dm_rect.width().min(dm_rect.height());
+    let cell = dm_size / 8.0;
+    if let Some(texture) = dm {
+        ui.painter().image(
+            texture.id(),
+            dm_rect,
+            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+            egui::Color32::WHITE,
+        );
+    } else if let Some(icon) = theme::icon("data-matrix-edit", palette.muted, dm_size) {
+        // Заглушка вместо DataMatrix: та же квадратная область dm_rect,
+        // что и у реального кода, поэтому размеры адаптивно совпадают.
+        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(dm_rect), |ui| {
+            ui.centered_and_justified(|ui| {
+                ui.add(icon);
+            });
+        });
+    } else {
+        for row in 0..8 {
+            for col in 0..8 {
+                if (row + col) % 3 != 0 {
+                    let cell_rect = egui::Rect::from_min_size(
+                        egui::pos2(
+                            dm_rect.left() + col as f32 * cell,
+                            dm_rect.top() + row as f32 * cell,
+                        ),
+                        egui::vec2(cell, cell),
+                    );
+                    ui.painter()
+                        .rect_filled(cell_rect, egui::CornerRadius::ZERO, ink);
+                }
+            }
+        }
+    }
+}
+
+/// Отрисовка этикетки вкладки «Этикетка»: та же раскладка, что идёт в PDF
+/// (`uniform_label_layout`), поэтому превью совпадает с печатью 1:1.
+fn paint_uniform_preview(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    data: &PreviewData,
+    inner: egui::Rect,
+    ink: egui::Color32,
+    dm: Option<&egui::TextureHandle>,
+) {
+    let (w_mm, h_mm) = parse_label_size(&data.size);
+    let fixed = uniform_preview_lines(data);
+    let layout = uniform_label_layout(w_mm, h_mm, data.without_dm, data.heading.trim(), &fixed);
+    let px_per_mm = (inner.width() / w_mm).min(inner.height() / h_mm).max(0.1);
+    let origin_x = inner.left() + (inner.width() - w_mm * px_per_mm) / 2.0;
+    let origin_y = inner.top() + (inner.height() - h_mm * px_per_mm) / 2.0;
+    if !data.without_dm && layout.dm_size_mm > 0.0 {
+        let dm_rect = egui::Rect::from_min_size(
+            egui::pos2(
+                origin_x + layout.dm_x_mm * px_per_mm,
+                origin_y + layout.dm_y_mm * px_per_mm,
+            ),
+            egui::vec2(layout.dm_size_mm * px_per_mm, layout.dm_size_mm * px_per_mm),
+        );
+        paint_preview_dm(ui, palette, dm, dm_rect, ink);
+    }
+    let painter = ui.painter();
+    for line in &layout.lines {
+        let font_px = (line.font_pt * 0.3528 * px_per_mm).max(1.0);
+        let font = egui::FontId::proportional(font_px);
+        let galley = painter.layout(line.text.clone(), font, ink, f32::INFINITY);
+        let center_x = origin_x + (line.x_mm + line.width_mm / 2.0) * px_per_mm;
+        let y = origin_y + line.y_mm * px_per_mm;
+        painter.galley(egui::pos2(center_x - galley.size().x / 2.0, y), galley, ink);
+    }
+}
+
 fn label_preview(
     ui: &mut egui::Ui,
     palette: &theme::Palette,
@@ -6824,6 +7142,10 @@ fn label_preview(
     );
 
     let inner = rect.shrink(10.0);
+    if data.uniform {
+        paint_uniform_preview(ui, palette, data, inner, ink, dm);
+        return;
+    }
     let px_per_mm = inner.height() / h_mm;
     let to_px = |pt: f32| (pt * 0.3528 * px_per_mm).clamp(6.0, 34.0);
     let heading = data.heading.trim();
@@ -6907,39 +7229,7 @@ fn label_preview(
     } else {
         label_preview_dm_rect(inner, code_pos)
     };
-    let cell = dm_size / 8.0;
-    if let Some(texture) = dm {
-        ui.painter().image(
-            texture.id(),
-            dm_rect,
-            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-            egui::Color32::WHITE,
-        );
-    } else if let Some(icon) = theme::icon("data-matrix-edit", palette.muted, dm_size) {
-        // Заглушка вместо DataMatrix: та же квадратная область dm_rect,
-        // что и у реального кода, поэтому размеры адаптивно совпадают.
-        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(dm_rect), |ui| {
-            ui.centered_and_justified(|ui| {
-                ui.add(icon);
-            });
-        });
-    } else {
-        for row in 0..8 {
-            for col in 0..8 {
-                if (row + col) % 3 != 0 {
-                    let cell_rect = egui::Rect::from_min_size(
-                        egui::pos2(
-                            dm_rect.left() + col as f32 * cell,
-                            dm_rect.top() + row as f32 * cell,
-                        ),
-                        egui::vec2(cell, cell),
-                    );
-                    ui.painter()
-                        .rect_filled(cell_rect, egui::CornerRadius::ZERO, ink);
-                }
-            }
-        }
-    }
+    paint_preview_dm(ui, palette, dm, dm_rect, ink);
 
     if let Some((layout, top, right, bottom)) = &small_data {
         let paint = SmallPreviewPaint {
@@ -7069,18 +7359,34 @@ impl LabelsState {
             bold_expiry: self.bold_expiry,
             bold_batch: self.bold_batch,
             bold_code: self.bold_code,
+            uniform: false,
+            without_dm: false,
+            gtin: None,
+            show_gtin: false,
+            shelf_life: None,
         }
     }
 }
 
 impl SingleState {
     fn preview(&self) -> PreviewData {
+        let shelf_n = self.shelf_count();
+        let (shelf_life, expiry) = match self.print_mode {
+            SinglePrintMode::Shelf => (
+                Some(shelf_life_line(shelf_n, self.shelf_unit)),
+                String::new(),
+            ),
+            SinglePrintMode::Expiry => (
+                None,
+                compute_expiry(&self.production_date, shelf_n, self.shelf_unit).unwrap_or_default(),
+            ),
+        };
         PreviewData {
             size: self.size.clone(),
             heading: self.heading.clone(),
             price: self.price.clone(),
             date: self.production_date.clone(),
-            expiry: self.expiry.clone(),
+            expiry,
             batch: self.batch.clone(),
             code: if self.code.trim().is_empty() {
                 None
@@ -7099,6 +7405,11 @@ impl SingleState {
             bold_expiry: false,
             bold_batch: false,
             bold_code: false,
+            uniform: true,
+            without_dm: self.without_dm,
+            gtin: self.effective_gtin(),
+            show_gtin: self.show_gtin,
+            shelf_life,
         }
     }
 }
@@ -7130,6 +7441,11 @@ impl QuickState {
             bold_expiry: false,
             bold_batch: false,
             bold_code: false,
+            uniform: false,
+            without_dm: false,
+            gtin: None,
+            show_gtin: false,
+            shelf_life: None,
         }
     }
 }
