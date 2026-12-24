@@ -208,8 +208,8 @@ def click_input(hwnd: int) -> None:
     user32.GetWindowRect(hwnd, ctypes.byref(rect))
     width = rect.right - rect.left
     height = rect.bottom - rect.top
-    x = rect.left + int(width * 0.31)
-    y = rect.top + int(height * 0.93)
+    x = rect.left + int(width * 0.40)
+    y = rect.top + int(height * 0.90)
     user32.SetCursorPos(x, y)
     time.sleep(0.08)
     user32.mouse_event(0x0002, 0, 0, 0, 0)  # левая кнопка вниз
@@ -412,8 +412,8 @@ def ensure_target_chat(hwnd: int) -> tuple[int, bool]:
     return hwnd, True
 
 
-def _session_contains_text(session_id: str, needle: str) -> bool:
-    """Проверяет, что задание реально появилось в нужной сессии (не в чужом чате)."""
+def _session_contains_text(session_id: str, needle: str, since_ms: int) -> bool:
+    """Проверяет, что новое сообщение пользователя появилось в нужной сессии."""
     db = Path(os.path.expanduser("~")) / ".local/share/gigatool/opencode.db"
     if not db.is_file():
         return False
@@ -423,11 +423,20 @@ def _session_contains_text(session_id: str, needle: str) -> bool:
     try:
         con = sqlite3.connect("file:" + str(db) + "?mode=ro", uri=True)
         rows = con.execute(
-            "select data from part where session_id = ? "
-            "order by time_created desc limit 120",
-            (session_id,),
+            "select p.data, m.data from part p "
+            "left join message m on m.id = p.message_id "
+            "where p.session_id = ? and p.time_created >= ? "
+            "order by p.time_created desc limit 120",
+            (session_id, int(since_ms)),
         )
-        for (raw,) in rows:
+        for raw, message_raw in rows:
+            if message_raw:
+                try:
+                    message = json.loads(str(message_raw))
+                    if str(message.get("role") or "") != "user":
+                        continue
+                except Exception:
+                    continue
             text = str(raw)
             try:
                 obj = json.loads(text)
@@ -465,10 +474,11 @@ def deliver(text: str) -> bool:
         return False
     click_input(hwnd)
     time.sleep(0.2)
+    started_ms = int(time.time() * 1000) - 500
     type_and_send(text)
     deadline = time.monotonic() + 4.0
     while time.monotonic() < deadline:
-        if _session_contains_text(session_id, text):
+        if _session_contains_text(session_id, text, started_ms):
             return True
         time.sleep(0.3)
     return False
