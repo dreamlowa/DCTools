@@ -24,7 +24,7 @@ pub(crate) fn display_version() -> String {
 }
 
 fn icon() -> Option<eframe::egui::IconData> {
-    let bytes = include_bytes!("../../../../icons/dc-tools-2-256.png");
+    let bytes = include_bytes!("../../../../icons/dc-tools-3-256.png");
     let image = image::load_from_memory(bytes).ok()?.into_rgba8();
     let (width, height) = image.dimensions();
     Some(eframe::egui::IconData {
@@ -37,9 +37,9 @@ fn icon() -> Option<eframe::egui::IconData> {
 fn main() -> eframe::Result<()> {
     let title = format!("DC Tools {} — Этикетки DataMatrix", display_version());
     let mut viewport = eframe::egui::ViewportBuilder::default()
-        .with_inner_size([800.0, 560.0])
-        .with_min_inner_size([800.0, 560.0])
-        .with_max_inner_size([800.0, 560.0])
+        .with_inner_size([metrics::WINDOW_WIDTH, metrics::WINDOW_HEIGHT])
+        .with_min_inner_size([metrics::WINDOW_WIDTH, metrics::WINDOW_HEIGHT])
+        .with_max_inner_size([metrics::WINDOW_WIDTH, metrics::WINDOW_HEIGHT])
         .with_title(title.clone())
         .with_decorations(false);
     if let Some(icon) = icon() {

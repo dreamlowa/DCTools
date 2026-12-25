@@ -18,7 +18,7 @@ use crate::theme::Palette;
 
 /// Единый фиксированный размер всех модальных окон операций в физических
 /// пикселях (как окно 7-Zip на скрине — 570 × 427).
-pub const MODAL_SIZE: [f32; 2] = [570.0, 427.0];
+pub const MODAL_SIZE: [f32; 2] = [552.0, 480.0];
 
 const MODAL_FULL_WIDTH_KEY: &str = "modal_full_content_width";
 
@@ -282,7 +282,7 @@ pub fn centered_button(
     let icon_size = 13.0_f32;
     let button_size = if primary { 11.5_f32 } else { 10.5_f32 };
     let painter = ui.painter().with_clip_rect(rect);
-    let font_id = egui::FontId::new(button_size, egui::FontFamily::Name("segoe-bold".into()));
+    let font_id = egui::FontId::new(button_size, egui::FontFamily::Name("ui-bold".into()));
     let galley = painter.layout_no_wrap(label.to_owned(), font_id, actual_text);
     let icon_image = icon.and_then(|name| crate::theme::icon(name, actual_text, icon_size));
     let gap = if icon_image.is_some() { 6.0 } else { 0.0 };
@@ -727,11 +727,16 @@ fn footer_paint_rect(rect: egui::Rect, full_width: f32) -> egui::Rect {
     )
 }
 
-/// Логический размер модального окна под текущий DPI (570×427 физ. px).
+/// Логический размер модального окна: min(552, 90% ширины окна) ×
+/// min(480, 90% высоты окна). Глобальный zoom и DPI масштабируют его вместе
+/// со всем интерфейсом, сохраняя пропорции.
 #[must_use]
 pub fn modal_logical_size(ctx: &egui::Context) -> egui::Vec2 {
-    let pixels_per_point = ctx.pixels_per_point().max(0.5);
-    egui::vec2(MODAL_SIZE[0], MODAL_SIZE[1]) / pixels_per_point
+    let screen = ctx.screen_rect();
+    egui::vec2(
+        MODAL_SIZE[0].min(screen.width() * 0.9),
+        MODAL_SIZE[1].min(screen.height() * 0.9),
+    )
 }
 
 /// Размер содержимого модалки: 570×427 минус рамка и (если есть) стандартный
@@ -779,7 +784,8 @@ fn modal_frame(ctx: &egui::Context, has_title_bar: bool) -> egui::Frame {
 /// содержимого, поэтому содержимое должно ровно заполнять 570×427 за вычетом
 /// рамки и заголовка. Широкие элементы (кнопки) внутри модалки нужно
 /// располагать так, чтобы они помещались в эту ширину.
-pub fn show_modal<R>(
+#[allow(dead_code)]
+fn show_modal_legacy<R>(
     ctx: &egui::Context,
     id: &'static str,
     title: &str,
@@ -871,10 +877,145 @@ pub fn show_modal<R>(
     response.and_then(|inner| inner.inner)
 }
 
+fn mcol(rgb: u32) -> egui::Color32 {
+    egui::Color32::from_rgb(
+        ((rgb >> 16) & 0xff) as u8,
+        ((rgb >> 8) & 0xff) as u8,
+        (rgb & 0xff) as u8,
+    )
+}
+
+/// Единый каркас модальных окон проекта: затемнение фона, шапка с логотипом,
+/// заголовком, опциональным бейджем операции и крестиком закрытия; тело
+/// прокручивается, размер адаптивный (552×480 логических px, ≤90% окна).
+pub fn show_modal<R>(
+    ctx: &egui::Context,
+    id: &'static str,
+    title: &str,
+    open: Option<&mut bool>,
+    add_contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> Option<R> {
+    show_modal_badge(ctx, id, title, None, open, add_contents)
+}
+
+/// То же, что [`show_modal`], но с бейджем операции в шапке (например «PDF · 1 файл»).
+pub fn show_modal_badge<R>(
+    ctx: &egui::Context,
+    id: &'static str,
+    title: &str,
+    badge: Option<&str>,
+    open: Option<&mut bool>,
+    add_contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> Option<R> {
+    let target = modal_logical_size(ctx);
+    let screen = ctx.screen_rect();
+    let overlay = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Middle,
+        egui::Id::new((id, "modal_overlay")),
+    ));
+    overlay.rect_filled(
+        screen,
+        0.0,
+        egui::Color32::from_rgba_unmultiplied(5, 7, 10, 184),
+    );
+    let frame = egui::Frame::new()
+        .fill(mcol(0x0d1015))
+        .corner_radius(egui::CornerRadius::same(10))
+        .inner_margin(egui::Margin::same(0));
+    let window = egui::Window::new(title.to_owned())
+        .id(egui::Id::new(id))
+        .collapsible(false)
+        .resizable(false)
+        .title_bar(false)
+        .fixed_size(target)
+        .frame(frame)
+        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]);
+    let mut close_clicked = false;
+    ctx.data_mut(|data| {
+        data.insert_temp(egui::Id::new(MODAL_FULL_WIDTH_KEY), target.x);
+    });
+    let response = window.show(ctx, |ui| {
+        ui.set_min_size(target);
+        ui.set_max_size(target);
+        let header = egui::Frame::new()
+            .fill(mcol(0x13171f))
+            .corner_radius(egui::CornerRadius {
+                nw: 9,
+                ne: 9,
+                sw: 0,
+                se: 0,
+            })
+            .inner_margin(egui::Margin::symmetric(12, 7))
+            .show(ui, |ui| {
+                ui.set_min_width(target.x - 24.0);
+                ui.set_max_width(target.x - 24.0);
+                ui.horizontal(|ui| {
+                    ui.add(crate::theme::logo(18.0));
+                    ui.add(egui::Label::new(
+                        egui::RichText::new(title)
+                            .size(13.0)
+                            .strong()
+                            .color(mcol(0xeef2f9)),
+                    ));
+                    if let Some(badge) = badge {
+                        egui::Frame::new()
+                            .fill(egui::Color32::from_rgba_unmultiplied(0x8b, 0x5c, 0xf6, 41))
+                            .stroke(egui::Stroke::new(
+                                1.0_f32,
+                                egui::Color32::from_rgba_unmultiplied(0x8b, 0x5c, 0xf6, 115),
+                            ))
+                            .corner_radius(egui::CornerRadius::same(5))
+                            .inner_margin(egui::Margin::symmetric(6, 1))
+                            .show(ui, |ui| {
+                                ui.label(
+                                    egui::RichText::new(badge).size(9.5).color(mcol(0xc4b5fd)),
+                                );
+                            });
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if close_x_button(ui) {
+                            close_clicked = true;
+                        }
+                    });
+                });
+            });
+        let header_rect = header.response.rect;
+        ui.painter().hline(
+            header_rect.x_range(),
+            header_rect.max.y,
+            egui::Stroke::new(1.0_f32, mcol(0x262d3b)),
+        );
+        let body_rect = ui
+            .available_rect_before_wrap()
+            .shrink2(egui::vec2(12.0, 10.0));
+        ui.allocate_new_ui(
+            egui::UiBuilder::new()
+                .max_rect(body_rect)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+            |ui| {
+                ui.set_min_width(body_rect.width());
+                ui.set_max_width(body_rect.width());
+                ui.set_min_height(body_rect.height());
+                add_contents(ui)
+            },
+        )
+        .inner
+    });
+    ctx.data_mut(|data| {
+        data.remove::<f32>(egui::Id::new(MODAL_FULL_WIDTH_KEY));
+    });
+    if close_clicked {
+        if let Some(flag) = open {
+            *flag = false;
+        }
+    }
+    response.and_then(|inner| inner.inner)
+}
+
 /// Крестик закрытия в едином стиле: без красной иконки, при наведении —
 /// закруглённая рамка с акцентным цветом, как у обычных кнопок окна.
 fn close_x_button(ui: &mut egui::Ui) -> bool {
-    let size = egui::vec2(26.0, 26.0);
+    let size = egui::vec2(28.0, 28.0);
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
     let hovered = response.hovered() || response.is_pointer_button_down_on();
     let visuals = ui.style().interact(&response);
@@ -1007,6 +1148,8 @@ pub struct ProgressModal {
     pub cancel_requested: bool,
     pub close_requested: bool,
     pub open_journal_requested: bool,
+    pub details_open: bool,
+    pub files_filter: u8,
     control: Option<OperationControl>,
     started: Option<Instant>,
     finished_elapsed: Option<Duration>,
@@ -1043,6 +1186,8 @@ impl ProgressModal {
             cancel_requested: false,
             close_requested: false,
             open_journal_requested: false,
+            details_open: false,
+            files_filter: 0,
             control: Some(control),
             started: Some(Instant::now()),
             finished_elapsed: None,
@@ -1269,22 +1414,58 @@ impl ProgressModal {
         if !self.finished {
             ctx.request_repaint_after(Duration::from_millis(100));
         }
-        let percent = (self.fraction() * 100.0).round() as i32;
-        let window_title = if self.finished && self.canceled {
-            format!("{} — отменено", self.title)
-        } else if self.paused && !self.finished {
-            format!("{}% {} — {} (пауза)", percent, self.operation, self.title)
-        } else if self.finished {
-            self.title.clone()
-        } else {
-            format!("{}% {}", percent, self.title)
-        };
+        let title = self.title.clone();
+        let badge = self.modal_badge();
         let logical_size = modal_logical_size(ctx);
-        show_modal(ctx, "operation_progress_modal", &window_title, None, |ui| {
-            self.draw_contents(ui, palette, logical_size)
-        });
+        let mut open = true;
+        show_modal_badge(
+            ctx,
+            "operation_progress_modal",
+            &title,
+            Some(&badge),
+            Some(&mut open),
+            |ui| self.draw_contents_v3(ui, palette, logical_size),
+        );
+        if !open {
+            if self.finished {
+                self.visible = false;
+                self.close_requested = true;
+            } else {
+                self.request_cancel();
+            }
+        }
     }
 
+    fn modal_badge(&self) -> String {
+        if self.title != "Добавление файлов" {
+            return self.operation.clone();
+        }
+        let count = self.files_total.max(self.files.len()).max(1);
+        let source = self
+            .files
+            .first()
+            .map(|entry| entry.file.as_str())
+            .unwrap_or(self.current_file.as_str());
+        let ext = std::path::Path::new(source)
+            .extension()
+            .and_then(|value| value.to_str())
+            .unwrap_or("")
+            .to_lowercase();
+        let kind = match ext.as_str() {
+            "pdf" => "PDF",
+            "csv" | "txt" => "CSV",
+            "png" | "jpg" | "jpeg" | "webp" | "bmp" | "tif" | "tiff" => "Изобр.",
+            _ => "Файл",
+        };
+        let word = match count {
+            1 => "файл",
+            2..=4 => "файла",
+            _ => "файлов",
+        };
+        format!("{kind} · {count} {word}")
+    }
+
+    #[allow(dead_code)]
     fn draw_contents(&mut self, ui: &mut egui::Ui, palette: &Palette, size: egui::Vec2) {
         ui.style_mut().spacing.item_spacing = egui::vec2(6.0, 4.0);
         ui.set_min_width(size.x - 14.0);
@@ -1512,6 +1693,623 @@ impl ProgressModal {
             }
         });
     }
+
+    fn draw_contents_v3(&mut self, ui: &mut egui::Ui, palette: &Palette, _size: egui::Vec2) {
+        let _ = palette;
+        let elapsed = self.elapsed();
+        let remaining = self.remaining();
+        let speed = self.speed();
+        let errors_count = self.errors.len();
+        let files_total = self.files_total.max(self.files.len());
+        let files_done = self.files_done.min(files_total.max(self.files_done));
+        let done_files = self
+            .files
+            .iter()
+            .filter(|entry| entry.status == FileEntryStatus::Done)
+            .count();
+        let kind = if !self.finished {
+            ModalResultKind::Active
+        } else if self.canceled {
+            ModalResultKind::Warning
+        } else if errors_count == 0 {
+            ModalResultKind::Success
+        } else if done_files == 0 {
+            ModalResultKind::Error
+        } else {
+            ModalResultKind::Warning
+        };
+        let total_width = ui.available_width().max(120.0);
+        let body_h = (ui.available_height() - 56.0).max(90.0);
+        let percent = (self.fraction() * 100.0).round() as i32;
+        let is_files_modal = self.title == "Добавление файлов";
+
+        egui::ScrollArea::vertical()
+            .id_salt("progress_modal_body_v3")
+            .max_height(body_h)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.set_width(total_width);
+                ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+                if kind != ModalResultKind::Active {
+                    let (banner_title, banner_sub) = match kind {
+                        ModalResultKind::Error if is_files_modal => (
+                            "Коды не найдены".to_string(),
+                            format!(
+                                "Обработан {files_done} из {files_total} файлов · Ошибок: {errors_count} · Время: {}",
+                                format_duration(elapsed)
+                            ),
+                        ),
+                        ModalResultKind::Success if is_files_modal => (
+                            "Все файлы обработаны".to_string(),
+                            format!(
+                                "Обработано {files_done} из {files_total} файлов · Время: {}",
+                                format_duration(elapsed)
+                            ),
+                        ),
+                        ModalResultKind::Warning if is_files_modal => (
+                            "Обработано с ошибками".to_string(),
+                            format!(
+                                "Обработано {files_done} из {files_total} файлов · Ошибок: {errors_count} · Время: {}",
+                                format_duration(elapsed)
+                            ),
+                        ),
+                        ModalResultKind::Error => {
+                            ("Завершено с ошибкой".to_string(), self.summary.clone())
+                        }
+                        ModalResultKind::Success => ("Готово".to_string(), self.summary.clone()),
+                        ModalResultKind::Warning => (
+                            "Завершено с предупреждениями".to_string(),
+                            self.summary.clone(),
+                        ),
+                        ModalResultKind::Active => unreachable!(),
+                    };
+                    draw_result_banner(ui, kind, &banner_title, &banner_sub);
+                }
+                let status_text = match kind {
+                    ModalResultKind::Error => "Завершено с ошибкой".to_string(),
+                    ModalResultKind::Warning => "Завершено с предупреждениями".to_string(),
+                    ModalResultKind::Success => "Успешно завершено".to_string(),
+                    ModalResultKind::Active if self.paused => "Пауза".to_string(),
+                    ModalResultKind::Active => format!("{}…", self.operation),
+                };
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new(format!("Выполнено: {percent}%"))
+                            .size(10.5)
+                            .color(mcol(0xeef2f9)),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            egui::RichText::new(status_text)
+                                .size(10.5)
+                                .color(mcol(0xa8b3c7)),
+                        );
+                    });
+                });
+                draw_modal_progress(ui, self.fraction(), kind);
+                let gap = 8.0;
+                let chip_w = ((ui.available_width() - gap * 2.0) / 3.0).max(70.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = gap;
+                    let size_text = format_bytes(if self.bytes_done > 0 {
+                        self.bytes_done
+                    } else {
+                        self.bytes_total
+                    });
+                    kpi_chip(
+                        ui,
+                        chip_w,
+                        "ФАЙЛОВ",
+                        &format!("{files_done}/{files_total}"),
+                        mcol(0xeef2f9),
+                    );
+                    kpi_chip(ui, chip_w, "РАЗМЕР", &size_text, mcol(0xeef2f9));
+                    kpi_chip(
+                        ui,
+                        chip_w,
+                        "ОШИБОК",
+                        &errors_count.to_string(),
+                        if errors_count > 0 {
+                            mcol(0xe11d48)
+                        } else {
+                            mcol(0x22c55e)
+                        },
+                    );
+                });
+                let details_label = format!(
+                    "{} Подробности операции",
+                    if self.details_open { "▾" } else { "▸" }
+                );
+                let details_resp = ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(details_label)
+                            .size(10.0)
+                            .color(mcol(0xa8b3c7)),
+                    )
+                    .sense(egui::Sense::click()),
+                );
+                if details_resp.clicked() {
+                    self.details_open = !self.details_open;
+                }
+                if self.details_open {
+                    egui::Grid::new("progress_details_grid_v3")
+                        .num_columns(2)
+                        .spacing([10.0, 3.0])
+                        .show(ui, |ui| {
+                            let mut row = |name: &str, value: String| {
+                                ui.label(
+                                    egui::RichText::new(name)
+                                        .size(10.0)
+                                        .color(mcol(0x6f7b91)),
+                                );
+                                ui.label(
+                                    egui::RichText::new(value)
+                                        .size(10.0)
+                                        .color(mcol(0xeef2f9)),
+                                );
+                                ui.end_row();
+                            };
+                            row("Операция", self.operation.clone());
+                            row("Прошло", format_duration(elapsed));
+                            row(
+                                "Осталось",
+                                remaining.map_or_else(|| "—".to_string(), format_duration),
+                            );
+                            row(
+                                "Скорость",
+                                speed.map_or_else(|| "—".to_string(), format_speed),
+                            );
+                            row(
+                                "Текущий файл",
+                                if self.current_file.is_empty() {
+                                    "—".to_string()
+                                } else {
+                                    self.current_file.clone()
+                                },
+                            );
+                            row("Всего", format_bytes(self.bytes_total));
+                        });
+                }
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "ХОД ОБРАБОТКИ · ГОТОВО {done_files} · ОШИБОК {errors_count}"
+                        ))
+                        .size(10.0)
+                        .strong()
+                        .color(mcol(0x6f7b91)),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if filter_chip(
+                            ui,
+                            &format!("Ошибки ({errors_count})"),
+                            self.files_filter == 2,
+                        ) {
+                            self.files_filter = 2;
+                        }
+                        if filter_chip(
+                            ui,
+                            &format!("Готово ({done_files})"),
+                            self.files_filter == 1,
+                        ) {
+                            self.files_filter = 1;
+                        }
+                        if filter_chip(
+                            ui,
+                            &format!("Все ({})", self.files.len()),
+                            self.files_filter == 0,
+                        ) {
+                            self.files_filter = 0;
+                        }
+                    });
+                });
+                let filter = self.files_filter;
+                let filtered: Vec<FileEntry> = self
+                    .files
+                    .iter()
+                    .filter(|entry| match filter {
+                        1 => entry.status == FileEntryStatus::Done,
+                        2 => entry.status == FileEntryStatus::Error,
+                        _ => true,
+                    })
+                    .cloned()
+                    .collect();
+                egui::Frame::new()
+                    .fill(mcol(0x10141c))
+                    .stroke(egui::Stroke::new(1.0_f32, mcol(0x262d3b)))
+                    .corner_radius(egui::CornerRadius::same(5))
+                    .inner_margin(egui::Margin::same(6))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        if filtered.is_empty() {
+                            ui.label(
+                                egui::RichText::new("Файлов пока нет")
+                                    .size(10.0)
+                                    .color(mcol(0x6f7b91)),
+                            );
+                        } else {
+                            egui::ScrollArea::vertical()
+                                .id_salt("progress_files_v3")
+                                .max_height(110.0)
+                                .auto_shrink([false, false])
+                                .show(ui, |ui| {
+                                    for entry in &filtered {
+                                        let dot_color = match entry.status {
+                                            FileEntryStatus::Done => mcol(0x22c55e),
+                                            FileEntryStatus::Error => mcol(0xe11d48),
+                                            FileEntryStatus::Current => mcol(0x8b5cf6),
+                                            FileEntryStatus::Canceled => mcol(0x6f7b91),
+                                        };
+                                        ui.horizontal(|ui| {
+                                            let (dot_rect, _) = ui.allocate_exact_size(
+                                                egui::vec2(8.0, 30.0),
+                                                egui::Sense::hover(),
+                                            );
+                                            ui.painter().circle_filled(
+                                                egui::pos2(
+                                                    dot_rect.left() + 4.0,
+                                                    dot_rect.center().y,
+                                                ),
+                                                3.0,
+                                                dot_color,
+                                            );
+                                            ui.vertical(|ui| {
+                                                let short = entry
+                                                    .file
+                                                    .rsplit(['\\', '/'])
+                                                    .next()
+                                                    .unwrap_or(&entry.file);
+                                                let resp = ui.add(
+                                                    egui::Label::new(
+                                                        egui::RichText::new(short)
+                                                            .size(11.0)
+                                                            .monospace()
+                                                            .color(mcol(0xeef2f9)),
+                                                    )
+                                                    .truncate(),
+                                                );
+                                                resp.on_hover_text(&entry.file);
+                                                if let Some(reason) = &entry.reason {
+                                                    ui.add(
+                                                        egui::Label::new(
+                                                            egui::RichText::new(reason)
+                                                                .size(9.5)
+                                                                .color(
+                                                                    if entry.status
+                                                                        == FileEntryStatus::Error
+                                                                    {
+                                                                        mcol(0xfca5a5)
+                                                                    } else {
+                                                                        mcol(0x6f7b91)
+                                                                    },
+                                                                ),
+                                                        )
+                                                        .truncate(),
+                                                    );
+                                                }
+                                            });
+                                            ui.with_layout(
+                                                egui::Layout::right_to_left(egui::Align::Center),
+                                                |ui| {
+                                                    if mini_icon_button(ui, "⧉") {
+                                                        ui.ctx().copy_text(entry.file.clone());
+                                                    }
+                                                    if mini_icon_button(ui, "↗") {
+                                                        open_path_in_explorer(&entry.file);
+                                                    }
+                                                },
+                                            );
+                                        });
+                                    }
+                                });
+                        }
+                    });
+                if let Some(err) = self.errors.last() {
+                    draw_error_detail_strip(ui, &err.reason, &err.file);
+                }
+            });
+        ui.add_space(2.0);
+        self.draw_footer_v3(ui);
+    }
+
+    fn draw_footer_v3(&mut self, ui: &mut egui::Ui) {
+        let line_y = ui.cursor().min.y;
+        ui.painter().hline(
+            ui.max_rect().x_range(),
+            line_y,
+            egui::Stroke::new(1.0_f32, mcol(0x262d3b)),
+        );
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            if let Some(img) = crate::theme::icon("circle-question-mark", mcol(0x6f7b91), 12.0) {
+                ui.add(img);
+            }
+            let hint = if self.finished {
+                "Ошибка не остановит обработку остальных файлов"
+            } else {
+                "Идёт обработка — можно поставить на паузу или отменить"
+            };
+            ui.add(
+                egui::Label::new(egui::RichText::new(hint).size(9.5).color(mcol(0x6f7b91)))
+                    .truncate(),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if self.finished {
+                    if modal_button(ui, "Продолжить", ModalButtonKind::Primary) {
+                        self.visible = false;
+                        self.close_requested = true;
+                    }
+                    if modal_button(ui, "Закрыть", ModalButtonKind::Ghost) {
+                        self.visible = false;
+                        self.close_requested = true;
+                    }
+                    if modal_button(ui, "Журнал с КМ", ModalButtonKind::Ghost) {
+                        self.visible = false;
+                        self.open_journal_requested = true;
+                    }
+                } else if self.cancel_requested {
+                    let _ = modal_button_disabled(ui, "Отмена…");
+                    let _ = modal_button_disabled(ui, "Пауза");
+                } else {
+                    let pause_label = if self.paused {
+                        "Продолжить"
+                    } else {
+                        "Пауза"
+                    };
+                    if modal_button(ui, pause_label, ModalButtonKind::Primary) {
+                        self.toggle_pause();
+                    }
+                    if modal_button(ui, "Отмена", ModalButtonKind::Ghost) {
+                        self.request_cancel();
+                    }
+                }
+            });
+        });
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ModalResultKind {
+    Active,
+    Success,
+    Warning,
+    Error,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ModalButtonKind {
+    Primary,
+    Ghost,
+}
+
+fn draw_result_banner(ui: &mut egui::Ui, kind: ModalResultKind, title: &str, subtitle: &str) {
+    let (bg, border, accent, glyph) = match kind {
+        ModalResultKind::Error => (
+            egui::Color32::from_rgba_unmultiplied(0xe1, 0x1d, 0x48, 30),
+            egui::Color32::from_rgba_unmultiplied(0xe1, 0x1d, 0x48, 102),
+            mcol(0xe11d48),
+            "triangle-alert",
+        ),
+        ModalResultKind::Warning => (
+            egui::Color32::from_rgba_unmultiplied(0xf5, 0x9e, 0x0b, 24),
+            egui::Color32::from_rgba_unmultiplied(0xf5, 0x9e, 0x0b, 97),
+            mcol(0xf59e0b),
+            "triangle-alert",
+        ),
+        ModalResultKind::Success => (
+            egui::Color32::from_rgba_unmultiplied(0x22, 0xc5, 0x5e, 30),
+            egui::Color32::from_rgba_unmultiplied(0x22, 0xc5, 0x5e, 90),
+            mcol(0x22c55e),
+            "check",
+        ),
+        ModalResultKind::Active => (
+            mcol(0x181d27),
+            mcol(0x262d3b),
+            mcol(0x8b5cf6),
+            "circle-question-mark",
+        ),
+    };
+    egui::Frame::new()
+        .fill(bg)
+        .stroke(egui::Stroke::new(1.0_f32, border))
+        .corner_radius(egui::CornerRadius::same(7))
+        .inner_margin(egui::Margin::symmetric(12, 10))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                let (rect, _) =
+                    ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::hover());
+                ui.painter()
+                    .rect_filled(rect, egui::CornerRadius::same(6), accent);
+                if let Some(icon) = crate::theme::icon(glyph, egui::Color32::WHITE, 13.0) {
+                    ui.put(rect, icon);
+                }
+                ui.vertical(|ui| {
+                    ui.label(
+                        egui::RichText::new(title)
+                            .size(12.5)
+                            .strong()
+                            .color(mcol(0xeef2f9)),
+                    );
+                    ui.label(
+                        egui::RichText::new(subtitle)
+                            .size(10.5)
+                            .color(mcol(0xa8b3c7)),
+                    );
+                });
+            });
+        });
+}
+
+fn draw_modal_progress(ui: &mut egui::Ui, progress: f32, kind: ModalResultKind) {
+    let width = ui.available_width().max(96.0);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 8.0), egui::Sense::hover());
+    ui.painter()
+        .rect_filled(rect, egui::CornerRadius::same(4), mcol(0x10141c));
+    let progress = progress.clamp(0.0, 1.0);
+    if progress <= 0.0 {
+        return;
+    }
+    let filled = (rect.width() * progress).max(2.0).min(rect.width());
+    let fill_rect = egui::Rect::from_min_size(rect.min, egui::vec2(filled, rect.height()));
+    let (start, end) = match kind {
+        ModalResultKind::Error => (mcol(0xe11d48), mcol(0xbe123c)),
+        ModalResultKind::Warning => (mcol(0xf59e0b), mcol(0xd97706)),
+        ModalResultKind::Success => (mcol(0x22c55e), mcol(0x16a34a)),
+        ModalResultKind::Active => (mcol(0x9b6dff), mcol(0x7c3aed)),
+    };
+    paint_rounded_gradient(ui.painter(), fill_rect, 4.0, start, end);
+}
+
+fn kpi_chip(ui: &mut egui::Ui, width: f32, label: &str, value: &str, value_color: egui::Color32) {
+    ui.allocate_ui(egui::vec2(width, 0.0), |ui| {
+        ui.set_width(width);
+        egui::Frame::new()
+            .fill(mcol(0x181d27))
+            .stroke(egui::Stroke::new(1.0_f32, mcol(0x262d3b)))
+            .corner_radius(egui::CornerRadius::same(5))
+            .inner_margin(egui::Margin::symmetric(8, 6))
+            .show(ui, |ui| {
+                ui.set_width((width - 16.0).max(20.0));
+                ui.label(
+                    egui::RichText::new(label)
+                        .size(9.0)
+                        .strong()
+                        .color(mcol(0x6f7b91)),
+                );
+                ui.label(
+                    egui::RichText::new(value)
+                        .size(12.0)
+                        .strong()
+                        .color(value_color),
+                );
+            });
+    });
+}
+
+fn filter_chip(ui: &mut egui::Ui, label: &str, active: bool) -> bool {
+    let fill = if active {
+        egui::Color32::from_rgba_unmultiplied(0x8b, 0x5c, 0xf6, 41)
+    } else {
+        egui::Color32::TRANSPARENT
+    };
+    let stroke = if active {
+        egui::Color32::from_rgba_unmultiplied(0x8b, 0x5c, 0xf6, 115)
+    } else {
+        mcol(0x262d3b)
+    };
+    let color = if active {
+        mcol(0xc4b5fd)
+    } else {
+        mcol(0xa8b3c7)
+    };
+    ui.add(
+        egui::Button::new(egui::RichText::new(label).size(9.5).color(color))
+            .fill(fill)
+            .stroke(egui::Stroke::new(1.0_f32, stroke))
+            .corner_radius(egui::CornerRadius::same(10))
+            .min_size(egui::vec2(0.0, 20.0)),
+    )
+    .clicked()
+}
+
+fn modal_button(ui: &mut egui::Ui, label: &str, kind: ModalButtonKind) -> bool {
+    let (fill, stroke, color) = match kind {
+        ModalButtonKind::Primary => (mcol(0x7c3aed), mcol(0xa78bfa), egui::Color32::WHITE),
+        ModalButtonKind::Ghost => (egui::Color32::TRANSPARENT, mcol(0x344055), mcol(0xeef2f9)),
+    };
+    ui.add(
+        egui::Button::new(egui::RichText::new(label).size(11.0).strong().color(color))
+            .fill(fill)
+            .stroke(egui::Stroke::new(1.0_f32, stroke))
+            .corner_radius(egui::CornerRadius::same(5))
+            .min_size(egui::vec2(0.0, 28.0)),
+    )
+    .clicked()
+}
+
+fn modal_button_disabled(ui: &mut egui::Ui, label: &str) -> bool {
+    ui.add_enabled(
+        false,
+        egui::Button::new(egui::RichText::new(label).size(11.0).strong())
+            .corner_radius(egui::CornerRadius::same(5))
+            .min_size(egui::vec2(0.0, 28.0)),
+    )
+    .clicked()
+}
+
+fn mini_icon_button(ui: &mut egui::Ui, glyph: &str) -> bool {
+    ui.add(
+        egui::Button::new(egui::RichText::new(glyph).size(11.0).color(mcol(0xa8b3c7)))
+            .fill(egui::Color32::TRANSPARENT)
+            .stroke(egui::Stroke::new(1.0_f32, mcol(0x262d3b)))
+            .corner_radius(egui::CornerRadius::same(4))
+            .min_size(egui::vec2(22.0, 22.0)),
+    )
+    .on_hover_text(if glyph == "⧉" {
+        "Копировать путь"
+    } else {
+        "Открыть файл"
+    })
+    .clicked()
+}
+
+fn open_path_in_explorer(path: &str) {
+    #[cfg(target_os = "windows")]
+    {
+        let _ = std::process::Command::new("explorer")
+            .arg(format!("/select,{path}"))
+            .spawn();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("open")
+            .arg("-R")
+            .arg(path)
+            .spawn();
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(path).spawn();
+    }
+    let _ = path;
+}
+
+fn draw_error_detail_strip(ui: &mut egui::Ui, reason: &str, path: &str) {
+    egui::Frame::new()
+        .fill(egui::Color32::from_rgba_unmultiplied(0xe1, 0x1d, 0x48, 20))
+        .stroke(egui::Stroke::new(
+            1.0_f32,
+            egui::Color32::from_rgba_unmultiplied(0xe1, 0x1d, 0x48, 97),
+        ))
+        .corner_radius(egui::CornerRadius::same(6))
+        .inner_margin(egui::Margin::symmetric(10, 8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                if let Some(icon) = crate::theme::icon("triangle-alert", mcol(0xfca5a5), 13.0) {
+                    ui.add(icon);
+                }
+                ui.vertical(|ui| {
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(format!("Причина: {reason}"))
+                                .size(10.5)
+                                .color(mcol(0xeef2f9)),
+                        )
+                        .wrap(),
+                    );
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(format!("Путь: {path}"))
+                                .size(9.5)
+                                .color(mcol(0x6f7b91)),
+                        )
+                        .wrap(),
+                    );
+                });
+            });
+        });
 }
 
 /// Длительность в формате `ЧЧ:ММ:СС`.
@@ -1780,7 +2578,7 @@ mod tests {
     #[test]
     fn modal_size_is_fixed_in_logical_units() {
         let ctx = egui::Context::default();
-        assert_eq!(modal_logical_size(&ctx), egui::vec2(570.0, 427.0));
+        assert_eq!(modal_logical_size(&ctx), egui::vec2(552.0, 480.0));
     }
 
     #[test]
@@ -1810,8 +2608,8 @@ mod tests {
             rect = ctx.used_rect();
         }
         assert!(
-            (rect.width() - 570.0).abs() < 0.6 && (rect.height() - 427.0).abs() < 0.6,
-            "модалка должна быть 570×427, а не {}×{}",
+            (rect.width() - 552.0).abs() < 0.6 && (rect.height() - 480.0).abs() < 0.6,
+            "модалка должна быть 552×480, а не {}×{}",
             rect.width(),
             rect.height()
         );

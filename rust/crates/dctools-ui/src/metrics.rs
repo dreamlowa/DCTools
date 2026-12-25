@@ -10,6 +10,20 @@
 
 //! Не ссылается на типы egui — только числа.
 
+/// Глобальный масштаб всего интерфейса: 1.4× (окно 800×560 → 1120×784).
+/// Применяется к окну и через `egui::Context::set_zoom_factor`, поэтому все
+/// модули (шрифты, поля, отступы, сайдбар, панели, модалки) увеличиваются
+/// пропорционально.
+pub const UI_SCALE: f32 = 1.4;
+
+/// Базовый (логический) размер окна до масштабирования, в points.
+pub const BASE_WINDOW_WIDTH: f32 = 800.0;
+pub const BASE_WINDOW_HEIGHT: f32 = 560.0;
+
+/// Размер окна, запрашиваемый у ОС, с учётом [`UI_SCALE`] (в points).
+pub const WINDOW_WIDTH: f32 = BASE_WINDOW_WIDTH * UI_SCALE;
+pub const WINDOW_HEIGHT: f32 = BASE_WINDOW_HEIGHT * UI_SCALE;
+
 /// Базовая высота интерактивных элементов: кнопки, комбо-поля, поля выбора.
 ///
 /// Это `style.spacing.interact_size.y` в теме, высота кнопок модалок

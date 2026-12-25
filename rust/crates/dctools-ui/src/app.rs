@@ -612,6 +612,7 @@ impl DctoolsApp {
             .map(Skin::from_key)
             .unwrap_or_default();
         theme::apply(&cc.egui_ctx, skin);
+        cc.egui_ctx.set_zoom_factor(metrics::UI_SCALE);
         let mut labels = LabelsState::default();
         let mut single = SingleState::default();
         let mut quick = QuickState::default();
@@ -3914,6 +3915,20 @@ fn load_codes_worker(
                             Ok(pages) => {
                                 file_codes =
                                     pages.into_iter().flat_map(|page| page.codes).collect();
+                                if file_codes.is_empty() && !control.is_canceled() {
+                                    // Плотные DataMatrix на маленьких страницах могут
+                                    // не распознаться с первого прохода 300 DPI.
+                                    if let Ok(pages) = decode_pdf_codes_with_control(
+                                        pdfium,
+                                        path,
+                                        600,
+                                        || !page_control.wait_if_paused(),
+                                        |_, _| {},
+                                    ) {
+                                        file_codes =
+                                            pages.into_iter().flat_map(|page| page.codes).collect();
+                                    }
+                                }
                             }
                             Err(PdfCodesError::Canceled) => {}
                             Err(err) => {
@@ -3981,7 +3996,7 @@ fn load_codes_worker(
             failed += 1;
             let _ = sender.send(LoadMessage::Error {
                 file: display,
-                reason: "коды не найдены".to_string(),
+                reason: "в файле не обнаружено ни одного DataMatrix / кода маркировки. Проверьте качество сканирования (DPI ≥ 300) или выберите «Только DataMatrix».".to_string(),
             });
         } else {
             with_codes += 1;
@@ -10003,16 +10018,12 @@ fn label_preview(
     } else {
         dm_rect.bottom() + 4.0
     };
-    for (line, px, bold, mono) in lines {
+    for (line, px, bold, _mono) in lines {
         if y + px > limit_y {
             break;
         }
-        let font = if mono {
-            egui::FontId::monospace(px)
-        } else {
-            egui::FontId::proportional(px)
-        };
-        let char_w = if mono { 0.6 } else { 0.55 };
+        let font = egui::FontId::monospace(px);
+        let char_w = 0.6;
         let line_w = line.chars().count() as f32 * px * char_w;
         let x = if side {
             (col_center - line_w / 2.0).max(text_x)
@@ -10154,7 +10165,7 @@ fn quick_page_preview(
             egui::pos2(rect.center().x, y),
             egui::Align2::CENTER_TOP,
             line,
-            egui::FontId::proportional(font_px),
+            egui::FontId::monospace(font_px),
             ink.gamma_multiply(0.9),
         );
         text_y += 4.2;
@@ -11172,7 +11183,7 @@ mod tests {
 
     #[test]
     fn progress_modal_has_fixed_size() {
-        assert_eq!(crate::progress::MODAL_SIZE, [570.0, 427.0]);
+        assert_eq!(crate::progress::MODAL_SIZE, [552.0, 480.0]);
     }
 
     #[test]
@@ -11450,10 +11461,12 @@ mod tests {
             );
             rect = ctx.used_rect();
         }
-        let physical = rect.size() * ctx.pixels_per_point();
+        let scale = ctx.pixels_per_point();
+        let physical = rect.size() * scale;
+        let expected = egui::vec2(552.0, 480.0) * scale;
         assert!(
-            (physical.x - 570.0).abs() < 0.6 && (physical.y - 427.0).abs() < 0.6,
-            "бинарное обновление должно помещаться в 570×427, а не {}×{}",
+            (physical.x - expected.x).abs() < 0.6 && (physical.y - expected.y).abs() < 0.6,
+            "бинарное обновление должно занимать 552×480 points (масштабируется пропорционально), а не {}×{}",
             physical.x,
             physical.y
         );
@@ -11520,10 +11533,12 @@ mod tests {
             );
             rect = ctx.used_rect();
         }
-        let physical = rect.size() * ctx.pixels_per_point();
+        let scale = ctx.pixels_per_point();
+        let physical = rect.size() * scale;
+        let expected = egui::vec2(552.0, 480.0) * scale;
         assert!(
-            (physical.x - 570.0).abs() < 0.6 && (physical.y - 427.0).abs() < 0.6,
-            "подтверждение обновления должно помещаться в 570×427, а не {}×{}",
+            (physical.x - expected.x).abs() < 0.6 && (physical.y - expected.y).abs() < 0.6,
+            "подтверждение обновления должно занимать 552×480 points (масштабируется пропорционально), а не {}×{}",
             physical.x,
             physical.y
         );

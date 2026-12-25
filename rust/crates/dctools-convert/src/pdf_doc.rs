@@ -8,11 +8,7 @@ use printpdf::{Image, ImageTransform, Mm, PdfDocument, PdfDocumentReference};
 
 use crate::ConvertError;
 
-const FONT_CANDIDATES: [&str; 3] = [
-    r"C:\Windows\Fonts\segoeui.ttf",
-    r"C:\Windows\Fonts\arial.ttf",
-    r"C:\Windows\Fonts\DejaVuSans.ttf",
-];
+const INTER_REGULAR: &[u8] = include_bytes!("../../../../ui/assets/fonts/Inter-Regular.ttf");
 
 /// Пишет текст в PDF (одна страница A4, по строке на строку).
 pub fn write_text(text: &str, output: &Path) -> Result<(), ConvertError> {
@@ -62,14 +58,7 @@ pub fn write_image_rgba(
 }
 
 fn font_bytes() -> Result<Vec<u8>, ConvertError> {
-    for path in FONT_CANDIDATES {
-        if let Ok(bytes) = std::fs::read(path) {
-            return Ok(bytes);
-        }
-    }
-    Err(ConvertError::Pdf(
-        "не найден шрифт с кириллицей".to_string(),
-    ))
+    Ok(INTER_REGULAR.to_vec())
 }
 
 fn save(document: PdfDocumentReference, output: &Path) -> Result<(), ConvertError> {

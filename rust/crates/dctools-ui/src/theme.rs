@@ -252,32 +252,55 @@ pub fn apply(ctx: &egui::Context, skin: Skin) {
     ctx.set_style_of(egui::Theme::Light, style);
 }
 
-/// Segoe UI, если он есть в системе (как в Python-версии), иначе штатные шрифты egui.
+/// Единственные шрифты проекта (ветка rust-3.0), встроенные в бинарник:
+/// Inter — весь интерфейс, JetBrains Mono — этикетки и коды.
 fn install_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
-    if let Ok(bytes) = std::fs::read(r"C:\Windows\Fonts\segoeui.ttf") {
-        fonts
-            .font_data
-            .insert("segoe".to_owned(), egui::FontData::from_owned(bytes).into());
-        for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
-            fonts
-                .families
-                .entry(family)
-                .or_default()
-                .insert(0, "segoe".to_owned());
-        }
-    }
-    if let Ok(bytes) = std::fs::read(r"C:\Windows\Fonts\segoeuib.ttf") {
-        fonts.font_data.insert(
-            "segoe-bold".to_owned(),
-            egui::FontData::from_owned(bytes).into(),
-        );
-        fonts
-            .families
-            .entry(egui::FontFamily::Name("segoe-bold".into()))
-            .or_default()
-            .push("segoe-bold".to_owned());
-    }
+    fonts.font_data.clear();
+    fonts.families.clear();
+    fonts.font_data.insert(
+        "inter".to_owned(),
+        egui::FontData::from_owned(
+            include_bytes!("../../../../ui/assets/fonts/Inter-Regular.ttf").to_vec(),
+        )
+        .into(),
+    );
+    fonts.font_data.insert(
+        "inter-semibold".to_owned(),
+        egui::FontData::from_owned(
+            include_bytes!("../../../../ui/assets/fonts/Inter-SemiBold.ttf").to_vec(),
+        )
+        .into(),
+    );
+    fonts.font_data.insert(
+        "jetbrains-mono".to_owned(),
+        egui::FontData::from_owned(
+            include_bytes!("../../../../ui/assets/fonts/JetBrainsMono-Regular.ttf").to_vec(),
+        )
+        .into(),
+    );
+    fonts.font_data.insert(
+        "jetbrains-mono-bold".to_owned(),
+        egui::FontData::from_owned(
+            include_bytes!("../../../../ui/assets/fonts/JetBrainsMono-Bold.ttf").to_vec(),
+        )
+        .into(),
+    );
+    fonts
+        .families
+        .insert(egui::FontFamily::Proportional, vec!["inter".to_owned()]);
+    fonts.families.insert(
+        egui::FontFamily::Monospace,
+        vec!["jetbrains-mono".to_owned()],
+    );
+    fonts.families.insert(
+        egui::FontFamily::Name("ui-bold".into()),
+        vec!["inter-semibold".to_owned()],
+    );
+    fonts.families.insert(
+        egui::FontFamily::Name("mono-bold".into()),
+        vec!["jetbrains-mono-bold".to_owned()],
+    );
     ctx.set_fonts(fonts);
 }
 
@@ -361,8 +384,8 @@ pub fn icon(name: &str, color: egui::Color32, size: f32) -> Option<egui::Image<'
 #[allow(dead_code)]
 pub fn logo(size: f32) -> egui::Image<'static> {
     egui::Image::new(egui::ImageSource::Bytes {
-        uri: "bytes://dc-tools-2-logo.png".into(),
-        bytes: include_bytes!("../../../../icons/dc-tools-2-256.png")
+        uri: "bytes://dc-tools-3-logo.png".into(),
+        bytes: include_bytes!("../../../../icons/dc-tools-3-256.png")
             .to_vec()
             .into(),
     })
