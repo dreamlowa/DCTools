@@ -1,0 +1,7 @@
+{
+    "kind":  "binary",
+    "version":  "3.0.0",
+    "build":  "20261225-125522",
+    "url":  "https://raw.githubusercontent.com/dreamlowa/DCTools/rust-binary/DCTools-rust.exe?v=20261225-125522",
+    "notes":  "Масштаб всего интерфейса 1.4× (окно 1120×784, единый zoom_factor); шрифты закреплены как единственные: Inter — интерфейс, JetBrains Mono — этикетки и коды (включая PDF и превью)."
+}
