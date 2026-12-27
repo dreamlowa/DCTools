@@ -1212,3 +1212,20 @@ eye, 4 строки этикетки — на месте. `cargo fmt`, `cargo cl
   обновления, отчёт о печати, диагностика сканера, источник файлов) и
   публикация бинарника через `rust\publish_binary.ps1`. Обновлён
   `docs/HANDOFF-RUST.md`.
+
+## 2026-12-28 — Jasper-шаблоны этикеток: мост, крейт, экран этикеток
+
+- Внедрены 12 Jasper-шаблонов (`templates/jasperreports/label-*.jrxml`):
+  Java-мост `jasper/` (JasperReports 6.20 shaded, `JasperRunner`,
+  font extension JetBrains Mono), крейт `dctools-jasper`, экран «Этикетки
+  DataMatrix» с переключателем «Встроенный / Jasper», выбором `label-XXxXX.jrxml`
+  и асинхронным превью 1:1 из реального PDF (pdfium, дебаунс 350 мс).
+- Найден и исправлен дефект сборки: shade затирал штатный
+  `jasperreports_extension.properties` JasperReports → терялся font extension,
+  кириллица выпадала в Helvetica. Добавлен AppendingTransformer; тест
+  проверяет встроенный `JetBrainsMono` в PDF. Живая проверка 20×20: превью с
+  кириллицей, подпись «Jasper · label-20x20.jrxml».
+- Проверки: fmt/clippy/`cargo test --workspace` зелёные (dctools-ui 64,
+  dctools-jasper 3). `pack.ps1` кладёт jar и шаблоны в поставку (12 шаблонов
+  в `output\rust-dctools\jasperreports`). По просьбе пользователя изменения
+  закоммичены и запушены в `origin/rust-3.0`.

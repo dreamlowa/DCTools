@@ -10,6 +10,9 @@ use dctools_core::{
     normalize_date, normalize_separators, parse_csv_codes, parse_date, split_zint_compatible,
     validate_date_today, write_codes_csv, zint_data_for_label, zint_data_problem,
 };
+use dctools_jasper::{
+    JASPER_SIZES, JasperEngine, JasperOptions, generate_jasper_pdf, template_file,
+};
 use dctools_labels::{
     CodePos, LabelItem, LabelSize, PageCode, SheetError, SheetOptions, Zint, generate_codes_pdf,
     generate_sheet_pdf,
@@ -33,7 +36,7 @@ use crate::progress::{
 use crate::settings::{AppPrefs, Settings, settings_path, shared_config_path};
 use crate::theme::{self, Skin};
 
-const SIZES: &[&str] = &["15 × 15", "20 × 20", "25 × 25", "30 × 20"];
+const SIZES: &[&str] = JASPER_SIZES;
 /// Размеры одиночной этикетки по макету 3.0.0: 20 × 20 по умолчанию.
 const SINGLE_SIZES: &[&str] = &["20 × 20", "15 × 15", "20 × 15", "30 × 20"];
 const FONT_SIZE_FIELD_WIDTH: f32 = 116.0;
@@ -144,6 +147,13 @@ struct LabelsState {
     /// Временный нотис (тост) на несколько секунд: текст и дедлайн.
     notice_message: Option<String>,
     notice_deadline: Option<std::time::Instant>,
+    /// Асинхронное превью JasperReports: рендер идёт в фоне, UI не
+    /// блокируется на старте JVM (~2 с).
+    jasper_job: Option<Receiver<JasperPreviewResult>>,
+    jasper_key: Option<String>,
+    jasper_pending: Option<(String, std::time::Instant)>,
+    /// Движок вкладки: JasperReports по шаблону (true) или встроенная вёрстка.
+    use_jasper: bool,
 }
 
 impl Default for LabelsState {
@@ -187,8 +197,17 @@ impl Default for LabelsState {
             dm_cache: HashMap::new(),
             notice_message: None,
             notice_deadline: None,
+            jasper_job: None,
+            jasper_key: None,
+            jasper_pending: None,
+            use_jasper: true,
         }
     }
+}
+
+struct JasperPreviewResult {
+    key: String,
+    path: Result<PathBuf, String>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -594,6 +613,8 @@ pub struct DctoolsApp {
     /// Кэш предпросмотра 1:1: ключ входных данных и отрисованная страница
     /// реального PDF. По одному слоту на окно с превью.
     preview_pdf_cache: HashMap<&'static str, (String, Option<egui::TextureHandle>)>,
+    /// Найденный при старте Java-мост JasperReports (Java + jar + шаблоны).
+    jasper_engine: Option<JasperEngine>,
     progress: Option<ProgressModal>,
     load_job: Option<Receiver<LoadMessage>>,
     merge_job: Option<Receiver<MergeMessage>>,
@@ -615,6 +636,7 @@ impl DctoolsApp {
             .unwrap_or_default();
         theme::apply(&cc.egui_ctx, skin);
         cc.egui_ctx.set_zoom_factor(metrics::UI_SCALE);
+        let jasper_engine = JasperEngine::detect();
         let mut labels = LabelsState::default();
         let mut single = SingleState::default();
         let mut quick = QuickState::default();
@@ -646,6 +668,7 @@ impl DctoolsApp {
         labels.bold_expiry = saved.prefs.default_bold;
         labels.bold_batch = saved.prefs.default_bold;
         labels.bold_code = saved.prefs.default_bold;
+        labels.use_jasper = saved.prefs.labels_jasper && jasper_engine.is_some();
         let mut app = Self {
             tab: Tab::Labels,
             labels,
@@ -682,6 +705,7 @@ impl DctoolsApp {
             show_code_journal: false,
             code_journal: None,
             preview_pdf_cache: HashMap::new(),
+            jasper_engine,
             progress: None,
             load_job: None,
             merge_job: None,
@@ -1039,6 +1063,46 @@ impl DctoolsApp {
             .collect();
 
         let target = unique_path(&self.labels.output_dir.join("этикетки.pdf"));
+        if self.labels.use_jasper
+            && let Some(engine) = self.jasper_engine.as_ref()
+        {
+            if engine.template_for(&self.labels.size).is_none() {
+                self.set_status(
+                    format!(
+                        "Нет Jasper-шаблона для размера {} ({}) — выберите другой размер или встроенную вёрстку",
+                        self.labels.size,
+                        template_file(&self.labels.size)
+                    ),
+                    true,
+                );
+                return;
+            }
+            match generate_jasper_pdf(
+                &zint,
+                engine,
+                &items,
+                &target,
+                &self.labels.size,
+                &JasperOptions {
+                    show_code: self.labels.show_code,
+                },
+            ) {
+                Ok(pages) => {
+                    self.labels.last_pdf = Some(target.clone());
+                    self.set_status(
+                        format!(
+                            "Готово (JasperReports): {} этикеток на {} стр. — {}",
+                            items.len(),
+                            pages,
+                            target.display()
+                        ),
+                        false,
+                    );
+                }
+                Err(err) => self.set_status(format!("Ошибка генерации JasperReports: {err}"), true),
+            }
+            return;
+        }
         match generate_sheet_pdf(&zint, &items, &target, &options) {
             Ok(pages) => {
                 self.labels.last_pdf = Some(target.clone());
@@ -1559,9 +1623,121 @@ impl DctoolsApp {
             self.labels.bold_expiry.to_string(),
             self.labels.bold_batch.to_string(),
             self.labels.bold_code.to_string(),
+            self.labels.use_jasper.to_string(),
             self.labels_preview_code().unwrap_or_default(),
         ]
         .join("\u{1}")
+    }
+
+    /// Готовит текстуру превью этикетки для вкладки «Этикетки DataMatrix»:
+    /// при JasperReports рендер идёт в фоновом потоке (с дебаунсом), так что
+    /// интерфейс не блокируется на старте JVM; пока рендера нет — возвращает
+    /// `None`, и экран показывает встроенный макет.
+    fn labels_preview_texture(
+        &mut self,
+        ctx: &egui::Context,
+        size: &str,
+        key: String,
+    ) -> Option<egui::TextureHandle> {
+        if self.labels.jasper_key.as_deref() == Some(key.as_str())
+            && let Some((cached_key, texture)) = self.preview_pdf_cache.get("labels")
+            && *cached_key == key
+        {
+            return texture.clone();
+        }
+        if !self.labels.use_jasper {
+            let texture =
+                self.preview_pdf_texture(ctx, "labels", key, |app| app.labels_preview_pdf());
+            return texture;
+        }
+        let engine = self.jasper_engine.clone()?;
+        // Новый ключ — старую работу сбрасываем и планируем новую с дебаунсом.
+        // Повторные кадры с тем же ключом не должны перезапускать таймер.
+        let pending_for_key = self
+            .labels
+            .jasper_pending
+            .as_ref()
+            .is_some_and(|(pending, _)| pending == &key);
+        if self.labels.jasper_key.as_deref() != Some(key.as_str()) && !pending_for_key {
+            self.labels.jasper_job = None;
+            self.labels.jasper_key = None;
+            self.labels.jasper_pending = Some((key.clone(), std::time::Instant::now()));
+        }
+        // Результат фоновой работы.
+        if let Some(job) = &self.labels.jasper_job
+            && let Ok(result) = job.try_recv()
+        {
+            self.labels.jasper_job = None;
+            self.labels.jasper_key = Some(result.key.clone());
+            match result.path {
+                Ok(path) => {
+                    let texture = render_pdf_preview_texture(ctx, &path);
+                    let _ = std::fs::remove_file(&path);
+                    self.preview_pdf_cache
+                        .insert("labels", (result.key, texture.clone()));
+                    return texture;
+                }
+                Err(_) => {
+                    self.preview_pdf_cache.insert("labels", (result.key, None));
+                    return None;
+                }
+            }
+        }
+        // Планируем фоновый рендер после короткой паузы: пока пользователь
+        // печатает/переключает размер, лишние запуски JVM не стартуют.
+        if let Some((pending_key, since)) = self.labels.jasper_pending.clone()
+            && pending_key == key
+            && since.elapsed() >= Duration::from_millis(350)
+            && self.labels.jasper_job.is_none()
+        {
+            self.labels.jasper_pending = None;
+            let code = self.labels_preview_code()?;
+            let zint_path = zint_exe()?;
+            static JASPER_PREVIEW_SEQ: std::sync::atomic::AtomicU64 =
+                std::sync::atomic::AtomicU64::new(0);
+            let target = std::env::temp_dir().join(format!(
+                "dctools-preview-labels-jasper-{}-{}.pdf",
+                std::process::id(),
+                JASPER_PREVIEW_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            ));
+            let item = LabelItem {
+                code,
+                heading: None,
+                price: None,
+                production_date: non_empty(&self.labels.production_date),
+                expiry: non_empty(&self.labels.expiry),
+                batch: non_empty(&self.labels.batch),
+            };
+            let show_code = self.labels.show_code;
+            let size_owned = size.to_string();
+            let key_owned = key.clone();
+            let (sender, receiver) = channel();
+            self.labels.jasper_job = Some(receiver);
+            self.labels.jasper_key = Some(key.clone());
+            let zint = Zint::new(zint_path);
+            let repaint_ctx = ctx.clone();
+            std::thread::spawn(move || {
+                let path = generate_jasper_pdf(
+                    &zint,
+                    &engine,
+                    &[item],
+                    &target,
+                    &size_owned,
+                    &JasperOptions { show_code },
+                )
+                .map(|_| target)
+                .map_err(|err| err.to_string());
+                let _ = sender.send(JasperPreviewResult {
+                    key: key_owned,
+                    path,
+                });
+                repaint_ctx.request_repaint();
+            });
+        }
+        if self.labels.jasper_pending.is_some() || self.labels.jasper_job.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(120));
+        }
+        None
     }
 
     /// Реальная страница A4 (как при печати) для предпросмотра — первый код.
@@ -5870,12 +6046,7 @@ impl DctoolsApp {
             Some("Применяются к новым заданиям"),
             |ui| {
                 settings_row(ui, palette, "Размер, мм", None, |ui| {
-                    if settings_combo(
-                        ui,
-                        "set_label_size",
-                        &mut self.labels.size,
-                        &["15 × 15", "20 × 20", "25 × 25", "30 × 20"],
-                    ) {
+                    if settings_combo(ui, "set_label_size", &mut self.labels.size, SIZES) {
                         let size = self.labels.size.clone();
                         self.single.size = size.clone();
                         self.merge.size = size;
@@ -5906,6 +6077,28 @@ impl DctoolsApp {
                                 _ => CodePos::Center,
                             };
                             changed = true;
+                        }
+                    },
+                );
+                settings_row(
+                    ui,
+                    palette,
+                    "Движок рендера",
+                    Some("JasperReports по шаблону или встроенная вёрстка"),
+                    |ui| {
+                        if self.jasper_engine.is_some() {
+                            let mut jasper = self.labels.use_jasper;
+                            if settings_segmented(ui, &mut jasper, "Встроенный", "Jasper")
+                            {
+                                self.labels.use_jasper = jasper;
+                                self.prefs.labels_jasper = jasper;
+                                self.labels.jasper_job = None;
+                                self.labels.jasper_key = None;
+                                self.labels.jasper_pending = None;
+                                changed = true;
+                            }
+                        } else {
+                            ui.label(hint_text("Jasper недоступен", palette));
                         }
                     },
                 );
@@ -6883,6 +7076,88 @@ impl DctoolsApp {
                     "Оформление и экспорт",
                     Some("Единые параметры"),
                     |ui| {
+                        let jasper_available = self.jasper_engine.is_some();
+                        let jasper_active = self.labels.use_jasper && jasper_available;
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                egui::RichText::new("Движок рендера")
+                                    .size(9.5)
+                                    .color(palette.muted),
+                            );
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.spacing_mut().item_spacing.x = 4.0;
+                                    if jasper_available {
+                                        if segment_button(
+                                            ui,
+                                            palette,
+                                            "Jasper",
+                                            self.labels.use_jasper,
+                                            64.0,
+                                        ) {
+                                            self.labels.use_jasper = true;
+                                            self.prefs.labels_jasper = true;
+                                            self.labels.jasper_job = None;
+                                            self.labels.jasper_key = None;
+                                            self.labels.jasper_pending = None;
+                                        }
+                                        if segment_button(
+                                            ui,
+                                            palette,
+                                            "Встроенный",
+                                            !self.labels.use_jasper,
+                                            88.0,
+                                        ) {
+                                            self.labels.use_jasper = false;
+                                            self.prefs.labels_jasper = false;
+                                            self.labels.jasper_job = None;
+                                            self.labels.jasper_key = None;
+                                            self.labels.jasper_pending = None;
+                                        }
+                                    } else {
+                                        ui.label(hint_text(
+                                            "Встроенный · Jasper недоступен",
+                                            palette,
+                                        ))
+                                        .on_hover_text(
+                                            "Не найдена Java или dctools-jasper.jar — используется встроенная вёрстка",
+                                        );
+                                    }
+                                },
+                            );
+                        });
+                        if jasper_active {
+                            ui.add_space(2.0);
+                            ui.horizontal(|ui| {
+                                ui.label(hint_text("Шаблон JasperReports", palette));
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        ui.label(
+                                            egui::RichText::new(template_file(&self.labels.size))
+                                                .font(egui::FontId::monospace(9.5))
+                                                .color(palette.text),
+                                        );
+                                    },
+                                );
+                            });
+                            let java_hint = self
+                                .jasper_engine
+                                .as_ref()
+                                .map(|engine| {
+                                    format!(
+                                        "Java: {} · JasperReports 6.20 · шрифты из шаблона",
+                                        engine.java.display()
+                                    )
+                                })
+                                .unwrap_or_default();
+                            ui.label(hint_text(
+                                "Java найдена · JasperReports 6.20 · шрифты из шаблона",
+                                palette,
+                            ))
+                            .on_hover_text(java_hint);
+                        } else {
                         let fonts_row = [
                             self.labels.font_date,
                             self.labels.font_expiry,
@@ -7002,6 +7277,7 @@ impl DctoolsApp {
                                 self.load_template();
                             }
                         });
+                        }
                     },
                 );
             },
@@ -7010,69 +7286,91 @@ impl DctoolsApp {
 
     fn labels_right_column(&mut self, ui: &mut egui::Ui, palette: &theme::Palette, width: f32) {
         let warning_active = self.labels_size_warning_active();
+        let jasper_hint = (self.labels.use_jasper && self.jasper_engine.is_some())
+            .then(|| format!("Jasper · {}", template_file(&self.labels.size)));
         ui.scope_builder(
             egui::UiBuilder::new().layout(egui::Layout::top_down(egui::Align::Min)),
             |ui| {
                 ui.set_max_width(width);
                 ui.spacing_mut().item_spacing.y = 6.0;
-                settings_card(ui, palette, "Предпросмотр", None, |ui| {
-                    let stage_fill = if palette.dark {
-                        egui::Color32::from_rgb(0x0e, 0x12, 0x18)
-                    } else {
-                        palette.field
-                    };
-                    egui::Frame::new()
-                        .fill(stage_fill)
-                        .stroke(egui::Stroke::new(1.0_f32, palette.border))
-                        .corner_radius(egui::CornerRadius::same(5))
-                        .inner_margin(egui::Margin::same(8))
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            ui.horizontal(|ui| {
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        size_badge(ui, palette, &self.labels.size, warning_active);
-                                    },
-                                );
-                            });
-                            ui.add_space(2.0);
-                            ui.vertical_centered(|ui| {
-                                let size = self.labels.size.clone();
-                                let key = self.labels_preview_key();
-                                let texture =
-                                    self.preview_pdf_texture(ui.ctx(), "labels", key, |app| {
-                                        app.labels_preview_pdf()
-                                    });
-                                if let Some(texture) = texture {
-                                    pdf_preview_image(ui, &texture, 150.0);
-                                } else {
-                                    let mut preview_data = self.labels.preview();
-                                    let preview_code = self.labels_preview_code();
-                                    if preview_code.is_some() {
-                                        preview_data.code = preview_code.clone();
+                settings_card(
+                    ui,
+                    palette,
+                    "Предпросмотр",
+                    jasper_hint.as_deref(),
+                    |ui| {
+                        let stage_fill = if palette.dark {
+                            egui::Color32::from_rgb(0x0e, 0x12, 0x18)
+                        } else {
+                            palette.field
+                        };
+                        egui::Frame::new()
+                            .fill(stage_fill)
+                            .stroke(egui::Stroke::new(1.0_f32, palette.border))
+                            .corner_radius(egui::CornerRadius::same(5))
+                            .inner_margin(egui::Margin::same(8))
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.horizontal(|ui| {
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            size_badge(
+                                                ui,
+                                                palette,
+                                                &self.labels.size,
+                                                warning_active,
+                                            );
+                                        },
+                                    );
+                                });
+                                ui.add_space(2.0);
+                                ui.vertical_centered(|ui| {
+                                    let size = self.labels.size.clone();
+                                    let key = self.labels_preview_key();
+                                    let texture = self.labels_preview_texture(ui.ctx(), &size, key);
+                                    if let Some(texture) = texture {
+                                        pdf_preview_image(ui, &texture, 150.0);
+                                    } else {
+                                        let mut preview_data = self.labels.preview();
+                                        let preview_code = self.labels_preview_code();
+                                        if preview_code.is_some() {
+                                            preview_data.code = preview_code.clone();
+                                        }
+                                        let dm = preview_code.as_deref().and_then(|code| {
+                                            self.preview_dm(ui.ctx(), code, &size)
+                                        });
+                                        label_preview(
+                                            ui,
+                                            palette,
+                                            &preview_data,
+                                            150.0,
+                                            dm.as_ref(),
+                                        );
                                     }
-                                    let dm = preview_code
-                                        .as_deref()
-                                        .and_then(|code| self.preview_dm(ui.ctx(), code, &size));
-                                    label_preview(ui, palette, &preview_data, 150.0, dm.as_ref());
-                                }
-                                ui.add_space(4.0);
+                                    ui.add_space(4.0);
+                                });
                             });
+                        ui.add_space(2.0);
+                        ui.horizontal(|ui| {
+                            ui.label(hint_text("1 этикетка / стр.", palette));
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    let orientation = if self.prefs.pdf_orientation.is_empty() {
+                                        "Книжная"
+                                    } else {
+                                        self.prefs.pdf_orientation.as_str()
+                                    };
+                                    ui.add(
+                                        egui::Label::new(hint_text(orientation, palette))
+                                            .truncate(),
+                                    );
+                                },
+                            );
                         });
-                    ui.add_space(2.0);
-                    ui.horizontal(|ui| {
-                        ui.label(hint_text("1 этикетка / стр.", palette));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let orientation = if self.prefs.pdf_orientation.is_empty() {
-                                "Книжная"
-                            } else {
-                                self.prefs.pdf_orientation.as_str()
-                            };
-                            ui.add(egui::Label::new(hint_text(orientation, palette)).truncate());
-                        });
-                    });
-                });
+                    },
+                );
                 settings_card(ui, palette, "Действия", None, |ui| {
                     let full_w = ui.available_width();
                     if compact_action_button(

@@ -42,6 +42,9 @@ pub struct AppPrefs {
     pub show_prod_date_default: bool,
     pub show_expiry_default: bool,
     pub show_code_default: bool,
+    /// Движок вкладки «Этикетки DataMatrix»: JasperReports (true) или
+    /// встроенная вёрстка (false).
+    pub labels_jasper: bool,
     pub pdf_page_format: String,
     pub pdf_orientation: String,
     pub pdf_layout: String,
@@ -87,6 +90,7 @@ impl Default for AppPrefs {
             show_prod_date_default: true,
             show_expiry_default: true,
             show_code_default: true,
+            labels_jasper: true,
             pdf_page_format: "A4".to_string(),
             pdf_orientation: "Книжная".to_string(),
             pdf_layout: "1 этикетка / страница".to_string(),

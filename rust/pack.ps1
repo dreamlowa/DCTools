@@ -1,6 +1,7 @@
 ﻿<#
 .SYNOPSIS
-  Собирает Rust-приложение DCTools и раскладывает его с pdfium.dll и zint.exe.
+  Собирает Rust-приложение DCTools и раскладывает его с pdfium.dll, zint.exe,
+  Jasper-мостом dctools-jasper.jar и шаблонами templates\jasperreports.
 
 .EXAMPLE
   pwsh -ExecutionPolicy Bypass -File .\rust\pack.ps1
@@ -44,6 +45,31 @@ if (Test-Path $zint) {
     Copy-Item $zint $Destination -Force
 } else {
     Write-Warning "zint.exe не найден — генерация этикеток работать не будет"
+}
+
+# Java-мост JasperReports: собираем Maven'ом, если jar ещё нет и Maven доступен.
+$jasperJar = Join-Path $root "jasper\target\dctools-jasper.jar"
+if (-not (Test-Path $jasperJar)) {
+    $mvn = Get-Command mvn -ErrorAction SilentlyContinue
+    if ($mvn) {
+        Write-Host "Сборка Java-моста JasperReports (Maven)…"
+        & $mvn.Source -q -f (Join-Path $root "jasper\pom.xml") package
+        if ($LASTEXITCODE -ne 0) { throw "Maven не собрал dctools-jasper.jar" }
+    }
+}
+if (Test-Path $jasperJar) {
+    Copy-Item $jasperJar (Join-Path $Destination "dctools-jasper.jar") -Force
+} else {
+    Write-Warning "dctools-jasper.jar не найден — JasperReports работать не будет (соберите: mvn -f jasper\pom.xml package)"
+}
+
+$jasperTemplates = Join-Path $root "templates\jasperreports"
+if (Test-Path $jasperTemplates) {
+    $templatesDest = Join-Path $Destination "jasperreports"
+    New-Item -ItemType Directory -Force -Path $templatesDest | Out-Null
+    Copy-Item (Join-Path $jasperTemplates "*.jrxml") $templatesDest -Force
+} else {
+    Write-Warning "templates\jasperreports не найден — Jasper-шаблоны не будут упакованы"
 }
 
 Write-Host "Готово: $Destination"

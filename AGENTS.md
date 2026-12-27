@@ -32,7 +32,8 @@
 | `.github/workflows/ci.yml` | CI: автотесты на push, автосборка при теге |
 | `tests/` | Юнит-тесты (unittest): `test_gui.py` (в т.ч. `SelectTabTests` — переключение вкладок, стартовая страница), `test_converter_utils.py`, `test_converter.py`, `test_label_dates.py`, `test_label_specs.py`, `test_updater.py`, `test_feedback.py`, `test_feedback_advanced.py`, `test_feedback_server.py`, `test_scanner.py`, `test_config_files.py`, `test_max_setup.py` |
 | `tools/update_smoke_test.py` | Смоук-тест обновления: helper реально заменяет EXE и запускает его |
-| `rust/` | Rust-workspace: `crates/dctools-core` (GS1, даты, коды ЧЗ), `dctools-ui` (интерфейс, обновления; единые метрики UI — `dctools-ui/src/metrics.rs`), CI `.github/workflows/rust.yml` |
+| `rust/` | Rust-workspace: `crates/dctools-core` (GS1, даты, коды ЧЗ), `dctools-ui` (интерфейс, обновления; единые метрики UI — `dctools-ui/src/metrics.rs`), `dctools-jasper` (PDF по Jasper-шаблонам через Java-мост), CI `.github/workflows/rust.yml` |
+| `jasper/` | Java-мост JasperReports 6.20 (`dctools-jasper.jar`, `JasperRunner`): рандерит `templates/jasperreports/*.jrxml`; сборка `mvn -f jasper/pom.xml package`; шрифты — font extension `fonts/jetbrains.xml` (объединяется в jar AppendingTransformer) |
 | `rust/publish_binary.ps1` | Сборка и публикация бинарной (не релизной) версии `DCTools-rust.exe` + `update-binary.json` в ветку `rust-binary` без установщика и GitHub Release |
 | `docs/chat-history.md` | Журнал запросов и результатов: дополнять каждое сообщение |
 | `.prettierrc.json`, `rustfmt.toml`, `.editorconfig` | Единый стиль: Prettier + rustfmt |

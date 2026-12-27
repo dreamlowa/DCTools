@@ -37,7 +37,8 @@ Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 Name: "desktopicon"; Description: "Создать ярлык на рабочем столе"; GroupDescription: "Дополнительно:"
 
 [Files]
-; pack.ps1 кладёт сюда exe, pdfium.dll и zint.exe.
+; pack.ps1 кладёт сюда exe, pdfium.dll, zint.exe, dctools-jasper.jar
+; и шаблоны jasperreports\*.jrxml.
 Source: "output\rust-dctools\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]

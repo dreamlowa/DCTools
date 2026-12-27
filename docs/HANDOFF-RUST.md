@@ -40,6 +40,7 @@ cargo test --manifest-path rust\Cargo.toml
 | `dctools-core` | GS1 (контрольная цифра), даты этикеток, разбор кодов ЧЗ, CSV |
 | `dctools-pdf` | Распознавание DataMatrix (pdfium + rxing), объединение PDF |
 | `dctools-labels` | zint sidecar, PDF «код на страницу», сетка на A4, XLSX (10 листов) |
+| `dctools-jasper` | PDF по Jasper-шаблонам `templates/jasperreports/*.jrxml` через Java-мост `jasper/target/dctools-jasper.jar` (JRE 17+; без Java — fallback на встроенную вёрстку) |
 | `dctools-feedback` | Отчёт в MAX: текст, вложения, отправка |
 | `dctools-update` | `update.json`, версии, скачивание, подмена EXE |
 | `dctools-scan` | COM-порт сканера, построчное чтение кодов |
@@ -52,6 +53,16 @@ cargo test --manifest-path rust\Cargo.toml
 
 Экраны приложения: Этикетки DataMatrix, Этикетка (одна), Быстрый DataMatrix,
 Сканер, PDF → CSV, Объединение PDF, Конвертер, Журнал.
+
+Этикетки (2026-12-28): экран «Этикетки DataMatrix» умеет рендерить 12
+Jasper-шаблонов (переключатель «Движок рендера: Встроенный / Jasper»,
+`AppPrefs.labels_jasper`): Java-мост `jasper/src/main/java/dctools/jasper/JasperRunner.java`
+(`mvn -f jasper/pom.xml package` → `jasper/target/dctools-jasper.jar`,
+шрифт JetBrains Mono через `fonts/jetbrains.xml`), поиск Java/JAR/шаблонов —
+`dctools-jasper::{find_java,find_bridge,find_templates}` (env `DCTOOLS_JAVA`,
+`DCTOOLS_JASPER_JAR`, `DCTOOLS_JASPER_TEMPLATES`). Превью 1:1 — реальный PDF
+через pdfium, фоновый рендер с дебаунсом 350 мс. `rust/pack.ps1` кладёт
+`dctools-jasper.jar` и `jasperreports\*.jrxml` в `output\rust-dctools`.
 
 Конвертер: текстовые пары TXT → HTML, HTML → TXT, Markdown → TXT
 (`dctools-core::convert`, без AGPL-зависимостей).
@@ -137,6 +148,11 @@ rust\pack.ps1
 ## 7. Грабли
 
 - `link.exe`/`kernel32.lib` не найдены → нет Build Tools с C++ или Windows SDK.
+- Shaded-jar `dctools-jasper`: нельзя класть собственный
+  `jasperreports_extension.properties` без объединения — shade затирает штатный
+  файл JasperReports (пропадают font extension, кириллица уходит в Helvetica).
+  В `jasper/pom.xml` есть AppendingTransformer; тест
+  `renders_real_pdf_when_java_is_available` проверяет `JetBrainsMono` в PDF.
 - `pdfium.dll` не рядом с exe → `--pdfium`, `DCTOOLS_PDFIUM` или папка
   `rust/vendor/pdfium/bin`.
 - `pack.ps1` должен быть с BOM (UTF-8), иначе PowerShell 5.1 не парсит кириллицу.

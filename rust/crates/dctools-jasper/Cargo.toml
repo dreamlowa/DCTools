@@ -1,0 +1,12 @@
+[package]
+name = "dctools-jasper"
+description = "Рендер этикеток по Jasper-шаблонам через Java-мост dctools-jasper.jar"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+dctools-core = { path = "../dctools-core" }
+dctools-labels = { path = "../dctools-labels" }
+thiserror.workspace = true

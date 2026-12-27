@@ -10,6 +10,7 @@ license.workspace = true
 dctools-convert = { path = "../dctools-convert" }
 dctools-core = { path = "../dctools-core" }
 dctools-feedback = { path = "../dctools-feedback" }
+dctools-jasper = { path = "../dctools-jasper" }
 dctools-labels = { path = "../dctools-labels" }
 dctools-pdf = { path = "../dctools-pdf" }
 dctools-scan = { path = "../dctools-scan" }

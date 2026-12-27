@@ -858,6 +858,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "dctools-jasper"
+version = "3.0.0"
+dependencies = [
+ "dctools-core",
+ "dctools-labels",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "dctools-labels"
 version = "3.0.0"
 dependencies = [
@@ -899,6 +908,7 @@ dependencies = [
  "dctools-convert",
  "dctools-core",
  "dctools-feedback",
+ "dctools-jasper",
  "dctools-labels",
  "dctools-pdf",
  "dctools-scan",
