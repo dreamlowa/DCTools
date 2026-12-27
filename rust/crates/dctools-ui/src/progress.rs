@@ -9,29 +9,20 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 
-use crate::metrics::{
-    CONTROLS_HEIGHT, FIELD_LABEL_GAP, FILE_LIST_INNER_MARGIN, FILE_PROGRESS_LIST_HEIGHT,
-    FILE_PROGRESS_SCROLL_HEIGHT, ICON_TOGGLE_SIZE, MODAL_BODY_SIDE_PADDING, MODAL_FOOTER_HEIGHT,
-    ROW_HEIGHT,
-};
+use crate::metrics::{CONTROLS_HEIGHT, FIELD_LABEL_GAP, ICON_TOGGLE_SIZE, MODAL_FOOTER_HEIGHT};
 use crate::theme::Palette;
 
-/// Единый фиксированный размер всех модальных окон операций в физических
-/// пикселях (как окно 7-Zip на скрине — 570 × 427).
+/// Единый фиксированный размер всех модальных окон операций в логических
+/// пикселях (масштабируется вместе с интерфейсом при 1.4×).
 pub const MODAL_SIZE: [f32; 2] = [552.0, 480.0];
 
 const MODAL_FULL_WIDTH_KEY: &str = "modal_full_content_width";
 
 /// Типографика варианта 1 «Мягкая иерархия».
-pub const TEXT_TITLE_SIZE: f32 = 16.0;
 pub const TEXT_BODY_SIZE: f32 = 14.0;
 pub const TEXT_SMALL_SIZE: f32 = 12.5;
 pub const TEXT_NOTE_SIZE: f32 = 13.0;
 pub const TEXT_TOTAL_SIZE: f32 = 17.0;
-
-pub fn title_text(text: impl Into<String>) -> egui::RichText {
-    egui::RichText::new(text).size(TEXT_TITLE_SIZE).strong()
-}
 
 pub fn subtitle_text(text: impl Into<String>, palette: &Palette) -> egui::RichText {
     egui::RichText::new(text)
@@ -739,144 +730,6 @@ pub fn modal_logical_size(ctx: &egui::Context) -> egui::Vec2 {
     )
 }
 
-/// Размер содержимого модалки: 570×427 минус рамка и (если есть) стандартный
-/// заголовок окна.
-///
-/// egui 0.31 при `resizable(false)` берёт наружный размер окна из размера
-/// содержимого, поэтому `fixed_size` сам по себе окно не распирает. Размер
-/// содержимого вычисляется один раз из целевого размера, без итерационной
-/// подгонки: иначе контент шире окна (например, широкая строка кнопок)
-/// заставлял бы цикл бесконечно уменьшать содержимое до отрицательных величин.
-fn modal_content_size(ctx: &egui::Context, title: &str, has_title_bar: bool) -> egui::Vec2 {
-    let target = modal_logical_size(ctx);
-    let style = ctx.style();
-    let frame = modal_frame(ctx, has_title_bar);
-    let inner_margin = frame.inner_margin.sum();
-    let total_margin = frame.total_margin().sum();
-    let chrome_y = if has_title_bar {
-        let title_text = egui::RichText::new(title);
-        let title_height = ctx
-            .fonts(|fonts| title_text.font_height(fonts, &style))
-            .max(style.spacing.interact_size.y)
-            + inner_margin.y;
-        total_margin.y + title_height + frame.stroke.width
-    } else {
-        total_margin.y
-    };
-    let chrome = egui::vec2(total_margin.x, chrome_y);
-    (target - chrome).max(egui::vec2(120.0, 80.0))
-}
-
-/// Рамка окна модалки: у окон со своим заголовком нет внешнего отступа, чтобы
-/// цветная шапка и разделительная линия шли от края до края.
-fn modal_frame(ctx: &egui::Context, has_title_bar: bool) -> egui::Frame {
-    let frame = egui::Frame::window(&ctx.style());
-    if has_title_bar {
-        frame
-    } else {
-        frame.inner_margin(egui::Margin::same(0))
-    }
-}
-
-/// Единая модалка проекта: 570×427 физ. px, по центру, фиксированный размер.
-///
-/// egui 0.31 при `resizable(false)` берёт наружный размер окна из размера
-/// содержимого, поэтому содержимое должно ровно заполнять 570×427 за вычетом
-/// рамки и заголовка. Широкие элементы (кнопки) внутри модалки нужно
-/// располагать так, чтобы они помещались в эту ширину.
-#[allow(dead_code)]
-fn show_modal_legacy<R>(
-    ctx: &egui::Context,
-    id: &'static str,
-    title: &str,
-    mut open: Option<&mut bool>,
-    add_contents: impl FnOnce(&mut egui::Ui) -> R,
-) -> Option<R> {
-    let target = modal_logical_size(ctx);
-    let has_open = open.is_some();
-    // Свой заголовок: цветная шапка с отступами и видимым крестиком закрытия
-    // (стандартный близ-крестик egui не имеет видимого hover-эффекта).
-    let has_title_bar = !has_open;
-    let content = modal_content_size(ctx, title, has_title_bar);
-
-    let mut window = egui::Window::new(title.to_owned())
-        .id(egui::Id::new(id))
-        .collapsible(false)
-        .resizable(false)
-        .fixed_size(target)
-        .frame(modal_frame(ctx, has_title_bar))
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]);
-    if let Some(flag) = open.as_deref_mut() {
-        window = window.open(flag);
-    }
-    if has_open {
-        window = window.title_bar(false);
-    }
-    let mut close_clicked = false;
-    ctx.data_mut(|data| {
-        data.insert_temp(egui::Id::new(MODAL_FULL_WIDTH_KEY), content.x);
-    });
-    let response = window.show(ctx, |ui| {
-        ui.set_min_size(content);
-        ui.set_max_width(content.x);
-        let content_top = ui.cursor().min.y;
-        if has_open {
-            let header_fill = ui.visuals().faint_bg_color;
-            let header_line = ui.visuals().window_stroke.color;
-            let window_radius = ui.visuals().window_corner_radius;
-            let top_radius = egui::CornerRadius {
-                nw: window_radius.nw.saturating_sub(1),
-                ne: window_radius.ne.saturating_sub(1),
-                sw: 0,
-                se: 0,
-            };
-            let header = egui::Frame::new()
-                .fill(header_fill)
-                .corner_radius(top_radius)
-                .inner_margin(egui::Margin::symmetric(16, 8))
-                .show(ui, |ui| {
-                    let inner_width = ui.available_width();
-                    ui.set_min_width(inner_width);
-                    ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new(title).strong().size(15.0));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if close_x_button(ui) {
-                                close_clicked = true;
-                            }
-                        });
-                    });
-                });
-            let header_rect = header.response.rect;
-            ui.painter().hline(
-                header_rect.x_range(),
-                header_rect.max.y,
-                egui::Stroke::new(1.0_f32, header_line),
-            );
-            ui.add_space(10.0);
-        }
-        let used = (ui.cursor().min.y - content_top).max(0.0);
-        let body_height = (content.y - used).max(80.0);
-        let body_width = (content.x - 2.0 * MODAL_BODY_SIDE_PADDING).max(80.0);
-        let result = ui.vertical_centered(|ui| {
-            ui.allocate_ui_with_layout(
-                egui::vec2(body_width, body_height),
-                egui::Layout::top_down(egui::Align::Center),
-                |ui| add_contents(ui),
-            )
-        });
-        result.inner.inner
-    });
-    ctx.data_mut(|data| {
-        data.remove::<f32>(egui::Id::new(MODAL_FULL_WIDTH_KEY));
-    });
-    if close_clicked {
-        if let Some(flag) = open {
-            *flag = false;
-        }
-    }
-    response.and_then(|inner| inner.inner)
-}
-
 fn mcol(rgb: u32) -> egui::Color32 {
     egui::Color32::from_rgb(
         ((rgb >> 16) & 0xff) as u8,
@@ -930,13 +783,40 @@ pub fn show_modal_badge<R>(
         .fixed_size(target)
         .frame(frame)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]);
+    let window_rect = egui::Rect::from_center_size(screen.center(), target);
     let mut close_clicked = false;
+    // Модалка открывается кликом внутри кадра (например «Открыть»): тот же клик
+    // приходит в модалку и закрывает её мгновенно. Пропускаем закрытие по клику
+    // вне окна на первом кадре этой сессии (gap в проходах => модалка скрывалась).
+    let session_key = egui::Id::new((id, "session_seen_pass"));
+    let pass = ctx.cumulative_pass_nr();
+    let last_seen = ctx.data(|d| d.get_temp::<u64>(session_key));
+    let new_session = match last_seen {
+        None => true,
+        Some(t) => pass.saturating_sub(t) > 1,
+    };
+    ctx.data_mut(|d| d.insert_temp(session_key, pass));
     ctx.data_mut(|data| {
         data.insert_temp(egui::Id::new(MODAL_FULL_WIDTH_KEY), target.x);
     });
     let response = window.show(ctx, |ui| {
         ui.set_min_size(target);
         ui.set_max_size(target);
+        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            close_clicked = true;
+        }
+        if !new_session {
+            let click_pos = ui.input(|i| {
+                i.pointer
+                    .primary_clicked()
+                    .then(|| i.pointer.latest_pos().unwrap_or(egui::Pos2::ZERO))
+            });
+            if let Some(pos) = click_pos {
+                if !window_rect.contains(pos) {
+                    close_clicked = true;
+                }
+            }
+        }
         let header = egui::Frame::new()
             .fill(mcol(0x13171f))
             .corner_radius(egui::CornerRadius {
@@ -1465,235 +1345,6 @@ impl ProgressModal {
         format!("{kind} · {count} {word}")
     }
 
-    #[allow(dead_code)]
-    fn draw_contents(&mut self, ui: &mut egui::Ui, palette: &Palette, size: egui::Vec2) {
-        ui.style_mut().spacing.item_spacing = egui::vec2(6.0, 4.0);
-        ui.set_min_width(size.x - 14.0);
-        ui.set_max_width(size.x - 14.0);
-        // Крестик закрытия в правом верхнем углу: во время операции — отмена,
-        // после завершения — закрыть окно.
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
-            if close_x_button(ui) {
-                if self.finished {
-                    self.visible = false;
-                    self.close_requested = true;
-                } else {
-                    self.request_cancel();
-                }
-            }
-        });
-        let elapsed = self.elapsed();
-        let remaining = self.remaining();
-        let speed = self.speed();
-        let total_bytes = if self.bytes_total > 0 {
-            format_bytes(self.bytes_total)
-        } else {
-            "—".to_string()
-        };
-        let done_bytes = if self.bytes_done > 0 {
-            format_bytes(self.bytes_done)
-        } else {
-            "—".to_string()
-        };
-        let files_total = if self.files_total > 0 {
-            self.files_total
-        } else if self.unit == ProgressUnit::Bytes && self.total > 0 {
-            1
-        } else {
-            0
-        };
-        let files_done = if self.unit == ProgressUnit::Bytes {
-            usize::from(self.done > 0)
-        } else {
-            self.files_done
-        };
-
-        let stat_label = |text: &str| hint_text(text, palette);
-        egui::Grid::new("operation_progress_stats")
-            .num_columns(4)
-            .spacing([10.0, 3.0])
-            .show(ui, |ui| {
-                ui.label(stat_label("Прошло:"));
-                ui.label(value_text(format_duration(elapsed)));
-                ui.label(stat_label("Всего:"));
-                ui.label(value_text(total_bytes.clone()));
-                ui.end_row();
-                ui.label(stat_label("Осталось:"));
-                ui.label(value_text(
-                    remaining.map_or_else(|| "—".to_string(), format_duration),
-                ));
-                ui.label(stat_label("Скорость:"));
-                ui.label(value_text(
-                    speed.map_or_else(|| "—".to_string(), format_speed),
-                ));
-                ui.end_row();
-                ui.label(stat_label("Файлов:"));
-                ui.label(value_text(format!("{files_done} / {files_total}")));
-                ui.label(stat_label("Размер:"));
-                ui.label(value_text(format!("{done_bytes} / {total_bytes}")));
-                ui.end_row();
-                ui.label(stat_label("Ошибок:"));
-                ui.label(value_text(self.errors.len().to_string()));
-                ui.label(stat_label("Операция:"));
-                ui.label(value_text(self.operation.clone()));
-                ui.end_row();
-            });
-
-        ui.add_space(2.0);
-        ui.horizontal(|ui| {
-            ui.label(hint_text("Текущий файл:", palette));
-            let current = if self.current_file.is_empty() {
-                "—"
-            } else {
-                self.current_file.as_str()
-            };
-            let current_response =
-                ui.add(egui::Label::new(mono_hint_text(current, palette)).truncate());
-            if !self.current_file.is_empty() {
-                current_response.on_hover_text(&self.current_file);
-            }
-        });
-
-        ui.add_space(2.0);
-        let percent = (self.fraction() * 100.0).round() as i32;
-        ui.label(
-            egui::RichText::new(format!("Выполнено: {percent}%"))
-                .size(TEXT_NOTE_SIZE)
-                .strong(),
-        );
-        ui.add_space(1.0);
-        draw_progress_bar(ui, self.fraction(), palette);
-        if !self.summary.is_empty() {
-            ui.add_space(1.0);
-            let color = if self.canceled {
-                palette.danger
-            } else if self.errors.is_empty() {
-                palette.success
-            } else {
-                palette.text
-            };
-            let summary_response = ui.add(
-                egui::Label::new(
-                    egui::RichText::new(&self.summary)
-                        .size(TEXT_NOTE_SIZE)
-                        .strong()
-                        .color(color),
-                )
-                .truncate(),
-            );
-            summary_response.on_hover_text(&self.summary);
-        }
-
-        ui.add_space(2.0);
-        let done_files = self
-            .files
-            .iter()
-            .filter(|entry| entry.status == FileEntryStatus::Done)
-            .count();
-        ui.label(section_label_text(
-            format!(
-                "Ход обработки файлов (готово {done_files}, ошибок {}):",
-                self.errors.len()
-            ),
-            palette,
-        ));
-        egui::Frame::new()
-            .fill(palette.card_alt)
-            .stroke(egui::Stroke::new(1.0_f32, palette.border))
-            .corner_radius(6)
-            .inner_margin(FILE_LIST_INNER_MARGIN as i8)
-            .show(ui, |ui| {
-                ui.set_min_height(FILE_PROGRESS_LIST_HEIGHT);
-                ui.set_max_height(FILE_PROGRESS_LIST_HEIGHT);
-                if self.files.is_empty() {
-                    ui.label(hint_text("Файлов пока нет", palette));
-                } else {
-                    let total_rows = self.files.len();
-                    egui::ScrollArea::vertical()
-                        .id_salt("operation_progress_files")
-                        .auto_shrink([false, false])
-                        .max_height(FILE_PROGRESS_SCROLL_HEIGHT)
-                        .stick_to_bottom(true)
-                        .show_rows(ui, ROW_HEIGHT, total_rows, |ui, row_range| {
-                            ui.spacing_mut().item_spacing.y = 0.0;
-                            for index in row_range {
-                                let entry = &self.files[index];
-                                let (prefix, color, strong) = match entry.status {
-                                    FileEntryStatus::Done => ("Готово: ", palette.text, false),
-                                    FileEntryStatus::Current => ("Сейчас: ", palette.accent, true),
-                                    FileEntryStatus::Error => ("Ошибка: ", palette.danger, true),
-                                    FileEntryStatus::Canceled => {
-                                        ("Отменено: ", palette.muted, false)
-                                    }
-                                };
-                                let line = if let Some(reason) = &entry.reason {
-                                    format!("{prefix}{} — {reason}", entry.file)
-                                } else {
-                                    format!("{prefix}{}", entry.file)
-                                };
-                                let mut rich = egui::RichText::new(&line)
-                                    .size(TEXT_SMALL_SIZE)
-                                    .color(color);
-                                if strong {
-                                    rich = rich.strong();
-                                }
-                                let response = if entry.status == FileEntryStatus::Error {
-                                    egui::Frame::new()
-                                        .fill(error_bg(palette))
-                                        .corner_radius(5)
-                                        .inner_margin(egui::Margin::symmetric(4, 0))
-                                        .show(ui, |ui| {
-                                            ui.add_sized(
-                                                [ui.available_width(), ROW_HEIGHT],
-                                                egui::Label::new(rich).truncate(),
-                                            )
-                                        })
-                                        .inner
-                                } else {
-                                    ui.add_sized(
-                                        [ui.available_width(), ROW_HEIGHT],
-                                        egui::Label::new(rich).truncate(),
-                                    )
-                                };
-                                response.on_hover_text(line);
-                            }
-                        });
-                }
-            });
-
-        modal_footer(ui, palette, |ui| {
-            if self.finished {
-                if style_button(ui, palette, "Продолжить", ButtonKind::Primary) {
-                    self.visible = false;
-                    self.close_requested = true;
-                }
-                if style_button(ui, palette, "Журнал с КМ", ButtonKind::Secondary) {
-                    self.visible = false;
-                    self.open_journal_requested = true;
-                }
-                if style_button(ui, palette, "Закрыть", ButtonKind::Secondary) {
-                    self.visible = false;
-                    self.close_requested = true;
-                }
-            } else if self.cancel_requested {
-                let _ = style_button_enabled(ui, palette, "Пауза", ButtonKind::Primary, false);
-                let _ = style_button_enabled(ui, palette, "Отмена…", ButtonKind::Secondary, false);
-            } else {
-                let pause_label = if self.paused {
-                    "Продолжить"
-                } else {
-                    "Пауза"
-                };
-                if style_button(ui, palette, pause_label, ButtonKind::Primary) {
-                    self.toggle_pause();
-                }
-                if style_button(ui, palette, "Отмена", ButtonKind::Secondary) {
-                    self.request_cancel();
-                }
-            }
-        });
-    }
-
     fn draw_contents_v3(&mut self, ui: &mut egui::Ui, palette: &Palette, _size: egui::Vec2) {
         let _ = palette;
         let elapsed = self.elapsed();
@@ -1871,32 +1522,24 @@ impl ProgressModal {
                         });
                 }
                 ui.horizontal(|ui| {
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "ХОД ОБРАБОТКИ · ГОТОВО {done_files} · ОШИБОК {errors_count}"
-                        ))
-                        .size(10.0)
-                        .strong()
-                        .color(mcol(0x6f7b91)),
-                    );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if filter_chip(
                             ui,
-                            &format!("Ошибки ({errors_count})"),
+                            "Ошибки",
                             self.files_filter == 2,
                         ) {
                             self.files_filter = 2;
                         }
                         if filter_chip(
                             ui,
-                            &format!("Готово ({done_files})"),
+                            "Готово",
                             self.files_filter == 1,
                         ) {
                             self.files_filter = 1;
                         }
                         if filter_chip(
                             ui,
-                            &format!("Все ({})", self.files.len()),
+                            "Все",
                             self.files_filter == 0,
                         ) {
                             self.files_filter = 0;
@@ -2336,21 +1979,6 @@ pub fn format_bytes(bytes: u64) -> String {
     }
 }
 
-/// Тёмно-зелёный градиент заполненной части шкалы загрузки.
-fn progress_gradient(palette: &Palette) -> (egui::Color32, egui::Color32) {
-    if palette.dark {
-        (
-            egui::Color32::from_rgb(0x2a, 0x5d, 0x43),
-            egui::Color32::from_rgb(0x3d, 0x7f, 0x5c),
-        )
-    } else {
-        (
-            egui::Color32::from_rgb(0x2f, 0x6e, 0x50),
-            egui::Color32::from_rgb(0x47, 0x91, 0x6c),
-        )
-    }
-}
-
 fn mix_color(a: egui::Color32, b: egui::Color32, t: f32) -> egui::Color32 {
     let mix = |x: u8, y: u8| (f32::from(x) + (f32::from(y) - f32::from(x)) * t).round() as u8;
     egui::Color32::from_rgba_unmultiplied(
@@ -2417,34 +2045,6 @@ fn paint_rounded_gradient(
     painter.add(egui::Shape::mesh(mesh));
 }
 
-fn draw_progress_bar(ui: &mut egui::Ui, progress: f32, palette: &Palette) {
-    let width = ui.available_size_before_wrap().x.max(96.0);
-    let height = 16.0;
-    let (outer_rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
-    if !ui.is_rect_visible(outer_rect) {
-        return;
-    }
-    let radius = 8.0;
-    ui.painter().rect_filled(
-        outer_rect,
-        egui::CornerRadius::same(radius as u8),
-        palette.field,
-    );
-    let progress = progress.clamp(0.0, 1.0);
-    if progress <= 0.0 {
-        return;
-    }
-    let filled_width = (outer_rect.width() * progress)
-        .max(2.0)
-        .min(outer_rect.width());
-    let fill_rect = egui::Rect::from_min_size(
-        outer_rect.min,
-        egui::vec2(filled_width, outer_rect.height()),
-    );
-    let (start, end) = progress_gradient(palette);
-    paint_rounded_gradient(ui.painter(), fill_rect, radius, start, end);
-}
-
 /// Скорость в байтах в секунду.
 pub fn format_speed(bytes_per_second: f64) -> String {
     if !bytes_per_second.is_finite() || bytes_per_second <= 0.0 {
@@ -2508,21 +2108,6 @@ mod tests {
         assert_eq!(modal.files[1].reason.as_deref(), Some("повреждён"));
         modal.finish("Готово с ошибкой", false);
         assert_eq!(modal.files[1].status, FileEntryStatus::Error);
-    }
-
-    #[test]
-    fn progress_fill_is_dark_green_gradient() {
-        for skin in crate::theme::Skin::ALL {
-            let palette = skin.palette();
-            let (start, end) = progress_gradient(&palette);
-            for color in [start, end] {
-                assert!(
-                    color.g() > color.r() && color.g() > color.b() && color.g() < 180,
-                    "цвет шкалы должен быть тёмно-зелёным: {color:?}"
-                );
-            }
-            assert_ne!(start, end);
-        }
     }
 
     #[test]

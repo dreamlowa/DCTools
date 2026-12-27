@@ -28,8 +28,7 @@ use crate::progress::{
     ButtonKind, OperationControl, ProgressModal, ProgressUnit, error_box, field_label_text,
     format_bytes, format_duration, hint_text, icon_combo, icon_combo_disabled, icon_toggle,
     labeled_field, modal_footer, mono_hint_text, note_text, section_label_text, style_button,
-    style_button_enabled, style_button_with_icon, subtitle_text, title_text, total_text,
-    value_text,
+    style_button_enabled, style_button_with_icon, subtitle_text, total_text, value_text,
 };
 use crate::settings::{AppPrefs, Settings, settings_path, shared_config_path};
 use crate::theme::{self, Skin};
@@ -3009,7 +3008,8 @@ impl eframe::App for DctoolsApp {
                 "О программе",
                 Some(&mut open_flag),
                 |ui| {
-                    ui.label(title_text(format!("DC Tools {}", crate::display_version())));
+                    ui.label(value_text(format!("DC Tools {}", crate::display_version())));
+                    ui.add_space(4.0);
                     ui.label(value_text(
                         "Rust-версия: этикетки DataMatrix, PDF → CSV, конвертер, сканер и журнал.",
                     ));
@@ -3621,7 +3621,7 @@ impl DctoolsApp {
                             install,
                         } => {
                             if *install {
-                                ui.label(title_text("Скачивание обновления завершено."));
+                                ui.label(value_text("Скачивание обновления завершено."));
                                 if *binary {
                                     ui.label(
                                         egui::RichText::new("Тестовая сборка · не релиз")
@@ -3669,7 +3669,7 @@ impl DctoolsApp {
                                     }
                                 });
                             } else {
-                                ui.label(title_text(if *binary {
+                                ui.label(value_text(if *binary {
                                     "Бинарник сохранён."
                                 } else {
                                     "Установщик сохранён."
@@ -4449,7 +4449,6 @@ fn print_report_window(
         Some(&mut open_flag),
         |ui| {
             let Some(report) = report else {
-                ui.label(title_text("Отчёт о печати за день"));
                 ui.label(note_text(
                     "Файл журнала ещё не создан или за сегодня нет записей.",
                     palette,
@@ -4461,7 +4460,7 @@ fn print_report_window(
                 });
                 return;
             };
-            ui.label(title_text(format!("Отчёт о печати за {}", report.day)));
+            ui.label(value_text(format!("Отчёт о печати за {}", report.day)));
             ui.add_space(4.0);
             egui::Grid::new("print_report_stats")
                 .num_columns(4)

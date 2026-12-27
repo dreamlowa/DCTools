@@ -47,9 +47,6 @@ pub const BUTTON_PADDING_Y: f32 = 1.0;
 /// Модалки: фиксированная высота футера с кнопками (линия + кнопки + отступы).
 pub const MODAL_FOOTER_HEIGHT: f32 = 48.0;
 
-/// Модалки: боковой внутренний отступ тела окна.
-pub const MODAL_BODY_SIDE_PADDING: f32 = 14.0;
-
 /// Поля форм: зазор между подписью сверху и управлением под ней.
 pub const FIELD_LABEL_GAP: f32 = 2.0;
 
@@ -83,32 +80,10 @@ pub const HEADER_LOGO_SIZE: f32 = 24.0;
 /// как у полноразмерных полей, но стоит на той же базовой линии.
 pub const ICON_TOGGLE_SIZE: f32 = 24.0;
 
-/// Списки файлов: высота одной строки (`show_rows`).
-pub const ROW_HEIGHT: f32 = 15.0;
-
-/// Списки файлов: внутренний отступ рамки списка.
-pub const FILE_LIST_INNER_MARGIN: f32 = 4.0;
-
-/// Список файлов в модалке прогресса: высота рамки (≈5 строк + отступы).
-pub const FILE_PROGRESS_LIST_HEIGHT: f32 = 90.0;
-
-/// Список файлов в модалке прогресса: высота области прокрутки — рамка за
-/// вычетом двух внутренних отступов.
-pub const FILE_PROGRESS_SCROLL_HEIGHT: f32 =
-    FILE_PROGRESS_LIST_HEIGHT - 2.0 * FILE_LIST_INNER_MARGIN;
-
 /// Краткий свиток использования метрик — guard от забытых «магических» чисел.
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn list_scroll_height_follows_list_and_margin() {
-        assert_eq!(
-            FILE_PROGRESS_SCROLL_HEIGHT,
-            FILE_PROGRESS_LIST_HEIGHT - 2.0 * FILE_LIST_INNER_MARGIN
-        );
-    }
 
     #[test]
     fn controls_height_matches_interact_size() {
