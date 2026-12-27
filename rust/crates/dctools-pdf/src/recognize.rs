@@ -152,6 +152,55 @@ where
     Ok(result)
 }
 
+/// Страница PDF, отрисованная в RGBA-пиксели (для предпросмотра 1:1).
+#[derive(Debug, Clone)]
+pub struct RenderedPage {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+/// Отрисовывает страницу PDF (`page_index` с нуля) в RGBA-пиксели.
+///
+/// `target_width` — желаемая ширина растра в пикселях, ограничена
+/// `MAX_RENDER_SIDE`. Тот же рендер pdfium, что и при распознавании, поэтому
+/// предпросмотр совпадает с напечатанной страницей.
+pub fn render_pdf_page(
+    pdfium: &Pdfium,
+    path: &Path,
+    page_index: usize,
+    target_width: i32,
+) -> Result<RenderedPage, PdfCodesError> {
+    let _guard = crate::PDFIUM_LOCK
+        .lock()
+        .unwrap_or_else(|err| err.into_inner());
+    let document = pdfium
+        .load_pdf_from_file(path, None)
+        .map_err(|err| PdfCodesError::Pdf(err.to_string()))?;
+    let pages = document.pages();
+    if page_index >= pages.len() as usize {
+        return Err(PdfCodesError::Render(page_index + 1));
+    }
+    let page = pages
+        .get(page_index as i32)
+        .map_err(|_| PdfCodesError::Render(page_index + 1))?;
+    let config = PdfRenderConfig::new()
+        .set_target_width(target_width.clamp(1, MAX_RENDER_SIDE))
+        .set_maximum_width(MAX_RENDER_SIDE)
+        .set_maximum_height(MAX_RENDER_SIDE);
+    let image = page
+        .render_with_config(&config)
+        .map_err(|_| PdfCodesError::Render(page_index + 1))?
+        .as_image()
+        .map_err(|_| PdfCodesError::Render(page_index + 1))?;
+    let rgba = image.to_rgba8();
+    Ok(RenderedPage {
+        width: rgba.width(),
+        height: rgba.height(),
+        rgba: rgba.into_raw(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

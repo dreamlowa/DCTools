@@ -1,7 +1,7 @@
 //! Экраны приложения: этикетки DataMatrix и PDF → CSV.
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::Duration;
 
@@ -15,7 +15,7 @@ use dctools_labels::{
     generate_sheet_pdf,
 };
 use dctools_pdf::recognize::{
-    PdfCodesError, bind_pdfium, decode_pdf_codes, decode_pdf_codes_with_control,
+    PdfCodesError, bind_pdfium, decode_pdf_codes, decode_pdf_codes_with_control, render_pdf_page,
 };
 use eframe::egui;
 
@@ -591,6 +591,9 @@ pub struct DctoolsApp {
     show_source_files: bool,
     show_code_journal: bool,
     code_journal: Option<CodeJournal>,
+    /// Кэш предпросмотра 1:1: ключ входных данных и отрисованная страница
+    /// реального PDF. По одному слоту на окно с превью.
+    preview_pdf_cache: HashMap<&'static str, (String, Option<egui::TextureHandle>)>,
     progress: Option<ProgressModal>,
     load_job: Option<Receiver<LoadMessage>>,
     merge_job: Option<Receiver<MergeMessage>>,
@@ -678,6 +681,7 @@ impl DctoolsApp {
             show_source_files: false,
             show_code_journal: false,
             code_journal: None,
+            preview_pdf_cache: HashMap::new(),
             progress: None,
             load_job: None,
             merge_job: None,
@@ -1420,6 +1424,208 @@ impl DctoolsApp {
         let texture = ctx.load_texture("dm-preview", pixels, egui::TextureOptions::LINEAR);
         self.labels.dm_cache.insert(cache_key, texture.clone());
         Some(texture)
+    }
+
+    /// Возвращает текстуру предпросмотра 1:1: реальный PDF, собранный тем же
+    /// кодом, что и печать, и отрисованный pdfium. Кэшируется по ключу
+    /// входных данных — пересборка идёт только при их изменении.
+    fn preview_pdf_texture(
+        &mut self,
+        ctx: &egui::Context,
+        slot: &'static str,
+        key: String,
+        build: impl FnOnce(&Self) -> Option<PathBuf>,
+    ) -> Option<egui::TextureHandle> {
+        if let Some((cached_key, texture)) = self.preview_pdf_cache.get(slot)
+            && *cached_key == key
+        {
+            return texture.clone();
+        }
+        let texture = build(self).and_then(|path| render_pdf_preview_texture(ctx, &path));
+        self.preview_pdf_cache.insert(slot, (key, texture.clone()));
+        texture
+    }
+
+    /// Реальный PDF одиночной этикетки (как при печати) для предпросмотра.
+    fn single_preview_pdf(&self) -> Option<PathBuf> {
+        let code = self.single.code.trim();
+        if code.is_empty() {
+            return None;
+        }
+        let zint = Zint::new(zint_exe()?);
+        let label = dctools_labels::LabelSize::parse(&self.single.size).ok()?;
+        let options = SheetOptions {
+            label_w_mm: label.width_mm,
+            label_h_mm: label.height_mm,
+            scale: dctools_labels::dm_scale_for(label.width_mm),
+            show_code: self.single.show_code,
+            code_pos: self.single.code_pos,
+            ..Default::default()
+        };
+        let item = LabelItem {
+            code: code.to_string(),
+            heading: non_empty(&self.single.heading),
+            price: non_empty(&self.single.price),
+            production_date: non_empty(&self.single.production_date),
+            expiry: non_empty(&self.single.expiry),
+            batch: non_empty(&self.single.batch),
+        };
+        let target = preview_pdf_path("single");
+        generate_sheet_pdf(&zint, &[item], &target, &options).ok()?;
+        Some(target)
+    }
+
+    fn single_preview_key(&self) -> String {
+        [
+            self.single.size.clone(),
+            self.single.heading.clone(),
+            self.single.price.clone(),
+            self.single.production_date.clone(),
+            self.single.expiry.clone(),
+            self.single.batch.clone(),
+            self.single.code.clone(),
+            format!("{:?}", self.single.code_pos),
+            self.single.show_code.to_string(),
+        ]
+        .join("\u{1}")
+    }
+
+    fn labels_preview_code(&self) -> Option<String> {
+        if self.prefs.code_input_mode == "Вручную" {
+            let code = self.labels.manual_code.trim();
+            if code.is_empty() {
+                None
+            } else {
+                Some(code.to_string())
+            }
+        } else {
+            self.labels.codes.first().cloned()
+        }
+    }
+
+    /// Реальный PDF этикетки (как при печати) для предпросмотра — первая этикетка.
+    fn labels_preview_pdf(&self) -> Option<PathBuf> {
+        let code = self.labels_preview_code()?;
+        let zint = Zint::new(zint_exe()?);
+        let label = dctools_labels::LabelSize::parse(&self.labels.size).ok()?;
+        let options = SheetOptions {
+            label_w_mm: label.width_mm,
+            label_h_mm: label.height_mm,
+            scale: dctools_labels::dm_scale_for(label.width_mm),
+            show_code: self.labels.show_code,
+            font_pt: self.labels.font_pt,
+            font_date: self.labels.font_date,
+            font_expiry: self.labels.font_expiry,
+            font_batch: self.labels.font_batch,
+            bold_date: self.labels.bold_date,
+            bold_expiry: self.labels.bold_expiry,
+            bold_batch: self.labels.bold_batch,
+            bold_code: self.labels.bold_code,
+            code_pos: if is_square_size(&self.labels.size) {
+                CodePos::Center
+            } else {
+                self.labels.code_pos
+            },
+            ..Default::default()
+        };
+        let item = LabelItem {
+            code,
+            heading: None,
+            price: None,
+            production_date: non_empty(&self.labels.production_date),
+            expiry: non_empty(&self.labels.expiry),
+            batch: non_empty(&self.labels.batch),
+        };
+        let target = preview_pdf_path("labels");
+        generate_sheet_pdf(&zint, &[item], &target, &options).ok()?;
+        Some(target)
+    }
+
+    fn labels_preview_key(&self) -> String {
+        [
+            self.labels.size.clone(),
+            self.labels.production_date.clone(),
+            self.labels.expiry.clone(),
+            self.labels.batch.clone(),
+            self.labels.manual_code.clone(),
+            self.prefs.code_input_mode.clone(),
+            format!("{:?}", self.labels.code_pos),
+            self.labels.show_code.to_string(),
+            self.labels.font_pt.to_string(),
+            self.labels.font_date.to_string(),
+            self.labels.font_expiry.to_string(),
+            self.labels.font_batch.to_string(),
+            self.labels.bold_date.to_string(),
+            self.labels.bold_expiry.to_string(),
+            self.labels.bold_batch.to_string(),
+            self.labels.bold_code.to_string(),
+            self.labels_preview_code().unwrap_or_default(),
+        ]
+        .join("\u{1}")
+    }
+
+    /// Реальная страница A4 (как при печати) для предпросмотра — первый код.
+    fn quick_preview_pdf(&self) -> Option<PathBuf> {
+        let codes = parse_csv_codes(&self.quick.text);
+        let code = codes.first()?;
+        let zint = Zint::new(zint_exe()?);
+        let mut lines: Vec<String> = Vec::new();
+        if let Some(heading) = non_empty(&self.quick.heading) {
+            lines.push(heading);
+        }
+        if let Some(date) = non_empty(&self.quick.production_date) {
+            lines.push(format!("Дата производства: {date}"));
+        }
+        if let Some(expiry) = non_empty(&self.quick.expiry) {
+            lines.push(format!("Годен до: {expiry}"));
+        }
+        if let Some(batch) = non_empty(&self.quick.batch) {
+            lines.push(format!("Партия: {batch}"));
+        }
+        if self.quick.show_code {
+            lines.push(code.replace('\u{1d}', ""));
+        }
+        let page = PageCode {
+            code: code.clone(),
+            lines,
+        };
+        let target = preview_pdf_path("quick");
+        generate_codes_pdf(&zint, &[page], &target).ok()?;
+        Some(target)
+    }
+
+    fn quick_preview_key(&self) -> String {
+        format!(
+            "{}\u{1}{}\u{1}{}\u{1}{}\u{1}{}\u{1}{}",
+            self.quick.text,
+            self.quick.heading,
+            self.quick.production_date,
+            self.quick.expiry,
+            self.quick.batch,
+            self.quick.show_code
+        )
+    }
+
+    /// Этикетка выбранного размера, как в объединённом PDF (без текста).
+    /// Образец валидного GS1-кода — раскладка от кода не зависит.
+    fn merge_preview_pdf(&self) -> Option<PathBuf> {
+        let label = LabelSize::parse(&self.merge.size).ok()?;
+        let zint = Zint::new(zint_exe()?);
+        let options = SheetOptions {
+            label_w_mm: label.width_mm,
+            label_h_mm: label.height_mm,
+            scale: dctools_labels::dm_scale_for(label.width_mm),
+            show_code: false,
+            code_pos: CodePos::Center,
+            ..Default::default()
+        };
+        let item = LabelItem {
+            code: "010880334803571821ABC123/91KEY/92SIG".to_string(),
+            ..Default::default()
+        };
+        let target = preview_pdf_path("merge");
+        generate_sheet_pdf(&zint, &[item], &target, &options).ok()?;
+        Some(target)
     }
 
     fn check_codes(&mut self) {
@@ -5233,13 +5439,28 @@ impl DctoolsApp {
                             });
                             ui.add_space(2.0);
                             ui.vertical_centered(|ui| {
-                                let preview_data = self.single.preview();
-                                let code = preview_data.code.clone();
-                                let dm = code
-                                    .as_deref()
-                                    .and_then(|code| self.preview_dm(ui.ctx(), code, &size));
                                 let preview_w = if is_square_size(&size) { 112.0 } else { 130.0 };
-                                label_preview(ui, palette, &preview_data, preview_w, dm.as_ref());
+                                let key = self.single_preview_key();
+                                let texture =
+                                    self.preview_pdf_texture(ui.ctx(), "single", key, |app| {
+                                        app.single_preview_pdf()
+                                    });
+                                if let Some(texture) = texture {
+                                    pdf_preview_image(ui, &texture, preview_w);
+                                } else {
+                                    let preview_data = self.single.preview();
+                                    let code = preview_data.code.clone();
+                                    let dm = code
+                                        .as_deref()
+                                        .and_then(|code| self.preview_dm(ui.ctx(), code, &size));
+                                    label_preview(
+                                        ui,
+                                        palette,
+                                        &preview_data,
+                                        preview_w,
+                                        dm.as_ref(),
+                                    );
+                                }
                                 ui.add_space(4.0);
                             });
                         });
@@ -6843,25 +7064,24 @@ impl DctoolsApp {
                             ui.add_space(2.0);
                             ui.vertical_centered(|ui| {
                                 let size = self.labels.size.clone();
-                                let mut preview_data = self.labels.preview();
-                                let preview_code = if self.prefs.code_input_mode == "Вручную"
-                                {
-                                    let code = self.labels.manual_code.trim();
-                                    if code.is_empty() {
-                                        None
-                                    } else {
-                                        Some(code.to_string())
-                                    }
+                                let key = self.labels_preview_key();
+                                let texture =
+                                    self.preview_pdf_texture(ui.ctx(), "labels", key, |app| {
+                                        app.labels_preview_pdf()
+                                    });
+                                if let Some(texture) = texture {
+                                    pdf_preview_image(ui, &texture, 150.0);
                                 } else {
-                                    self.labels.codes.first().cloned()
-                                };
-                                if preview_code.is_some() {
-                                    preview_data.code = preview_code.clone();
+                                    let mut preview_data = self.labels.preview();
+                                    let preview_code = self.labels_preview_code();
+                                    if preview_code.is_some() {
+                                        preview_data.code = preview_code.clone();
+                                    }
+                                    let dm = preview_code
+                                        .as_deref()
+                                        .and_then(|code| self.preview_dm(ui.ctx(), code, &size));
+                                    label_preview(ui, palette, &preview_data, 150.0, dm.as_ref());
                                 }
-                                let dm = preview_code
-                                    .as_deref()
-                                    .and_then(|code| self.preview_dm(ui.ctx(), code, &size));
-                                label_preview(ui, palette, &preview_data, 150.0, dm.as_ref());
                                 ui.add_space(4.0);
                             });
                         });
@@ -7228,12 +7448,27 @@ impl DctoolsApp {
                             });
                             ui.add_space(2.0);
                             ui.vertical_centered(|ui| {
-                                let preview_data = self.quick.preview();
-                                let code = preview_data.code.clone();
-                                let dm = code
-                                    .as_deref()
-                                    .and_then(|code| self.preview_dm(ui.ctx(), code, "210 × 297"));
-                                quick_page_preview(ui, palette, &preview_data, 118.0, dm.as_ref());
+                                let key = self.quick_preview_key();
+                                let texture =
+                                    self.preview_pdf_texture(ui.ctx(), "quick", key, |app| {
+                                        app.quick_preview_pdf()
+                                    });
+                                if let Some(texture) = texture {
+                                    pdf_preview_image(ui, &texture, 118.0);
+                                } else {
+                                    let preview_data = self.quick.preview();
+                                    let code = preview_data.code.clone();
+                                    let dm = code.as_deref().and_then(|code| {
+                                        self.preview_dm(ui.ctx(), code, "210 × 297")
+                                    });
+                                    quick_page_preview(
+                                        ui,
+                                        palette,
+                                        &preview_data,
+                                        118.0,
+                                        dm.as_ref(),
+                                    );
+                                }
                                 ui.add_space(4.0);
                             });
                         });
@@ -7472,7 +7707,14 @@ impl DctoolsApp {
             ui.add_space(12.0);
             ui.vertical(|ui| {
                 ui.label(field_label_text("Предпросмотр", &palette));
-                merge_label_preview(ui, &palette, &self.merge.size);
+                let key = self.merge.size.clone();
+                let texture =
+                    self.preview_pdf_texture(ui.ctx(), "merge", key, |app| app.merge_preview_pdf());
+                if let Some(texture) = texture {
+                    pdf_preview_image(ui, &texture, 130.0);
+                } else {
+                    merge_label_preview(ui, &palette, &self.merge.size);
+                }
             });
         });
 
@@ -9587,6 +9829,39 @@ fn non_empty(text: &str) -> Option<String> {
 }
 
 /// Данные живого предпросмотра этикетки (общие для всех экранов).
+/// Ширина растра страницы PDF для предпросмотра (px).
+const PREVIEW_PDF_WIDTH: i32 = 520;
+
+/// Временный PDF предпросмотра — свой для каждого окна с превью.
+fn preview_pdf_path(slot: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("dctools-preview-{slot}-{}.pdf", std::process::id()))
+}
+
+/// Рендерит первую страницу готового PDF в текстуру — предпросмотр 1:1 с печатью.
+fn render_pdf_preview_texture(ctx: &egui::Context, path: &Path) -> Option<egui::TextureHandle> {
+    let library = pdfium_library()?;
+    let pdfium = bind_pdfium(&library).ok()?;
+    let page = render_pdf_page(pdfium, path, 0, PREVIEW_PDF_WIDTH).ok()?;
+    let image = egui::ColorImage::from_rgba_unmultiplied(
+        [page.width as usize, page.height as usize],
+        &page.rgba,
+    );
+    Some(ctx.load_texture("preview-pdf", image, egui::TextureOptions::LINEAR))
+}
+
+/// Показывает отрендеренную страницу PDF заданной ширины (пропорции — из PDF).
+fn pdf_preview_image(ui: &mut egui::Ui, texture: &egui::TextureHandle, width: f32) {
+    let size = texture.size_vec2();
+    let height = (width * size.y / size.x.max(1.0)).clamp(60.0, 420.0);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
+    ui.painter().with_clip_rect(rect).image(
+        texture.id(),
+        rect,
+        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+        egui::Color32::WHITE,
+    );
+}
+
 struct PreviewData {
     size: String,
     heading: String,
@@ -11651,6 +11926,53 @@ mod tests {
         assert_eq!(lines[1], "AI 92 / SN");
         assert_eq!(lines[2], "SERIAL 1");
         assert_eq!(lines[3], "ITEM 1");
+    }
+
+    #[test]
+    fn preview_pdf_renders_real_page_at_label_aspect() {
+        let Some(library) = pdfium_library() else {
+            eprintln!("pdfium.dll не найден — тест пропущен");
+            return;
+        };
+        let Some(zint_path) = zint_exe() else {
+            eprintln!("zint.exe не найден — тест пропущен");
+            return;
+        };
+        let zint = Zint::new(zint_path);
+        let dir = std::env::temp_dir().join(format!("dctools-preview-pdf-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("папка");
+        let pdf = dir.join("label.pdf");
+        let options = SheetOptions {
+            label_w_mm: 30.0,
+            label_h_mm: 20.0,
+            show_code: false,
+            ..Default::default()
+        };
+        generate_sheet_pdf(
+            &zint,
+            &[LabelItem {
+                code: "010880334803571821ABC123/91KEY/92SIG".to_string(),
+                ..Default::default()
+            }],
+            &pdf,
+            &options,
+        )
+        .expect("PDF");
+        let pdfium = bind_pdfium(&library).expect("pdfium");
+        let page = render_pdf_page(pdfium, &pdf, 0, 300).expect("рендер страницы");
+        assert!(page.width > 0 && page.height > 0);
+        let ratio = page.width as f32 / page.height as f32;
+        assert!(
+            (ratio - 1.5).abs() < 0.05,
+            "предпросмотр должен повторять пропорции этикетки 30×20: {ratio}"
+        );
+        assert_eq!(
+            page.rgba.len(),
+            (page.width * page.height * 4) as usize,
+            "RGBA-буфер должен соответствовать размеру страницы"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
