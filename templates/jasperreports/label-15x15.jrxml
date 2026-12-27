@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Шаблон этикетки Честного знака 15×15 мм для JasperReports / Jaspersoft Studio.
+     Страница 43×43 px (1 мм = 72/25.4 px, 72 dpi), поля 0.
+     Только DataMatrix (36×36 px, по центру): подписи на 15×15 не
+     помещаются. Передайте картинку в параметре datamatrix (java.io.InputStream,
+     java.awt.Image или путь к файлу). Поля объявлены для единой привязки данных. -->
+<jasperReport xmlns="http://jasperreports.sourceforge.net/jasperreports"
+              xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+              xsi:schemaLocation="http://jasperreports.sourceforge.net/jasperreports http://jasperreports.sourceforge.net/xsd/jasperreport.xsd"
+              name="label_15x15" language="java" pageWidth="43" pageHeight="43" columnWidth="43"
+              leftMargin="0" rightMargin="0" topMargin="0" bottomMargin="0"
+              uuid="c2eba905-c4ae-508b-8b05-ba24131cddb8">
+    <parameter name="datamatrix" class="java.lang.Object"/>
+    <parameter name="show_code" class="java.lang.Boolean">
+        <defaultValueExpression><![CDATA[Boolean.valueOf(true)]]></defaultValueExpression>
+    </parameter>
+    <field name="code" class="java.lang.String"/>
+    <field name="heading" class="java.lang.String"/>
+    <field name="price" class="java.lang.String"/>
+    <field name="production_date" class="java.lang.String"/>
+    <field name="expiry" class="java.lang.String"/>
+    <field name="batch" class="java.lang.String"/>
+    <detail>
+        <band height="43">
+            <image scaleImage="RetainShape" onErrorType="Blank">
+                <reportElement x="3" y="3" width="36" height="36" uuid="620acb24-b7d0-5c72-bb8a-c5c4f10ee64c"/>
+                <imageExpression><![CDATA[$P{datamatrix}]]></imageExpression>
+            </image>
+        </band>
+    </detail>
+</jasperReport>

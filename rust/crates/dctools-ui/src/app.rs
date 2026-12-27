@@ -1574,7 +1574,7 @@ impl DctoolsApp {
             lines.push(heading);
         }
         if let Some(date) = non_empty(&self.quick.production_date) {
-            lines.push(format!("Дата производства: {date}"));
+            lines.push(format!("Дата изг.: {date}"));
         }
         if let Some(expiry) = non_empty(&self.quick.expiry) {
             lines.push(format!("Годен до: {expiry}"));
@@ -2203,7 +2203,7 @@ impl DctoolsApp {
             base.push(heading);
         }
         if let Some(date) = non_empty(&self.quick.production_date) {
-            base.push(format!("Дата производства: {date}"));
+            base.push(format!("Дата изг.: {date}"));
         }
         if let Some(expiry) = non_empty(&self.quick.expiry) {
             base.push(format!("Годен до: {expiry}"));
@@ -6790,12 +6790,11 @@ impl DctoolsApp {
                             ui.vertical(|ui| {
                                 ui.set_width(col_w);
                                 ui.label(field_label_text("Дата производства", palette));
-                                let format = self.labels.prod_format;
                                 let err = date_field(
                                     ui,
                                     &mut self.labels.production_date,
                                     col_w,
-                                    format,
+                                    &mut self.labels.prod_format,
                                     false,
                                     &mut self.labels.date_alert_active,
                                     &mut self.labels.date_format_changed,
@@ -6803,13 +6802,13 @@ impl DctoolsApp {
                                     palette,
                                     None,
                                     None,
+                                    "prod_date_fmt",
                                 );
                                 self.labels.prod_date_error = err.unwrap_or_default();
                             });
                             ui.vertical(|ui| {
                                 ui.set_width(col_w);
                                 ui.label(field_label_text("Годен до", palette));
-                                let format = self.labels.exp_format;
                                 let extra = if !self.labels.production_date.trim().is_empty()
                                     && !self.labels.expiry.trim().is_empty()
                                     && let (Some(prod), Some(exp)) = (
@@ -6826,7 +6825,7 @@ impl DctoolsApp {
                                     ui,
                                     &mut self.labels.expiry,
                                     col_w,
-                                    format,
+                                    &mut self.labels.exp_format,
                                     true,
                                     &mut self.labels.date_alert_active,
                                     &mut self.labels.date_format_changed,
@@ -6834,6 +6833,7 @@ impl DctoolsApp {
                                     palette,
                                     None,
                                     extra,
+                                    "exp_date_fmt",
                                 );
                                 self.labels.exp_date_error = err.unwrap_or_default();
                             });
@@ -6883,31 +6883,6 @@ impl DctoolsApp {
                     "Оформление и экспорт",
                     Some("Единые параметры"),
                     |ui| {
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = col_gap;
-                            ui.vertical(|ui| {
-                                ui.set_width(col_w);
-                                ui.label(field_label_text("Формат даты произв.", palette));
-                                date_format_combo(
-                                    ui,
-                                    &mut self.labels.prod_format,
-                                    &mut self.labels.date_format_changed,
-                                    "prod_fmt",
-                                    col_w,
-                                );
-                            });
-                            ui.vertical(|ui| {
-                                ui.set_width(col_w);
-                                ui.label(field_label_text("Формат «Годен до»", palette));
-                                date_format_combo(
-                                    ui,
-                                    &mut self.labels.exp_format,
-                                    &mut self.labels.date_format_changed,
-                                    "exp_fmt",
-                                    col_w,
-                                );
-                            });
-                        });
                         let fonts_row = [
                             self.labels.font_date,
                             self.labels.font_expiry,
@@ -9294,7 +9269,7 @@ fn date_field(
     ui: &mut egui::Ui,
     text: &mut String,
     width: f32,
-    format: DateFormat,
+    format: &mut DateFormat,
     allow_future: bool,
     alert_active: &mut bool,
     format_changed: &mut bool,
@@ -9302,8 +9277,10 @@ fn date_field(
     palette: &theme::Palette,
     mut out_rect: Option<&mut egui::Rect>,
     extra_error: Option<&str>,
+    format_id: &str,
 ) -> Option<String> {
     let before = text.clone();
+    let format_before = *format;
     let hint = format.label();
     let mut output: Option<egui::text_edit::TextEditOutput> = None;
     // Общая плашка как у icon_combo: рамка + заливка на всю ширину, внутри
@@ -9336,46 +9313,74 @@ fn date_field(
                     ui.set_min_width(width - 16.0);
                     ui.set_min_height(metrics::CONTROLS_HEIGHT);
                     ui.spacing_mut().item_spacing.x = 4.0;
-                    // Убираем собственный фон/рамку/expansion у TextEdit: плашку
-                    // рисует сам Frame, иначе ховер TextEdit закрашивает область
-                    // и «выступает» за акцентную рамку.
-                    let visuals = ui.visuals_mut();
-                    for widget in [
-                        &mut visuals.widgets.inactive,
-                        &mut visuals.widgets.active,
-                        &mut visuals.widgets.hovered,
-                        &mut visuals.widgets.open,
-                    ] {
-                        widget.weak_bg_fill = egui::Color32::TRANSPARENT;
-                        widget.bg_fill = egui::Color32::TRANSPARENT;
-                        widget.bg_stroke = egui::Stroke::NONE;
-                        widget.expansion = 0.0;
-                    }
                     if with_calendar
                         && let Some(image) = crate::theme::icon("calendar", palette.muted, 16.0)
                     {
                         ui.add(image);
                     }
-                    let field_w = (width - 24.0 - 20.0).max(40.0);
+                    let combo_w = 122.0;
+                    let field_w = (width - 24.0 - 20.0 - combo_w - 4.0).max(40.0);
                     // Плейсхолдер приглушённым цветом: это образец ввода, а не
                     // текущее значение, поэтому он не должен светиться ярко.
                     let hint = egui::RichText::new(hint).size(13.0).color(palette.muted);
+                    // Убираем собственный фон/рамку/expansion у TextEdit: плашку
+                    // рисует сам Frame, иначе ховер TextEdit закрашивает область
+                    // и «выступает» за акцентную рамку. Формат даты — рядом в
+                    // той же плашке: одна ячейка для ввода и выбора формата.
                     output = Some(
-                        egui::TextEdit::singleline(text)
-                            .desired_width(field_w)
-                            .clip_text(true)
-                            .hint_text(hint)
-                            .vertical_align(egui::Align::Center)
-                            .frame(false)
-                            .min_size(egui::vec2(field_w, metrics::CONTROLS_HEIGHT))
-                            .show(ui),
+                        ui.scope(|ui| {
+                            let visuals = ui.visuals_mut();
+                            for widget in [
+                                &mut visuals.widgets.inactive,
+                                &mut visuals.widgets.active,
+                                &mut visuals.widgets.hovered,
+                                &mut visuals.widgets.open,
+                            ] {
+                                widget.weak_bg_fill = egui::Color32::TRANSPARENT;
+                                widget.bg_fill = egui::Color32::TRANSPARENT;
+                                widget.bg_stroke = egui::Stroke::NONE;
+                                widget.expansion = 0.0;
+                            }
+                            egui::TextEdit::singleline(text)
+                                .desired_width(field_w)
+                                .clip_text(true)
+                                .hint_text(hint)
+                                .vertical_align(egui::Align::Center)
+                                .frame(false)
+                                .min_size(egui::vec2(field_w, metrics::CONTROLS_HEIGHT))
+                                .show(ui)
+                        })
+                        .inner,
                     );
+                    ui.scope(|ui| {
+                        ui.spacing_mut().button_padding = egui::vec2(6.0, 0.0);
+                        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+                        egui::ComboBox::from_id_salt(format_id)
+                            .selected_text(format.label())
+                            .width(combo_w)
+                            .show_ui(ui, |ui| {
+                                for option in [
+                                    DateFormat::MonthYear,
+                                    DateFormat::MonthYearShort,
+                                    DateFormat::DayMonthYear,
+                                    DateFormat::DayMonthYearShort,
+                                ] {
+                                    ui.selectable_value(&mut *format, option, option.label());
+                                }
+                            });
+                    });
                 });
             if let Some(out) = out_rect.as_mut() {
                 **out = frame_resp.response.rect;
             }
         },
     );
+    if *format != format_before {
+        // Формат выбран в этой же ячейке — как и отдельным комбо: помечаем
+        // смену формата, чтобы показать зелёное «Исправлено!».
+        *format_changed = true;
+    }
+    let format = *format;
     let output = output.expect("date_field выводит поле");
     let response = output.response.clone();
     if response.changed() {
@@ -9597,37 +9602,6 @@ fn append_segment_dot(masked: &str, format: DateFormat) -> Option<String> {
         Some(format!("{masked}."))
     } else {
         None
-    }
-}
-
-fn date_format_combo(
-    ui: &mut egui::Ui,
-    format: &mut DateFormat,
-    changed: &mut bool,
-    id: &str,
-    width: f32,
-) {
-    let before = *format;
-    ui.scope(|ui| {
-        ui.set_width(width);
-        ui.spacing_mut().button_padding = egui::vec2(6.0, 0.0);
-        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
-        egui::ComboBox::from_id_salt(id)
-            .selected_text(format.label())
-            .width(width)
-            .show_ui(ui, |ui| {
-                for option in [
-                    DateFormat::MonthYear,
-                    DateFormat::MonthYearShort,
-                    DateFormat::DayMonthYear,
-                    DateFormat::DayMonthYearShort,
-                ] {
-                    ui.selectable_value(format, option, option.label());
-                }
-            });
-    });
-    if *format != before {
-        *changed = true;
     }
 }
 
@@ -10125,7 +10099,7 @@ fn label_preview(
     }
     if !data.date.trim().is_empty() {
         rows.push((
-            format!("Дата производства: {}", data.date.trim()),
+            format!("Дата изг.: {}", data.date.trim()),
             data.font_date,
             data.bold_date,
         ));
@@ -10337,7 +10311,7 @@ fn quick_page_lines(data: &PreviewData) -> Vec<String> {
     }
     let date = data.date.trim();
     if !date.is_empty() {
-        lines.push(format!("Дата производства: {date}"));
+        lines.push(format!("Дата изг.: {date}"));
     }
     let expiry = data.expiry.trim();
     if !expiry.is_empty() {
@@ -11557,11 +11531,12 @@ mod tests {
                     let mut alert_active = false;
                     let mut format_changed = false;
                     let palette = theme::Skin::Sapphire.palette();
+                    let mut format = DateFormat::DayMonthYear;
                     date_field(
                         ui,
                         text,
-                        200.0,
-                        DateFormat::DayMonthYear,
+                        300.0,
+                        &mut format,
                         true,
                         &mut alert_active,
                         &mut format_changed,
@@ -11569,6 +11544,7 @@ mod tests {
                         &palette,
                         Some(field_rect),
                         None,
+                        "test_date_fmt",
                     );
                 });
             });
@@ -11583,8 +11559,8 @@ mod tests {
             &mut field_rect,
         );
 
-        // Кликаем по полю, чтобы оно получило фокус
-        let centre = field_rect.center();
+        // Кликаем по полю ввода (левая часть ячейки), чтобы оно получило фокус
+        let centre = field_rect.left_center() + egui::vec2(24.0, 0.0);
         draw(
             egui::RawInput {
                 screen_rect: Some(screen),
@@ -12039,7 +12015,7 @@ mod tests {
         };
         let lines = quick_page_lines(&data);
         assert_eq!(lines[0], "Крем для рук");
-        assert_eq!(lines[1], "Дата производства: 05.2026");
+        assert_eq!(lines[1], "Дата изг.: 05.2026");
         assert_eq!(lines[2], "Годен до: 05.2027");
         assert_eq!(lines[3], "Партия: B1");
         assert!(!lines[4].contains('\u{1d}'));

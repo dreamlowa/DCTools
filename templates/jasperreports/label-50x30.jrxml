@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Шаблон этикетки Честного знака 50×30 мм для JasperReports / Jaspersoft Studio.
+     Страница 142×85 px (1 мм = 72/25.4 px, 72 dpi), поля 0.
+     DataMatrix: передайте картинку в параметре datamatrix (java.io.InputStream,
+     java.awt.Image или путь к файлу). Поле code — строка кода для подписи;
+     подпись скрывается параметром show_code=false. Пустые поля не печатаются.
+     Шрифт JetBrains Mono; если он не установлен в системе, замените fontName. -->
+<jasperReport xmlns="http://jasperreports.sourceforge.net/jasperreports"
+              xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+              xsi:schemaLocation="http://jasperreports.sourceforge.net/jasperreports http://jasperreports.sourceforge.net/xsd/jasperreport.xsd"
+              name="label_50x30" language="java" pageWidth="142" pageHeight="85" columnWidth="142"
+              leftMargin="0" rightMargin="0" topMargin="0" bottomMargin="0"
+              uuid="97698d1e-085a-5c78-903d-9110a815b46b">
+    <parameter name="datamatrix" class="java.lang.Object"/>
+    <parameter name="show_code" class="java.lang.Boolean">
+        <defaultValueExpression><![CDATA[Boolean.valueOf(true)]]></defaultValueExpression>
+    </parameter>
+    <field name="code" class="java.lang.String"/>
+    <field name="heading" class="java.lang.String"/>
+    <field name="price" class="java.lang.String"/>
+    <field name="production_date" class="java.lang.String"/>
+    <field name="expiry" class="java.lang.String"/>
+    <field name="batch" class="java.lang.String"/>
+    <detail>
+        <band height="85">
+            <image scaleImage="RetainShape" onErrorType="Blank">
+                <reportElement x="48" y="0" width="46" height="46" uuid="fa3a82b6-8ddd-5b3d-8503-1cf285a142d0"/>
+                <imageExpression><![CDATA[$P{datamatrix}]]></imageExpression>
+            </image>
+            <textField isBlankWhenNull="true">
+                <reportElement x="3" y="49" width="136" height="6" uuid="7549b936-b682-59f1-a581-f99c25a1451c">
+                    <printWhenExpression><![CDATA[$F{heading} != null && !$F{heading}.trim().isEmpty()]]></printWhenExpression>
+                </reportElement>
+                <textElement textAlignment="Center" verticalAlignment="Middle">
+                    <font fontName="JetBrains Mono" size="4"/>
+                </textElement>
+                <textFieldExpression><![CDATA[$F{heading}]]></textFieldExpression>
+            </textField>
+            <textField isBlankWhenNull="true">
+                <reportElement x="3" y="55" width="136" height="6" uuid="3fd338f3-9919-5de4-ac08-dbaa9871bc9f">
+                    <printWhenExpression><![CDATA[$F{price} != null && !$F{price}.trim().isEmpty()]]></printWhenExpression>
+                </reportElement>
+                <textElement textAlignment="Center" verticalAlignment="Middle">
+                    <font fontName="JetBrains Mono" size="4"/>
+                </textElement>
+                <textFieldExpression><![CDATA["Цена/EAN: " + $F{price}]]></textFieldExpression>
+            </textField>
+            <textField isBlankWhenNull="true">
+                <reportElement x="3" y="61" width="136" height="6" uuid="85f304a2-a023-5bf6-bc9d-14a615bd7574">
+                    <printWhenExpression><![CDATA[$F{production_date} != null && !$F{production_date}.trim().isEmpty()]]></printWhenExpression>
+                </reportElement>
+                <textElement textAlignment="Center" verticalAlignment="Middle">
+                    <font fontName="JetBrains Mono" size="4"/>
+                </textElement>
+                <textFieldExpression><![CDATA["Дата изг.: " + $F{production_date}]]></textFieldExpression>
+            </textField>
+            <textField isBlankWhenNull="true">
+                <reportElement x="3" y="67" width="136" height="6" uuid="2025aec8-9760-592e-8e22-5ff09f78fa54">
+                    <printWhenExpression><![CDATA[$F{expiry} != null && !$F{expiry}.trim().isEmpty()]]></printWhenExpression>
+                </reportElement>
+                <textElement textAlignment="Center" verticalAlignment="Middle">
+                    <font fontName="JetBrains Mono" size="4"/>
+                </textElement>
+                <textFieldExpression><![CDATA["Годен до: " + $F{expiry}]]></textFieldExpression>
+            </textField>
+            <textField isBlankWhenNull="true">
+                <reportElement x="3" y="73" width="136" height="6" uuid="88860402-4dc0-54b3-91c9-894043dd1fde">
+                    <printWhenExpression><![CDATA[$F{batch} != null && !$F{batch}.trim().isEmpty()]]></printWhenExpression>
+                </reportElement>
+                <textElement textAlignment="Center" verticalAlignment="Middle">
+                    <font fontName="JetBrains Mono" size="4"/>
+                </textElement>
+                <textFieldExpression><![CDATA["Партия: " + $F{batch}]]></textFieldExpression>
+            </textField>
+            <textField textAdjust="ScaleFont" isBlankWhenNull="true">
+                <reportElement x="3" y="79" width="136" height="5" uuid="076006f9-2a1a-54fe-adf7-8618f87a5b9a">
+                    <printWhenExpression><![CDATA[Boolean.TRUE.equals($P{show_code}) && $F{code} != null && !$F{code}.trim().isEmpty()]]></printWhenExpression>
+                </reportElement>
+                <textElement textAlignment="Center" verticalAlignment="Middle">
+                    <font fontName="JetBrains Mono" size="4"/>
+                </textElement>
+                <textFieldExpression><![CDATA[$F{code}.replace(String.valueOf((char) 29), "")]]></textFieldExpression>
+            </textField>
+        </band>
+    </detail>
+</jasperReport>

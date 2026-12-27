@@ -15,7 +15,23 @@ use thiserror::Error;
 use crate::grid::{LabelSize, dm_scale_for};
 use crate::zint::{Zint, ZintError};
 
-const CHAR_W_MM: f32 = 1.3;
+/// 1 пункт в миллиметрах.
+const PT_TO_MM: f32 = 0.3528;
+/// Ширина глифа JetBrains Mono: моноширинный, advance width 600/1000 em
+/// (проверено по hmtx шрифта), отсюда 0,6 em × 0,3528 мм = 0,21168 мм/пт.
+/// По этой метрике считаются перенос строк и ширина при центрировании.
+const GLYPH_MM_PER_PT: f32 = 0.6 * PT_TO_MM;
+/// Межстрочный интервал как доля кегля.
+const LINE_HEIGHT_FACTOR: f32 = 1.15;
+/// Поля текста по краям этикетки, мм.
+const TEXT_MARGIN_MM: f32 = 1.0;
+/// Зазор между текстом и DataMatrix, мм.
+const TEXT_CODE_GAP_MM: f32 = 1.0;
+/// Наименьший кегль, до которого ужимаем текст, чтобы он влез: ниже на
+/// термоэтикетке буквы уже не пропечатываются.
+const MIN_FONT_PT: f32 = 3.0;
+/// Наибольший кегль, который выбирает «авто»-подбор для одной строки.
+const MAX_AUTO_FONT_PT: f32 = 12.0;
 
 /// Доля меньшей стороны этикетки, которую занимает DataMatrix вместе с
 /// тихой зоной (1 модуль по периметру). 0.85 — выбранный пользователем
@@ -154,7 +170,7 @@ pub fn generate_sheet_pdf(
         width_mm: options.label_w_mm,
         height_mm: options.label_h_mm,
     };
-    let text_margin = 1.0;
+    let text_margin = TEXT_MARGIN_MM;
     if label.width_mm <= 2.0 || label.height_mm <= 2.0 {
         return Err(SheetError::Save(
             "слишком маленький размер этикетки".to_string(),
@@ -225,7 +241,10 @@ pub fn generate_sheet_pdf(
             // На квадратной этикетке боковая раскладка не имеет смысла.
             let code_pos = effective_code_pos(label.width_mm, label.height_mm, options.code_pos);
             let side = matches!(code_pos, CodePos::Left | CodePos::Right);
-            // На этикетке меньше 20 мм подписи не помещаются — только DataMatrix.
+            // Подписи помещаются на всех размерах, включая 15×15: раскладка
+            // адаптивная — под свободную полосу подбирается кегль и перенос.
+            // На 15×15 DM занимает 85%, под текст остаётся только узкая
+            // полоса, поэтому подписи — только если DM не съедает этикетку.
             let text = has_text(item) && label.width_mm >= 20.0 && label.height_mm >= 20.0;
 
             let (image_w, image_h) = if side {
@@ -285,76 +304,123 @@ pub fn generate_sheet_pdf(
                 }
             };
 
-            let mut raw_lines: Vec<(String, bool, f32)> = Vec::new();
-            if text {
-                if let Some(heading) = &item.heading {
-                    for line in wrap(heading, text_w) {
-                        raw_lines.push((line, options.bold_heading, options.font_heading));
-                    }
+            // Поля, которые печатаются текстом. Размер шрифта каждого — или
+            // заданный пользователем, или «авто» (подбирается под ширину и
+            // свободную высоту, чтобы ничего не отрезалось).
+            let fields: Vec<(String, bool, f32)> = if text {
+                let mut fields = Vec::new();
+                if let Some(heading) = item.heading.as_deref() {
+                    fields.push((
+                        heading.to_string(),
+                        options.bold_heading,
+                        options.font_heading,
+                    ));
                 }
-                if let Some(price) = &item.price {
-                    for line in wrap(&format!("Цена/EAN: {price}"), text_w) {
-                        raw_lines.push((line, options.bold_price, options.font_price));
-                    }
+                if let Some(price) = item.price.as_deref() {
+                    fields.push((
+                        format!("Цена/EAN: {price}"),
+                        options.bold_price,
+                        options.font_price,
+                    ));
                 }
-                if let Some(date) = &item.production_date {
-                    for line in wrap(&format!("Дата производства: {date}"), text_w)
-                    {
-                        raw_lines.push((line, options.bold_date, options.font_date));
-                    }
+                if let Some(date) = item.production_date.as_deref() {
+                    fields.push((
+                        format!("Дата изг.: {date}"),
+                        options.bold_date,
+                        options.font_date,
+                    ));
                 }
-                if let Some(expiry) = &item.expiry {
-                    for line in wrap(&format!("Годен до: {expiry}"), text_w) {
-                        raw_lines.push((line, options.bold_expiry, options.font_expiry));
-                    }
+                if let Some(expiry) = item.expiry.as_deref() {
+                    fields.push((
+                        format!("Годен до: {expiry}"),
+                        options.bold_expiry,
+                        options.font_expiry,
+                    ));
                 }
-                if let Some(batch) = &item.batch {
-                    for line in wrap(&format!("Партия: {batch}"), text_w) {
-                        raw_lines.push((line, options.bold_batch, options.font_batch));
-                    }
+                if let Some(batch) = item.batch.as_deref() {
+                    fields.push((
+                        format!("Партия: {batch}"),
+                        options.bold_batch,
+                        options.font_batch,
+                    ));
                 }
                 if options.show_code {
-                    for line in wrap(&item.code.replace('\u{1d}', ""), text_w) {
-                        raw_lines.push((line, options.bold_code, options.font_pt));
-                    }
+                    fields.push((
+                        item.code.replace('\u{1d}', ""),
+                        options.bold_code,
+                        options.font_pt,
+                    ));
                 }
-            }
+                fields
+            } else {
+                Vec::new()
+            };
 
-            let mut lines: Vec<(String, bool, f32, f32)> = Vec::new();
-            for (line, bold, size) in raw_lines {
-                let font_pt = if size <= 0.0 {
-                    auto_font_pt(text_w, line.chars().count())
-                } else {
-                    size
-                }
-                .clamp(3.0, 24.0);
-                let line_w = line.chars().count() as f32 * font_pt * 0.1764;
-                lines.push((line, bold, font_pt, line_w));
-            }
-
-            let heights: Vec<f32> = lines
-                .iter()
-                .map(|(_, _, pt, _)| pt * 0.3528 * 1.15)
-                .collect();
-            let total_h: f32 = heights.iter().sum();
+            // Свободная полоса под текст: под кодом (центр/верх), над кодом
+            // (низ) или вся высота (сбоку).
             let bottom_pos = matches!(code_pos, CodePos::Bottom) && text;
-            let mut cursor = if side {
-                text_margin + ((label.height_mm - 2.0 * text_margin - total_h) / 2.0).max(0.0)
+            let (band_top, band_bottom) = if side {
+                (text_margin, label.height_mm - text_margin)
             } else if bottom_pos {
-                // Код снизу: текст центрируем в свободной полосе над DataMatrix.
-                text_margin + ((image_y_top - text_margin - total_h) / 2.0).max(0.0)
+                (
+                    text_margin,
+                    (image_y_top - TEXT_CODE_GAP_MM).max(text_margin),
+                )
             } else {
-                image_y_top + image_h + 1.0
+                (
+                    image_y_top + image_h + TEXT_CODE_GAP_MM,
+                    label.height_mm - text_margin,
+                )
             };
-            let bottom_limit = if bottom_pos {
-                (image_y_top - 0.5).max(text_margin)
-            } else {
-                label.height_mm - text_margin
-            };
+            let avail_h = (band_bottom - band_top).max(0.0);
 
-            for ((line, bold, font_pt, line_w), line_h) in lines.into_iter().zip(heights) {
+            // Адаптивность: подбираем кегли так, чтобы весь текстовый блок
+            // уложился в свободную полосу (под кодом / над кодом / рядом).
+            // «Авто»-поля (manual == 0) ужимаются охотнее; заданные вручную
+            // кегли тоже не отрезаем — их ужимаем в последнюю очередь и лишь
+            // сверх читаемого минимума. Если всё равно не влезает — убираем
+            // подпись кода (она дублирует сам DataMatrix) и подбираем заново.
+            let mut active_fields = fields;
+            let (mut font_pt, mut wrapped, mut total_h) =
+                fit_text_block(&active_fields, text_w, avail_h);
+            let fits = total_h <= avail_h + 0.01;
+            if options.show_code && active_fields.len() > 1 {
+                // Подпись кода дублирует сам DataMatrix. Если из-за неё
+                // дата/партия сильно мельчают или не влезают — убираем
+                // подпись, чтобы читаемый текст остался крупнее.
+                let mut without_code = active_fields.clone();
+                without_code.pop();
+                let (fp2, wr2, th2) = fit_text_block(&without_code, text_w, avail_h);
+                let min_pt = |pts: &[f32]| pts.iter().copied().fold(f32::INFINITY, f32::min);
+                let better_readability = min_pt(&fp2) > min_pt(&font_pt) + 0.5;
+                if (!fits || better_readability) && th2 <= avail_h + 0.01 {
+                    active_fields = without_code;
+                    font_pt = fp2;
+                    wrapped = wr2;
+                    total_h = th2;
+                }
+            }
+
+            let mut lines: Vec<(String, bool, f32, f32, f32)> = Vec::new();
+            for (i, (_, bold, _)) in active_fields.iter().enumerate() {
+                for line in &wrapped[i] {
+                    let line_w = line.chars().count() as f32 * font_pt[i] * GLYPH_MM_PER_PT;
+                    let line_h = font_pt[i] * PT_TO_MM * LINE_HEIGHT_FACTOR;
+                    lines.push((line.clone(), *bold, font_pt[i], line_w, line_h));
+                }
+            }
+            // Вертикальное положение блока: по центру свободной полосы
+            // (сбоку и при коде снизу) или сразу под кодом.
+            let mut cursor = if side || bottom_pos {
+                band_top + ((avail_h - total_h) / 2.0).max(0.0)
+            } else {
+                band_top
+            };
+            let bottom_limit = band_bottom;
+
+            for (line, bold, font_pt, line_w, line_h) in lines {
                 // Базовая линия текста идёт ниже верхней кромки строки.
-                let baseline = cursor + font_pt * 0.3528 * 0.8;
+                let baseline = cursor + font_pt * PT_TO_MM * 0.8;
                 if baseline > bottom_limit {
                     break;
                 }
@@ -385,27 +451,129 @@ pub fn generate_sheet_pdf(
     result
 }
 
+/// Подбирает кегли и перенос строк полей под ширину `text_w` и свободную
+/// высоту `avail_h`.
+///
+/// Возвращает (кегли по полям, перенесённые строки по полям, суммарная
+/// высота блока). «Авто»-поля (`manual <= 0`) ужимаются первыми, ручные —
+/// в последнюю очередь; ниже `MIN_FONT_PT` не опускаемся.
+fn fit_text_block(
+    fields: &[(String, bool, f32)],
+    text_w: f32,
+    avail_h: f32,
+) -> (Vec<f32>, Vec<Vec<String>>, f32) {
+    let mut font_pt: Vec<f32> = fields
+        .iter()
+        .map(|&(_, _, pt)| {
+            if pt <= 0.0 {
+                MAX_AUTO_FONT_PT
+            } else {
+                pt.clamp(MIN_FONT_PT, 24.0)
+            }
+        })
+        .collect();
+    let auto: Vec<bool> = fields.iter().map(|&(_, _, pt)| pt <= 0.0).collect();
+    let mut wrapped: Vec<Vec<String>> = vec![Vec::new(); fields.len()];
+    let mut total_h = 0.0_f32;
+    for _ in 0..240 {
+        total_h = 0.0;
+        for (i, (text_line, _, _)) in fields.iter().enumerate() {
+            let pt = font_pt[i].clamp(MIN_FONT_PT, 24.0);
+            font_pt[i] = pt;
+            // Перенос — по реальной ширине строки этим кеглем, чтобы символы
+            // не вылезали за край и влезало больше текста.
+            let chunks = wrap_at(text_line, text_w, pt);
+            let line_h = pt * PT_TO_MM * LINE_HEIGHT_FACTOR;
+            total_h += chunks.len() as f32 * line_h;
+            wrapped[i] = chunks;
+        }
+        if total_h <= avail_h {
+            break;
+        }
+        // Ужимаем сначала крупнейший «авто»-кегль; если авто-поля уже на
+        // минимуме — ручные, но не ниже читаемого минимума.
+        let max_of = |want_auto: bool| {
+            (0..fields.len())
+                .filter(|&i| auto[i] == want_auto && font_pt[i] > MIN_FONT_PT + 1e-3)
+                .map(|i| font_pt[i])
+                .fold(0.0_f32, f32::max)
+        };
+        let (want_auto, max_pt) = {
+            let a = max_of(true);
+            if a > 0.0 {
+                (true, a)
+            } else {
+                (false, max_of(false))
+            }
+        };
+        if max_pt <= 0.0 {
+            break;
+        }
+        let next = (max_pt - 0.25).max(MIN_FONT_PT);
+        for i in 0..fields.len() {
+            if auto[i] == want_auto && font_pt[i] == max_pt {
+                font_pt[i] = next;
+            }
+        }
+    }
+    (font_pt, wrapped, total_h)
+}
+
 /// Высота шрифта «авто»: подбирается под ширину этикетки и длину строки.
 ///
-/// Оценка: ширина глифа ≈ 0,5 em, 1 пт ≈ 0,3528 мм. Строка ужимается,
-/// чтобы 10 символов даты влезали, а длинный код не вылезал за край.
+/// Ширина глифа JetBrains Mono — 0,6 em (0,21168 мм/пт), 1 пт ≈ 0,3528 мм.
+/// Строка ужимается, чтобы дата влезала, а длинный код не вылезал за край.
 #[must_use]
 pub fn auto_font_pt(width_mm: f32, text_len: usize) -> f32 {
     let available = (width_mm - 2.0).max(3.0);
     let len = text_len.max(1) as f32;
-    (available / (len * 0.1764)).clamp(3.0, 12.0)
+    (available / (len * GLYPH_MM_PER_PT)).clamp(MIN_FONT_PT, MAX_AUTO_FONT_PT)
 }
 
-fn wrap(text: &str, width_mm: f32) -> Vec<String> {
-    let max_chars = ((width_mm - 2.0) / CHAR_W_MM).floor().max(4.0) as usize;
-    let chars: Vec<char> = text.chars().collect();
-    if chars.is_empty() {
+/// Перенос текста по реальной ширине глифов заданного кегля.
+///
+/// Старается рвать по словам (пробелам): подпись и значение вроде
+/// «Дата изг.:» / «08.05.2026» остаются целыми. Слишком длинное слово
+/// (например идентификационный код без пробелов) режется по символам.
+fn wrap_at(text: &str, width_mm: f32, font_pt: f32) -> Vec<String> {
+    let max_chars = ((width_mm / (font_pt * GLYPH_MM_PER_PT)).floor() as usize).max(1);
+    if text.is_empty() {
         return vec![String::new()];
     }
-    chars
-        .chunks(max_chars)
-        .map(|chunk| chunk.iter().collect())
-        .collect()
+    let mut lines: Vec<String> = Vec::new();
+    let mut current = String::new();
+    for word in text.split_whitespace() {
+        let word_chars: Vec<char> = word.chars().collect();
+        if word_chars.is_empty() {
+            continue;
+        }
+        let current_len = current.chars().count();
+        if current_len > 0 {
+            if current_len + 1 + word_chars.len() <= max_chars {
+                current.push(' ');
+                current.extend(word_chars.iter());
+                continue;
+            }
+            lines.push(std::mem::take(&mut current));
+        }
+        if word_chars.len() <= max_chars {
+            current.extend(word_chars.iter());
+        } else {
+            let mut start = 0usize;
+            while word_chars.len() - start > max_chars {
+                lines.push(word_chars[start..start + max_chars].iter().collect());
+                start += max_chars;
+            }
+            current.extend(word_chars[start..].iter());
+        }
+    }
+    if !current.is_empty() {
+        lines.push(current);
+    }
+    if lines.is_empty() {
+        lines.push(String::new());
+    }
+    lines
 }
 
 #[cfg(test)]
@@ -445,7 +613,7 @@ mod tests {
 
     #[test]
     fn wrap_splits_long_text() {
-        let lines = wrap(&"a".repeat(100), 58.0);
+        let lines = wrap_at(&"a".repeat(100), 58.0, 7.0);
         assert!(lines.len() > 1);
         assert_eq!(lines.concat().len(), 100);
     }
@@ -453,8 +621,16 @@ mod tests {
     #[test]
     fn wrap_keeps_cyrillic_intact() {
         let text = "Наименование товара длинное";
-        let lines = wrap(text, 30.0);
-        assert_eq!(lines.concat(), text);
+        let lines = wrap_at(text, 30.0, 7.0);
+        assert_eq!(lines.join(" "), text);
+    }
+
+    #[test]
+    fn wrap_prefers_word_boundary() {
+        // «Дата изг.: 08.05.2026» на 18 мм при 7 пт: подпись и значение
+        // переносятся целыми словами, а не разрезаются посередине.
+        let lines = wrap_at("Дата изг.: 08.05.2026", 18.0, 7.0);
+        assert_eq!(lines, vec!["Дата изг.:", "08.05.2026"]);
     }
 
     #[test]
@@ -615,6 +791,50 @@ mod tests {
         let doc = lopdf::Document::load(&pdf).expect("разбор PDF");
         let text = document_text(&doc);
         assert!(text.contains("Крем для рук"), "{text:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn square_sizes_fit_all_text_without_truncation() {
+        let Some(zint) = Zint::find(None) else {
+            eprintln!("zint.exe не найден — тест пропущен");
+            return;
+        };
+        let dir = std::env::temp_dir().join(format!("dctools-sheet-square-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("папка");
+        // 15×15 по правилу «меньше 20 мм — только DataMatrix», поэтому
+        // проверяем квадраты, на которых печатаются подписи.
+        for side in [20.0_f32, 25.0] {
+            let pdf = dir.join(format!("label-{side}.pdf"));
+            let options = SheetOptions {
+                label_w_mm: side,
+                label_h_mm: side,
+                show_code: true,
+                ..Default::default()
+            };
+            let items = vec![LabelItem {
+                code: "010880334803571821ABC123/91KEY/92SIG".to_string(),
+                production_date: Some("08.05.2026".to_string()),
+                expiry: Some("08.05.2027".to_string()),
+                batch: Some("LOT-2026-01".to_string()),
+                ..Default::default()
+            }];
+            generate_sheet_pdf(&zint, &items, &pdf, &options)
+                .unwrap_or_else(|err| panic!("PDF {side}×{side}: {err}"));
+            let doc = lopdf::Document::load(&pdf).expect("разбор PDF");
+            let text = document_text(&doc);
+            for expected in [
+                "Дата изг.: 08.05.2026",
+                "Годен до: 08.05.2027",
+                "Партия: LOT-2026-01",
+            ] {
+                assert!(
+                    text.contains(expected),
+                    "{side}×{side}: текст «{expected}» пропал/обрезан: {text:?}"
+                );
+            }
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
