@@ -1306,3 +1306,13 @@ eye, 4 строки этикетки — на месте. `cargo fmt`, `cargo cl
   финальными проверками коммитить и пушить в `origin` без отдельного
   напоминания (если пользователь явно не запретил). Текущие изменения
   закоммичены и запушены.
+- **Релиз Rust 3.0.4.** Версия поднята в `rust/Cargo.toml` и
+  `installer-rust.iss`, обновлён `update-rust.json` (`3.0.4`, ссылка на
+  `v3.0.4-rust`). `cargo fmt --check`, `clippy -D warnings` и
+  `cargo test --workspace` — зелёные (`dctools-ui` 69). Собран установщик
+  `output\dctools-rust_setup.exe` (36 899 502 байт, SHA-256
+  `f38d4869bb2eb3117734e3845f8684cc277f9d980787d329497acf2439d43413`).
+  Коммит `a55f617`, тег `v3.0.4-rust`; GitHub Release
+  https://github.com/dreamlowa/DCTools/releases/tag/v3.0.4-rust
+  опубликован, ассет совпадает с локальным установщиком, живой
+  `update-rust.json` в ветке указывает на 3.0.4.
