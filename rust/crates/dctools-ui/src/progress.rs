@@ -990,6 +990,7 @@ pub struct OperationError {
 pub enum ProgressUnit {
     #[default]
     Files,
+    #[allow(dead_code)]
     Bytes,
 }
 
@@ -1129,6 +1130,7 @@ impl ProgressModal {
         self.sync_file_entry(&current);
     }
 
+    #[allow(dead_code)]
     pub fn update_bytes(&mut self, received: u64, total: u64) {
         self.bytes_done = received;
         if total > 0 {
@@ -1467,60 +1469,50 @@ impl ProgressModal {
                         },
                     );
                 });
-                let details_label = format!(
-                    "{} Подробности операции",
-                    if self.details_open { "▾" } else { "▸" }
-                );
-                let details_resp = ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(details_label)
-                            .size(10.0)
-                            .color(mcol(0xa8b3c7)),
-                    )
-                    .sense(egui::Sense::click()),
-                );
-                if details_resp.clicked() {
-                    self.details_open = !self.details_open;
-                }
-                if self.details_open {
-                    egui::Grid::new("progress_details_grid_v3")
-                        .num_columns(2)
-                        .spacing([10.0, 3.0])
-                        .show(ui, |ui| {
-                            let mut row = |name: &str, value: String| {
-                                ui.label(
-                                    egui::RichText::new(name)
-                                        .size(10.0)
-                                        .color(mcol(0x6f7b91)),
+                let operation = self.operation.clone();
+                let current_file = if self.current_file.is_empty() {
+                    "—".to_string()
+                } else {
+                    self.current_file.clone()
+                };
+                let total_bytes = self.bytes_total;
+                crate::modal_ui::collapsible_details(
+                    ui,
+                    &mut self.details_open,
+                    "Подробности операции",
+                    |ui| {
+                        egui::Grid::new("progress_details_grid_v3")
+                            .num_columns(2)
+                            .spacing([10.0, 3.0])
+                            .show(ui, |ui| {
+                                let mut row = |name: &str, value: String| {
+                                    ui.label(
+                                        egui::RichText::new(name)
+                                            .size(10.0)
+                                            .color(mcol(0x6f7b91)),
+                                    );
+                                    ui.label(
+                                        egui::RichText::new(value)
+                                            .size(10.0)
+                                            .color(mcol(0xeef2f9)),
+                                    );
+                                    ui.end_row();
+                                };
+                                row("Операция", operation);
+                                row("Прошло", format_duration(elapsed));
+                                row(
+                                    "Осталось",
+                                    remaining.map_or_else(|| "—".to_string(), format_duration),
                                 );
-                                ui.label(
-                                    egui::RichText::new(value)
-                                        .size(10.0)
-                                        .color(mcol(0xeef2f9)),
+                                row(
+                                    "Скорость",
+                                    speed.map_or_else(|| "—".to_string(), format_speed),
                                 );
-                                ui.end_row();
-                            };
-                            row("Операция", self.operation.clone());
-                            row("Прошло", format_duration(elapsed));
-                            row(
-                                "Осталось",
-                                remaining.map_or_else(|| "—".to_string(), format_duration),
-                            );
-                            row(
-                                "Скорость",
-                                speed.map_or_else(|| "—".to_string(), format_speed),
-                            );
-                            row(
-                                "Текущий файл",
-                                if self.current_file.is_empty() {
-                                    "—".to_string()
-                                } else {
-                                    self.current_file.clone()
-                                },
-                            );
-                            row("Всего", format_bytes(self.bytes_total));
-                        });
-                }
+                                row("Текущий файл", current_file);
+                                row("Всего", format_bytes(total_bytes));
+                            });
+                    },
+                );
                 ui.horizontal(|ui| {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if filter_chip(
@@ -1726,62 +1718,13 @@ enum ModalButtonKind {
 }
 
 fn draw_result_banner(ui: &mut egui::Ui, kind: ModalResultKind, title: &str, subtitle: &str) {
-    let (bg, border, accent, glyph) = match kind {
-        ModalResultKind::Error => (
-            egui::Color32::from_rgba_unmultiplied(0xe1, 0x1d, 0x48, 30),
-            egui::Color32::from_rgba_unmultiplied(0xe1, 0x1d, 0x48, 102),
-            mcol(0xe11d48),
-            "triangle-alert",
-        ),
-        ModalResultKind::Warning => (
-            egui::Color32::from_rgba_unmultiplied(0xf5, 0x9e, 0x0b, 24),
-            egui::Color32::from_rgba_unmultiplied(0xf5, 0x9e, 0x0b, 97),
-            mcol(0xf59e0b),
-            "triangle-alert",
-        ),
-        ModalResultKind::Success => (
-            egui::Color32::from_rgba_unmultiplied(0x22, 0xc5, 0x5e, 30),
-            egui::Color32::from_rgba_unmultiplied(0x22, 0xc5, 0x5e, 90),
-            mcol(0x22c55e),
-            "check",
-        ),
-        ModalResultKind::Active => (
-            mcol(0x181d27),
-            mcol(0x262d3b),
-            mcol(0x8b5cf6),
-            "circle-question-mark",
-        ),
+    let (banner_kind, icon) = match kind {
+        ModalResultKind::Error => (crate::modal_ui::BannerKind::Error, "triangle-alert"),
+        ModalResultKind::Warning => (crate::modal_ui::BannerKind::Warning, "triangle-alert"),
+        ModalResultKind::Success => (crate::modal_ui::BannerKind::Success, "check"),
+        ModalResultKind::Active => (crate::modal_ui::BannerKind::Info, "circle-question-mark"),
     };
-    egui::Frame::new()
-        .fill(bg)
-        .stroke(egui::Stroke::new(1.0_f32, border))
-        .corner_radius(egui::CornerRadius::same(7))
-        .inner_margin(egui::Margin::symmetric(12, 10))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                let (rect, _) =
-                    ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::hover());
-                ui.painter()
-                    .rect_filled(rect, egui::CornerRadius::same(6), accent);
-                if let Some(icon) = crate::theme::icon(glyph, egui::Color32::WHITE, 13.0) {
-                    ui.put(rect, icon);
-                }
-                ui.vertical(|ui| {
-                    ui.label(
-                        egui::RichText::new(title)
-                            .size(12.5)
-                            .strong()
-                            .color(mcol(0xeef2f9)),
-                    );
-                    ui.label(
-                        egui::RichText::new(subtitle)
-                            .size(10.5)
-                            .color(mcol(0xa8b3c7)),
-                    );
-                });
-            });
-        });
+    crate::modal_ui::result_banner(ui, banner_kind, icon, title, subtitle);
 }
 
 fn draw_modal_progress(ui: &mut egui::Ui, progress: f32, kind: ModalResultKind) {

@@ -4,6 +4,7 @@
 
 mod app;
 mod metrics;
+mod modal_ui;
 mod paths;
 mod progress;
 mod settings;

@@ -1259,3 +1259,21 @@ eye, 4 строки этикетки — на месте. `cargo fmt`, `cargo cl
   пересобран установщик `output\dctools-rust_setup.exe` с `dctools-jasper.jar`
   и шаблонами `jasperreports`; манифест `update-rust.json` указывает на
   релиз `v3.0.2-rust`. Для работы Jasper на ПК пользователя нужна Java 17+.
+
+- **Редизайн модалки «Обновление DC Tools» (по HTML-эталону из MAX).**
+  Добавлен `modal_ui.rs`: `show_modal_auto` (ширина min(552, 92% окна),
+  высота по контенту до 90%), `result_banner`, `FileCard`,
+  `collapsible_details`, `ModalFooter` с действиями справа, `warning_strip`,
+  `progress_track`. Модалка обновления получила состояния success/error/loading:
+  баннеры, карточку файла с копированием пути, сворачиваемое «Что нового»,
+  прогресс с отменой, предупреждение о закрытии приложения и корректную
+  иерархию кнопок (primary — «Запустить установщик»/«Повторить»).
+  Имя установщика — `DC-Tools-<version>-setup.exe` без суффиксов `(1)`;
+  `ProgressModal` использует общие `ResultBanner` и `CollapsibleDetails`.
+  `cargo fmt`, `clippy -D warnings` — чисто, тесты `dctools-ui` — 68/68.
+  Ограничения: нет проверки подписи (чип скрыт), нет отдельного
+  автозапуска после закрытия (чекбокс скрыт), blur фона не реализован в egui.
+- **3.0.3: сборка установщика.** Версия поднята до 3.0.3, манифест
+  `update-rust.json` обновлён на `v3.0.3-rust`, собран установщик
+  `output\dctools-rust_setup.exe` (36 790 419 байт) с `dctools-jasper.jar`
+  и шаблонами `jasperreports`; хеш JAR совпадает с `jasper\target`.

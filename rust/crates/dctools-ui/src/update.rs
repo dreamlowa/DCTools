@@ -117,11 +117,12 @@ pub(crate) fn start_download(
     url: String,
     install: bool,
     binary: bool,
+    version: String,
     control: OperationControl,
 ) -> Receiver<Message> {
     let (sender, receiver) = channel();
     std::thread::spawn(move || {
-        let target = download_target(&url, install, binary);
+        let target = download_target(&url, install, binary, &version);
         let progress_sender = sender.clone();
         let result = dctools_update::download_update_with_control(
             &url,
@@ -294,17 +295,45 @@ fn fetch_manifest() -> Result<CheckResult, String> {
     })
 }
 
-fn download_target(url: &str, install: bool, binary: bool) -> PathBuf {
-    let name = file_name(url);
+fn download_target(url: &str, install: bool, binary: bool, version: &str) -> PathBuf {
     if install {
         let folder = if binary {
             "dctools-rust-binary-update"
         } else {
             "dctools-rust-update"
         };
+        let name = if binary {
+            file_name(url)
+        } else {
+            installer_file_name(version)
+        };
         std::env::temp_dir().join(folder).join(name)
+    } else if binary {
+        crate::paths::unique_path(&crate::paths::downloads_dir().join(file_name(url)))
     } else {
-        crate::paths::unique_path(&crate::paths::downloads_dir().join(name))
+        // Имя установщика с версией: без «(1)», «(2)» и т.п. Существующий
+        // файл перезаписывается текущим загрузчиком (File::create).
+        crate::paths::downloads_dir().join(installer_file_name(version))
+    }
+}
+
+/// Имя установщика релиза: `DC-Tools-<version>-setup.exe`.
+pub(crate) fn installer_file_name(version: &str) -> String {
+    let cleaned: String = version
+        .trim()
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '_') {
+                ch
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if cleaned.is_empty() {
+        DEFAULT_INSTALLER.to_string()
+    } else {
+        format!("DC-Tools-{cleaned}-setup.exe")
     }
 }
 
@@ -487,5 +516,16 @@ mod tests {
         );
         assert_eq!(file_name("https://example.com/download"), DEFAULT_INSTALLER);
         assert_eq!(file_name("https://example.com/a:b.exe"), "a_b.exe");
+    }
+
+    #[test]
+    fn installer_name_contains_version_without_counter() {
+        assert_eq!(installer_file_name("3.1.0"), "DC-Tools-3.1.0-setup.exe");
+        assert_eq!(installer_file_name(" 3.1.0 "), "DC-Tools-3.1.0-setup.exe");
+        assert_eq!(
+            installer_file_name("3.1.0/test"),
+            "DC-Tools-3.1.0_test-setup.exe"
+        );
+        assert_eq!(installer_file_name(""), DEFAULT_INSTALLER);
     }
 }
