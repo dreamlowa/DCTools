@@ -1252,3 +1252,10 @@ eye, 4 строки этикетки — на месте. `cargo fmt`, `cargo cl
   `%LOCALAPPDATA%\DCTools\bin`); версия поднята до 3.0.1, собран установщик
   `output\dctools-rust_setup.exe`, манифест `update-rust.json` указывает на
   релиз `v3.0.1-rust`. Проверки: fmt/clippy, тесты dctools-ui — 65/65.
+
+- **3.0.2: Jasper-движок в установщике.** По запросу установлены JDK 21
+  (Temurin) и Maven 3.9.16, собран `jasper\target\dctools-jasper.jar`
+  (JasperReports 6.20, JetBrains Mono, 23 МБ), версия поднята до 3.0.2,
+  пересобран установщик `output\dctools-rust_setup.exe` с `dctools-jasper.jar`
+  и шаблонами `jasperreports`; манифест `update-rust.json` указывает на
+  релиз `v3.0.2-rust`. Для работы Jasper на ПК пользователя нужна Java 17+.
