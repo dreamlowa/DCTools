@@ -42,6 +42,8 @@ use crate::settings::{AppPrefs, Settings, settings_path, shared_config_path};
 use crate::theme::{self, Skin};
 
 const SIZES: &[&str] = JASPER_SIZES;
+/// Индекс категории «Автоматизация» в списке настроек (в конце списка).
+const SETTINGS_TAB_AUTOMATION: usize = 9;
 /// Размеры одиночной этикетки по макету 3.0.0: 20 × 20 по умолчанию.
 const SINGLE_SIZES: &[&str] = &["20 × 20", "15 × 15", "20 × 15", "30 × 20"];
 const FONT_SIZE_FIELD_WIDTH: f32 = 116.0;
@@ -386,6 +388,9 @@ struct PdfState {
 /// Фоновый автомониторинг папки: новые PDF → CSV.
 #[derive(Default)]
 struct WatchState {
+    /// Папка, выбранная в настройках для следующего запуска.
+    selected_folder: Option<PathBuf>,
+    /// Папка, которую мониторит запущенный поток.
     folder: Option<PathBuf>,
     stop: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     handle: Option<std::thread::JoinHandle<()>>,
@@ -639,6 +644,7 @@ pub struct DctoolsApp {
     recent_files: Vec<String>,
     skipped_update: Option<String>,
     show_source_files: bool,
+    show_recent_confirm: bool,
     show_code_journal: bool,
     code_journal: Option<CodeJournal>,
     /// Кэш предпросмотра 1:1: ключ входных данных и отрисованная страница
@@ -733,6 +739,7 @@ impl DctoolsApp {
             recent_files: saved.recent_files,
             skipped_update: saved.skipped_update,
             show_source_files: false,
+            show_recent_confirm: false,
             show_code_journal: false,
             code_journal: None,
             preview_pdf_cache: HashMap::new(),
@@ -813,6 +820,41 @@ impl DctoolsApp {
         self.recent_files.clear();
         let _ = self.current_settings().save(&settings_path());
         self.set_status("Список недавних файлов очищен", false);
+    }
+
+    fn recent_clear_confirm_window(&mut self, ctx: &egui::Context, palette: &theme::Palette) {
+        let mut open = self.show_recent_confirm;
+        let mut clear = false;
+        let mut cancel = false;
+        crate::progress::show_modal(
+            ctx,
+            "modal_recent_clear",
+            "Очистить список недавних",
+            Some(&mut open),
+            |ui| {
+                ui.label(value_text("Очистить список недавних файлов?"));
+                ui.add_space(4.0);
+                ui.label(hint_text(
+                    "Файлы на диске не удаляются — будет удалена только история открытий.",
+                    palette,
+                ));
+                modal_footer(ui, palette, |ui| {
+                    if style_button(ui, palette, "Очистить", ButtonKind::Primary) {
+                        clear = true;
+                    }
+                    if style_button(ui, palette, "Отмена", ButtonKind::Ghost) {
+                        cancel = true;
+                    }
+                });
+            },
+        );
+        if clear || cancel {
+            open = false;
+        }
+        if clear {
+            self.clear_recent_files();
+        }
+        self.show_recent_confirm = open;
     }
 
     /// Экспорт настроек в JSON-файл (как «Экспорт настроек…» в Python-версии).
@@ -2952,9 +2994,25 @@ impl DctoolsApp {
         let Some(folder) = rfd::FileDialog::new().pick_folder() else {
             return;
         };
+        self.start_watch_folder(folder);
+    }
+
+    /// Запуск мониторинга для уже выбранной папки (та же логика start_watch_dialog).
+    fn start_watch_folder(&mut self, folder: PathBuf) {
+        if let Some(handle) = &self.watch.handle
+            && !handle.is_finished()
+        {
+            self.set_status("Автомониторинг уже запущен — сначала остановите его", true);
+            return;
+        }
+        self.watch.handle = None;
+        self.watch.receiver = None;
+        self.watch.stop = None;
+
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let (sender, receiver) = std::sync::mpsc::channel::<String>();
         let handle = spawn_folder_watcher(folder.clone(), stop.clone(), sender);
+        self.watch.selected_folder = Some(folder.clone());
         self.watch.folder = Some(folder.clone());
         self.watch.stop = Some(stop);
         self.watch.handle = Some(handle);
@@ -3137,6 +3195,7 @@ impl eframe::App for DctoolsApp {
             egui::Margin::symmetric(6, 8)
         };
         let expanded = self.sidebar_expanded;
+        let mut merge_csv_clicked = false;
         egui::SidePanel::left("nav")
             .resizable(false)
             .exact_width(sidebar_width)
@@ -3213,6 +3272,9 @@ impl eframe::App for DctoolsApp {
                         self.show_settings = false;
                     }
                 }
+                if nav_item(ui, &palette, "list", "Слияние CSV", false, expanded).0 {
+                    merge_csv_clicked = true;
+                }
                 ui.add_space((ui.available_height() - 68.0).max(0.0));
                 let skin_label = format!("Сменить скин: {}", self.skin.title());
                 if nav_item(ui, &palette, self.skin.icon(), &skin_label, false, expanded).0 {
@@ -3234,6 +3296,9 @@ impl eframe::App for DctoolsApp {
                     self.show_settings = !self.show_settings;
                 }
             });
+        if merge_csv_clicked {
+            self.merge_csv_dialog();
+        }
 
         egui::TopBottomPanel::bottom("status")
             .exact_height(metrics::STATUS_BAR_HEIGHT)
@@ -3411,6 +3476,9 @@ impl eframe::App for DctoolsApp {
 
         if self.show_source_files {
             self.source_files_window(ctx, &palette);
+        }
+        if self.show_recent_confirm {
+            self.recent_clear_confirm_window(ctx, &palette);
         }
 
         if self.show_about {
@@ -5622,6 +5690,7 @@ impl DctoolsApp {
             || self.show_print_report
             || self.show_scanner_diag
             || self.show_source_files
+            || self.show_recent_confirm
             || self.progress.is_some()
     }
 
@@ -6279,6 +6348,7 @@ impl DctoolsApp {
             ("Журнал", "scroll-text"),
             ("Обновления", "download"),
             ("О программе", "circle-question-mark"),
+            ("Автоматизация", "settings-2"),
         ];
         let mut changed = false;
         ui.horizontal_top(|ui| {
@@ -6298,8 +6368,11 @@ impl DctoolsApp {
             ui.add_space(8.0);
             ui.vertical(|ui| {
                 ui.set_min_width(ui.available_width());
+                let footer_h = if self.settings_tab == 0 { 32.0 } else { 0.0 };
+                let scroll_h = (ui.available_height() - footer_h).max(120.0);
                 egui::ScrollArea::vertical()
                     .id_salt("settings_scroll")
+                    .max_height(scroll_h)
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 6.0;
@@ -6313,11 +6386,17 @@ impl DctoolsApp {
                             5 => self.settings_paths_ui(ui, p),
                             6 => self.settings_log_ui(ui, p),
                             7 => self.settings_updates_ui(ui, p),
-                            _ => self.settings_about_ui(ui, p, &ctx),
+                            8 => self.settings_about_ui(ui, p, &ctx),
+                            _ => self.settings_automation_ui(ui, p),
                         };
-                        ui.add_space(4.0);
-                        ui.label(hint_text("Изменения применяются сразу", p));
+                        if self.settings_tab != 0 {
+                            ui.add_space(4.0);
+                            ui.label(hint_text("Изменения применяются сразу", p));
+                        }
                     });
+                if self.settings_tab == 0 {
+                    changed |= self.settings_general_footer(ui, &palette, &ctx);
+                }
             });
         });
         if changed {
@@ -6333,7 +6412,8 @@ impl DctoolsApp {
         ctx: &egui::Context,
     ) -> bool {
         let mut changed = false;
-        settings_card(
+        ui.spacing_mut().item_spacing.y = 4.0;
+        settings_card_tight(
             ui,
             palette,
             "Интерфейс",
@@ -6418,7 +6498,7 @@ impl DctoolsApp {
                 );
             },
         );
-        settings_card(ui, palette, "Поведение", None, |ui| {
+        settings_card_tight(ui, palette, "Поведение", None, |ui| {
             settings_row(
                 ui,
                 palette,
@@ -6456,141 +6536,146 @@ impl DctoolsApp {
                 },
             );
         });
-        settings_card(ui, palette, "Файл", None, |ui| {
-            settings_row(
-                ui,
-                palette,
-                "Открыть CSV с кодами",
-                Some("Загрузить файл кодов маркировки"),
-                |ui| {
-                    if style_button(ui, palette, "Открыть", ButtonKind::Secondary)
-                        && let Some(path) = rfd::FileDialog::new()
-                            .add_filter("CSV", &["csv", "txt"])
-                            .pick_file()
-                    {
-                        self.add_recent_file(&path);
-                        self.labels.csv = Some(path);
-                        self.tab = Tab::Labels;
-                        self.show_settings = false;
-                    }
-                },
-            );
-            settings_row(
-                ui,
-                palette,
-                "Открыть папку с результатами",
-                Some("Проводник с готовыми PDF"),
-                |ui| {
-                    if style_button(ui, palette, "Открыть", ButtonKind::Secondary) {
-                        self.open_output_dir();
-                    }
-                },
-            );
-            let recents: Vec<String> = self
-                .recent_files
-                .iter()
-                .filter(|p| std::path::Path::new(p).exists())
-                .take(5)
-                .cloned()
-                .collect();
-            if recents.is_empty() {
-                settings_row(
-                    ui,
-                    palette,
-                    "Недавние файлы",
-                    Some("Список пуст"),
-                    |ui| {
-                        ui.label(egui::RichText::new("—").size(11.0).color(palette.muted));
-                    },
-                );
-            } else {
-                for path in recents {
-                    let name = std::path::Path::new(&path)
-                        .file_name()
-                        .map(|n| n.to_string_lossy().to_string())
-                        .unwrap_or_else(|| path.clone());
-                    settings_row(ui, palette, "Недавний файл", Some(&name), |ui| {
-                        if style_button(ui, palette, "Открыть", ButtonKind::Secondary) {
-                            self.open_recent_file(&path);
-                            self.show_settings = false;
-                        }
-                    });
-                }
-                settings_row(
-                    ui,
-                    palette,
-                    "Очистить список недавних",
-                    Some("Убрать историю открытий"),
-                    |ui| {
-                        if style_button(ui, palette, "Очистить", ButtonKind::Secondary) {
-                            self.clear_recent_files();
-                        }
-                    },
-                );
-            }
-            settings_row(
-                ui,
-                palette,
-                "Выход",
-                Some("Закрыть приложение"),
-                |ui| {
-                    if style_button(ui, palette, "Выйти", ButtonKind::Secondary) {
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                    }
-                },
-            );
-        });
-        settings_card(ui, palette, "Инструменты", None, |ui| {
-            settings_row(
-                ui,
-                palette,
-                "Слияние CSV (дедупликация)",
-                Some("Объединить несколько CSV без повторов"),
-                |ui| {
-                    if style_button(ui, palette, "Открыть", ButtonKind::Secondary) {
-                        self.merge_csv_dialog();
-                    }
-                },
-            );
-            settings_row(
-                ui,
-                palette,
-                "Отчёт о печати за день",
-                Some("Сводка по журналу печати"),
-                |ui| {
-                    if style_button(ui, palette, "Открыть", ButtonKind::Secondary) {
-                        self.open_print_report();
-                    }
-                },
-            );
-            settings_row(
-                ui,
-                palette,
-                "Excel-дашборд по партии",
-                Some("Сводка по GTIN и кодам"),
-                |ui| {
-                    if style_button(ui, palette, "Открыть", ButtonKind::Secondary) {
-                        self.dashboard_dialog();
-                    }
-                },
-            );
-            settings_row(
-                ui,
-                palette,
-                "Автомониторинг папки",
-                Some("Новые PDF → CSV автоматически"),
-                |ui| {
-                    if style_button(ui, palette, "Запустить", ButtonKind::Secondary) {
-                        self.start_watch_dialog();
-                    }
-                    ui.add_space(2.0);
-                    if style_button(ui, palette, "Стоп", ButtonKind::Secondary) {
-                        self.stop_watch();
-                    }
-                },
-            );
-        });
+        changed
+    }
 
+    fn settings_general_footer(
+        &mut self,
+        ui: &mut egui::Ui,
+        palette: &theme::Palette,
+        ctx: &egui::Context,
+    ) -> bool {
+        let mut changed = false;
+        let (line, _) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
+        ui.painter().rect_filled(line, 0, palette.border);
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.label(hint_text("Изменения применяются сразу", palette));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                if style_button(ui, palette, "Сбросить до умолчаний", ButtonKind::Ghost)
+                {
+                    self.reset_all_settings(ctx);
+                    changed = false;
+                }
+                if style_button(ui, palette, "Автомониторинг → Настроить", ButtonKind::Ghost)
+                {
+                    self.settings_tab = SETTINGS_TAB_AUTOMATION;
+                }
+            });
+        });
+        changed
+    }
+
+    fn settings_automation_ui(&mut self, ui: &mut egui::Ui, palette: &theme::Palette) -> bool {
+        let running = self
+            .watch
+            .handle
+            .as_ref()
+            .is_some_and(|handle| !handle.is_finished());
+        let has_folder = self.watch.selected_folder.is_some() || self.watch.folder.is_some();
+        let folder_text = self
+            .watch
+            .selected_folder
+            .as_ref()
+            .or(self.watch.folder.as_ref())
+            .map(|path| path.display().to_string())
+            .unwrap_or_else(|| "Папка не выбрана".to_string());
+        let status_text = if running {
+            "Работает"
+        } else {
+            "Остановлен"
+        };
+        let mut changed = false;
+        settings_card_right(
+            ui,
+            palette,
+            "Автомониторинг папки",
+            4,
+            |ui| scanner_status_pill(ui, palette, running, status_text),
+            |ui| {
+                settings_row(
+                    ui,
+                    palette,
+                    "Папка наблюдения",
+                    Some("Новые PDF → автоматически PDF → CSV"),
+                    |ui| {
+                        if !running
+                            && style_button(ui, palette, "Выбрать…", ButtonKind::Secondary)
+                            && let Some(path) = rfd::FileDialog::new().pick_folder()
+                        {
+                            self.watch.selected_folder = Some(path);
+                            changed = true;
+                        }
+                        if has_folder || running {
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(&folder_text)
+                                        .size(10.5)
+                                        .color(palette.text),
+                                )
+                                .truncate(),
+                            )
+                            .on_hover_text(&folder_text);
+                        } else {
+                            ui.label(
+                                egui::RichText::new("не выбрана")
+                                    .size(10.5)
+                                    .color(palette.muted),
+                            );
+                        }
+                    },
+                );
+                settings_row(
+                    ui,
+                    palette,
+                    "Запуск",
+                    Some("Один переключатель вместо двух кнопок «Стоп/Запустить»"),
+                    |ui| {
+                        if running {
+                            if style_button(ui, palette, "Остановить", ButtonKind::Secondary)
+                            {
+                                self.stop_watch();
+                                changed = true;
+                            }
+                        } else if style_button(ui, palette, "Запустить", ButtonKind::Secondary)
+                        {
+                            if let Some(folder) = self
+                                .watch
+                                .selected_folder
+                                .clone()
+                                .or_else(|| self.watch.folder.clone())
+                            {
+                                self.start_watch_folder(folder);
+                            } else {
+                                self.start_watch_dialog();
+                            }
+                            changed = true;
+                        }
+                    },
+                );
+                settings_row(
+                    ui,
+                    palette,
+                    "Состояние",
+                    Some("События мониторинга отображаются в «Журнале»"),
+                    |ui| {
+                        ui.label(
+                            egui::RichText::new(status_text)
+                                .size(10.5)
+                                .color(palette.text),
+                        );
+                    },
+                );
+            },
+        );
+        ui.add_space(4.0);
+        ui.label(hint_text(
+            "Мониторинг использует существующую обработку новых PDF → CSV; статистика обработанных файлов не ведётся.",
+            palette,
+        ));
         changed
     }
 
@@ -7407,26 +7492,94 @@ impl DctoolsApp {
                     "Источник",
                     Some("CSV · PDF · изображения"),
                     |ui| {
+                        let mut recent_anchor: Option<egui::Rect> = None;
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 4.0;
                             let field_w = (ui.available_width()
-                                - 3.0 * 25.0
-                                - 3.0 * 4.0
+                                - 4.0 * 25.0
+                                - 4.0 * 4.0
                                 - 20.0)
                                 .max(100.0);
-                            if self.source_field_ui(ui, palette, field_w) {
+                            let (field_clicked, field_rect) =
+                                self.source_field_ui(ui, palette, field_w);
+                            if field_clicked {
                                 self.show_source_files = true;
+                                ui.memory_mut(|memory| memory.close_popup());
                             }
+                            let recent = compact_icon_button_response(
+                                ui,
+                                palette,
+                                "clock",
+                                "Недавние файлы",
+                            );
+                            if recent.clicked() {
+                                ui.memory_mut(|memory| {
+                                    memory.toggle_popup(egui::Id::new("labels_recent_popup"));
+                                });
+                            }
+                            recent_anchor = Some(field_rect.union(recent.rect));
                             if compact_icon_button(ui, palette, "file-text", "Выбрать файлы") {
                                 *pick_source = 1;
+                                ui.memory_mut(|memory| memory.close_popup());
                             }
                             if compact_icon_button(ui, palette, "folder", "Выбрать папку") {
                                 *pick_source = 2;
+                                ui.memory_mut(|memory| memory.close_popup());
                             }
                             if compact_icon_button(ui, palette, "trash", "Очистить") {
                                 *clear_source = true;
+                                ui.memory_mut(|memory| memory.close_popup());
                             }
                         });
+                        if let Some(anchor) = recent_anchor {
+                            let popup_id = egui::Id::new("labels_recent_popup");
+                            let mut picked: Option<String> = None;
+                            let mut clear_requested = false;
+                            if ui.memory(|memory| memory.is_popup_open(popup_id)) {
+                                let screen = ui.ctx().screen_rect();
+                                let width = 360.0_f32.min(screen.width() - 24.0).max(200.0);
+                                let pos = egui::pos2(
+                                    anchor.left().min(screen.right() - width - 12.0).max(12.0),
+                                    anchor.bottom() + 4.0,
+                                );
+                                let area = egui::Area::new(popup_id)
+                                    .kind(egui::UiKind::Popup)
+                                    .order(egui::Order::Foreground)
+                                    .fixed_pos(pos)
+                                    .show(ui.ctx(), |ui| {
+                                        egui::Frame::popup(ui.style())
+                                            .inner_margin(egui::Margin::same(8))
+                                            .show(ui, |ui| {
+                                                ui.set_min_width(width);
+                                                ui.set_max_width(width);
+                                                recent_popup_contents(
+                                                    ui,
+                                                    palette,
+                                                    &self.recent_files,
+                                                    &mut picked,
+                                                    &mut clear_requested,
+                                                );
+                                            });
+                                    });
+                                if picked.is_some() || clear_requested {
+                                    ui.memory_mut(|memory| memory.close_popup());
+                                } else if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
+                                    ui.memory_mut(|memory| memory.close_popup());
+                                } else if ui.input(|input| input.pointer.any_click())
+                                    && let Some(pointer) =
+                                        ui.input(|input| input.pointer.interact_pos())
+                                    && !anchor.contains(pointer)
+                                    && !area.response.rect.contains(pointer)
+                                {
+                                    ui.memory_mut(|memory| memory.close_popup());
+                                }
+                            }
+                            if let Some(path) = picked {
+                                self.open_recent_file(&path);
+                            } else if clear_requested {
+                                self.show_recent_confirm = true;
+                            }
+                        }
                         ui.add_space(1.0);
                         if effective_count == 0 {
                             ui.horizontal(|ui| {
@@ -9123,6 +9276,34 @@ impl DctoolsApp {
             ));
         });
         ui.add_space(6.0);
+        ui.columns(2, |cols| {
+            let w = cols[0].available_width();
+            if compact_action_button(
+                &mut cols[0],
+                &palette,
+                "Отчёт о печати за день",
+                w,
+                true,
+                Some("chart-column"),
+            )
+            .clicked()
+            {
+                self.open_print_report();
+            }
+            if compact_action_button(
+                &mut cols[1],
+                &palette,
+                "Excel-дашборд по партии",
+                w,
+                false,
+                Some("file-spreadsheet"),
+            )
+            .clicked()
+            {
+                self.dashboard_dialog();
+            }
+        });
+        ui.add_space(6.0);
         if self.journal.is_empty() {
             ui.label(hint_text(
                 "Пока нет записей — операции будут появляться здесь.",
@@ -9219,6 +9400,19 @@ impl DctoolsApp {
         .clicked()
         {
             self.convert_file();
+        }
+        ui.add_space(6.0);
+        if style_button_with_icon(
+            ui,
+            &palette,
+            "Слияние CSV (дедупликация)",
+            ButtonKind::Secondary,
+            Some("files"),
+            true,
+        )
+        .clicked()
+        {
+            self.merge_csv_dialog();
         }
     }
 }
@@ -10031,7 +10225,12 @@ fn icon_button_sized(
 /// Поле «Источник»: кликабельный фрейм с путями. Клик открывает просмотр
 /// файлов (модалка источника). Кнопка «Выбрать…» закреплена сверху отдельно.
 impl DctoolsApp {
-    fn source_field_ui(&mut self, ui: &mut egui::Ui, palette: &theme::Palette, width: f32) -> bool {
+    fn source_field_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        palette: &theme::Palette,
+        width: f32,
+    ) -> (bool, egui::Rect) {
         let height = metrics::CONTROLS_HEIGHT;
         let mut clicked = false;
         let field_color = if self.labels.source_files.is_empty() {
@@ -10085,7 +10284,7 @@ impl DctoolsApp {
                 listed.join("\n")
             )
         };
-        egui::Frame::new()
+        let frame = egui::Frame::new()
             .fill(palette.field)
             .stroke(egui::Stroke::new(1.0_f32, palette.border))
             .corner_radius(8)
@@ -10109,7 +10308,7 @@ impl DctoolsApp {
                 }
                 response.on_hover_text(&hover_text);
             });
-        clicked
+        (clicked, frame.response.rect)
     }
 
     /// Модалка просмотра выбранных файлов: список с удалением, кнопки
@@ -12028,12 +12227,12 @@ fn square_prepare(app: &mut DctoolsApp) {
 }
 
 /// Маленькая квадратная кнопка с иконкой (25×25) для карточек.
-fn compact_icon_button(
+fn compact_icon_button_response(
     ui: &mut egui::Ui,
     palette: &theme::Palette,
     icon: &str,
     tooltip: &str,
-) -> bool {
+) -> egui::Response {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(25.0, 25.0), egui::Sense::click());
     let hovered = ui.rect_contains_pointer(rect);
     ui.painter()
@@ -12072,7 +12271,128 @@ fn compact_icon_button(
     )
     .on_hover_cursor(egui::CursorIcon::PointingHand)
     .on_hover_text(tooltip)
+}
+
+fn compact_icon_button(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    icon: &str,
+    tooltip: &str,
+) -> bool {
+    compact_icon_button_response(ui, palette, icon, tooltip).clicked()
+}
+
+fn recent_popup_contents(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    recent_files: &[String],
+    picked: &mut Option<String>,
+    clear_requested: &mut bool,
+) {
+    let existing: Vec<&String> = recent_files
+        .iter()
+        .filter(|path| std::path::Path::new(path).exists())
+        .collect();
+    ui.label(hint_text("Недавние файлы", palette));
+    ui.add_space(2.0);
+    if existing.is_empty() {
+        ui.label(note_text("Список недавних файлов пуст", palette));
+        return;
+    }
+    egui::ScrollArea::vertical()
+        .id_salt("recent_files_popup_scroll")
+        .max_height(260.0)
+        .show(ui, |ui| {
+            for path in existing {
+                let parsed = std::path::Path::new(path);
+                let name = parsed
+                    .file_name()
+                    .map(|name| name.to_string_lossy().to_string())
+                    .unwrap_or_else(|| path.clone());
+                let meta = recent_file_meta(parsed);
+                if recent_file_row(ui, palette, &name, &meta, path) {
+                    *picked = Some(path.clone());
+                }
+            }
+        });
+    ui.add_space(4.0);
+    let clear = ui.add_sized(
+        [ui.available_width(), 24.0],
+        egui::Button::new(
+            egui::RichText::new("Очистить список недавних…")
+                .size(10.0)
+                .color(palette.danger),
+        )
+        .fill(palette.card_alt)
+        .stroke(egui::Stroke::new(1.0_f32, palette.border))
+        .corner_radius(egui::CornerRadius::same(4)),
+    );
+    if clear.clicked() {
+        *clear_requested = true;
+    }
+}
+
+fn recent_file_row(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    name: &str,
+    meta: &str,
+    full_path: &str,
+) -> bool {
+    let width = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 34.0), egui::Sense::hover());
+    let hovered = ui.rect_contains_pointer(rect);
+    if hovered {
+        ui.painter()
+            .rect_filled(rect, egui::CornerRadius::same(4), palette.card_alt);
+    }
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(rect.shrink2(egui::vec2(6.0, 3.0)))
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+        |ui| {
+            ui.set_width((width - 12.0).max(10.0));
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(name)
+                        .size(10.5)
+                        .monospace()
+                        .color(palette.text),
+                )
+                .truncate(),
+            );
+            ui.add(
+                egui::Label::new(egui::RichText::new(meta).size(9.0).color(palette.muted))
+                    .truncate(),
+            );
+        },
+    );
+    ui.interact(
+        rect,
+        ui.id().with(("recent_file", full_path)),
+        egui::Sense::click(),
+    )
+    .on_hover_cursor(egui::CursorIcon::PointingHand)
+    .on_hover_text(full_path)
     .clicked()
+}
+
+fn recent_file_meta(path: &std::path::Path) -> String {
+    let mut parts = Vec::new();
+    if let Some(parent) = path.parent() {
+        let text = parent.display().to_string();
+        if !text.is_empty() {
+            parts.push(text);
+        }
+    }
+    if let Ok(metadata) = std::fs::metadata(path) {
+        if let Ok(modified) = metadata.modified() {
+            let date: chrono::DateTime<chrono::Local> = modified.into();
+            parts.push(date.format("%d.%m.%Y").to_string());
+        }
+        parts.push(format_bytes(metadata.len()));
+    }
+    parts.join(" · ")
 }
 
 /// Компактная кнопка действия на всю ширину колонки (25 px, основная — 30 px).
@@ -13212,5 +13532,19 @@ mod tests {
             .iter()
             .any(|section| section.format.color == egui::Color32::from_rgb(0xfc, 0xa5, 0xa5));
         assert!(green && red);
+    }
+
+    #[test]
+    fn recent_file_meta_has_folder_date_and_size() {
+        let dir = std::env::temp_dir().join(format!("dctools-recent-meta-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("папка");
+        let file = dir.join("codes.csv");
+        std::fs::write(&file, "01ABC\n").expect("файл");
+        let meta = recent_file_meta(&file);
+        assert!(meta.contains(&dir.display().to_string()), "{meta}");
+        assert_eq!(meta.matches(" · ").count(), 2, "{meta}");
+        assert!(meta.ends_with("6 Б"), "{meta}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
