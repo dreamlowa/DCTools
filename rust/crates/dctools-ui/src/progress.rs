@@ -258,11 +258,45 @@ pub fn centered_button(
     } else {
         fill.linear_multiply(0.65)
     };
-    ui.painter().rect_filled(rect, 5.0, bg);
+    if primary {
+        let (start, end) = if enabled {
+            if pressed {
+                (
+                    egui::Color32::from_rgb(0x8a, 0x60, 0xe6),
+                    egui::Color32::from_rgb(0x6c, 0x31, 0xd6),
+                )
+            } else if hovered {
+                (
+                    egui::Color32::from_rgb(0xa4, 0x79, 0xff),
+                    egui::Color32::from_rgb(0x88, 0x43, 0xf5),
+                )
+            } else {
+                (
+                    egui::Color32::from_rgb(0x9b, 0x6d, 0xff),
+                    egui::Color32::from_rgb(0x7c, 0x3a, 0xed),
+                )
+            }
+        } else {
+            (
+                egui::Color32::from_rgb(0x66, 0x49, 0xa8),
+                egui::Color32::from_rgb(0x52, 0x2a, 0x9b),
+            )
+        };
+        paint_rounded_gradient(ui.painter(), rect, 5.0, start, end);
+    } else {
+        ui.painter().rect_filled(rect, 5.0, bg);
+    }
     ui.painter().rect_stroke(
         rect,
         5.0,
-        egui::Stroke::new(1.0_f32, stroke),
+        egui::Stroke::new(
+            1.0_f32,
+            if primary && palette.dark {
+                egui::Color32::from_rgb(0xa7, 0x8b, 0xfa)
+            } else {
+                stroke
+            },
+        ),
         egui::StrokeKind::Inside,
     );
     let actual_text = if enabled {

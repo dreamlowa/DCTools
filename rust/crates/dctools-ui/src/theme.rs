@@ -86,8 +86,8 @@ impl Skin {
                 card: c(0x181d27),
                 card_alt: c(0x1d2330),
                 field: c(0x10141c),
-                accent: c(0x3b82f6),
-                accent_soft: c(0x18263d),
+                accent: c(0x8b5cf6),
+                accent_soft: c(0x2a2340),
                 text: c(0xeef2f9),
                 muted: c(0x8b96ab),
                 border: c(0x262d3b),
@@ -101,8 +101,8 @@ impl Skin {
                 card: c(0xffffff),
                 card_alt: c(0xf1f4fa),
                 field: c(0xf7f9fc),
-                accent: c(0x2563eb),
-                accent_soft: c(0xdbe7fe),
+                accent: c(0x8b5cf6),
+                accent_soft: c(0xede7ff),
                 text: c(0x1f2430),
                 muted: c(0x6b7280),
                 border: c(0xd6dce8),
@@ -418,6 +418,13 @@ mod tests {
                 "не создаётся иконка {name}"
             );
         }
+    }
+
+    #[test]
+    fn sapphire_accents_are_violet() {
+        let expected = egui::Color32::from_rgb(0x8b, 0x5c, 0xf6);
+        assert_eq!(Skin::Sapphire.palette().accent, expected);
+        assert_eq!(Skin::SapphireLight.palette().accent, expected);
     }
 
     #[test]

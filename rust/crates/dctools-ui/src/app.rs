@@ -3321,29 +3321,39 @@ impl eframe::App for DctoolsApp {
                     let single_summary = self.single_status_summary();
                     let quick_summary = self.quick_status_summary();
                     let scanner_summary = self.scanner_status_summary();
-                    let status_text = if self.tab == Tab::Labels
-                        && !self.is_error
-                        && !self.labels.compact_status.is_empty()
-                    {
-                        self.labels.compact_status.as_str()
-                    } else if self.tab == Tab::Single
-                        && !self.is_error
-                        && self.status == "Готово к работе"
-                    {
-                        single_summary.as_str()
-                    } else if self.tab == Tab::Quick
-                        && !self.is_error
-                        && self.status == "Готово к работе"
-                    {
-                        quick_summary.as_str()
-                    } else if self.tab == Tab::Scanner
-                        && !self.is_error
-                        && self.status == "Готово к работе"
-                    {
-                        scanner_summary.as_str()
+                    let labels_engine = if self.labels.use_jasper && self.jasper_engine.is_some() {
+                        format!("Jasper · {}", template_file(&self.labels.size))
                     } else {
-                        self.status.as_str()
+                        "Встроенный движок".to_string()
                     };
+                    let labels_status = if !self.labels.compact_status.is_empty() {
+                        format!("{} · {labels_engine}", self.labels.compact_status)
+                    } else if self.status == "Готово к работе" {
+                        format!("Готово к работе · {labels_engine}")
+                    } else {
+                        String::new()
+                    };
+                    let status_text =
+                        if self.tab == Tab::Labels && !self.is_error && !labels_status.is_empty() {
+                            labels_status.as_str()
+                        } else if self.tab == Tab::Single
+                            && !self.is_error
+                            && self.status == "Готово к работе"
+                        {
+                            single_summary.as_str()
+                        } else if self.tab == Tab::Quick
+                            && !self.is_error
+                            && self.status == "Готово к работе"
+                        {
+                            quick_summary.as_str()
+                        } else if self.tab == Tab::Scanner
+                            && !self.is_error
+                            && self.status == "Готово к работе"
+                        {
+                            scanner_summary.as_str()
+                        } else {
+                            self.status.as_str()
+                        };
                     ui.label(
                         egui::RichText::new(status_text)
                             .size(9.5)
@@ -7450,14 +7460,7 @@ impl DctoolsApp {
             )
         };
         let square = is_square_size(&self.labels.size);
-        let mask_hint = if square {
-            format!(
-                "Маска: {} · квадрат → центр",
-                self.labels.prod_format.label()
-            )
-        } else {
-            format!("Маска: {}", self.labels.prod_format.label())
-        };
+        let card_hint = square.then_some("Квадрат → DM по центру");
         ui.scope_builder(
             egui::UiBuilder::new()
                 .layout(egui::Layout::top_down(egui::Align::Min)),
@@ -7617,7 +7620,7 @@ impl DctoolsApp {
                     ui,
                     palette,
                     "Параметры и данные",
-                    Some(&mask_hint),
+                    card_hint,
                     |ui| {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = col_gap;
@@ -7794,180 +7797,230 @@ impl DctoolsApp {
                     |ui| {
                         let jasper_available = self.jasper_engine.is_some();
                         let jasper_active = self.labels.use_jasper && jasper_available;
+                        let template_name = template_file(&self.labels.size);
+                        let template_path = self
+                            .jasper_engine
+                            .as_ref()
+                            .map(|engine| engine.templates_dir.join(&template_name));
+                        let template_path_text = template_path
+                            .as_ref()
+                            .map(|path| path.display().to_string())
+                            .unwrap_or_else(|| template_name.clone());
+                        let template_exists = template_path.as_ref().is_some_and(|p| p.is_file());
+                        let col_gap = 6.0;
+                        let col_w = ((ui.available_width() - col_gap) / 2.0).max(120.0);
                         ui.horizontal(|ui| {
-                            ui.label(
-                                egui::RichText::new("Движок рендера")
-                                    .size(9.5)
-                                    .color(palette.muted),
-                            );
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    ui.spacing_mut().item_spacing.x = 4.0;
-                                    if jasper_available {
-                                        if segment_button(
-                                            ui,
-                                            palette,
-                                            "Jasper",
-                                            self.labels.use_jasper,
-                                            64.0,
-                                        ) {
-                                            self.labels.use_jasper = true;
-                                            self.prefs.labels_jasper = true;
-                                            self.labels.jasper_job = None;
-                                            self.labels.jasper_key = None;
-                                            self.labels.jasper_pending = None;
-                                        }
-                                        if segment_button(
-                                            ui,
-                                            palette,
-                                            "Встроенный",
-                                            !self.labels.use_jasper,
-                                            88.0,
-                                        ) {
-                                            self.labels.use_jasper = false;
-                                            self.prefs.labels_jasper = false;
-                                            self.labels.jasper_job = None;
-                                            self.labels.jasper_key = None;
-                                            self.labels.jasper_pending = None;
-                                        }
-                                    } else {
-                                        ui.label(hint_text(
-                                            "Встроенный · Jasper недоступен",
-                                            palette,
-                                        ))
-                                        .on_hover_text(
-                                            "Не найдена Java или dctools-jasper.jar — используется встроенная вёрстка",
-                                        );
+                            ui.spacing_mut().item_spacing.x = col_gap;
+                            ui.vertical(|ui| {
+                                ui.set_width(col_w);
+                                ui.label(field_label_text("Движок рендера", palette));
+                                if let Some(use_jasper) = engine_segment(
+                                    ui,
+                                    palette,
+                                    self.labels.use_jasper,
+                                    col_w,
+                                    jasper_available,
+                                ) {
+                                    if use_jasper && jasper_available {
+                                        self.labels.use_jasper = true;
+                                        self.prefs.labels_jasper = true;
+                                        self.labels.jasper_job = None;
+                                        self.labels.jasper_key = None;
+                                        self.labels.jasper_pending = None;
+                                    } else if !use_jasper {
+                                        self.labels.use_jasper = false;
+                                        self.prefs.labels_jasper = false;
+                                        self.labels.jasper_job = None;
+                                        self.labels.jasper_key = None;
+                                        self.labels.jasper_pending = None;
                                     }
-                                },
-                            );
-                        });
-                        if jasper_active {
-                            ui.add_space(2.0);
-                            ui.horizontal(|ui| {
-                                ui.label(hint_text("Шаблон JasperReports", palette));
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        ui.label(
-                                            egui::RichText::new(template_file(&self.labels.size))
-                                                .font(egui::FontId::monospace(9.5))
-                                                .color(palette.text),
-                                        );
-                                    },
+                                }
+                            });
+                            ui.vertical(|ui| {
+                                ui.set_width(col_w);
+                                ui.label(field_label_text("Шаблон JasperReports", palette));
+                                template_plate(
+                                    ui,
+                                    palette,
+                                    &template_name,
+                                    &template_path_text,
+                                    col_w,
+                                    jasper_active,
                                 );
                             });
-                            let java_hint = self
-                                .jasper_engine
-                                .as_ref()
-                                .map(|engine| {
-                                    format!(
-                                        "Java: {} · JasperReports 6.20 · шрифты из шаблона",
-                                        engine.java.display()
-                                    )
-                                })
-                                .unwrap_or_default();
-                            ui.label(hint_text(
-                                "Java найдена · JasperReports 6.20 · шрифты из шаблона",
-                                palette,
-                            ))
-                            .on_hover_text(java_hint);
-                        } else {
-                        let fonts_row = [
-                            self.labels.font_date,
-                            self.labels.font_expiry,
-                            self.labels.font_batch,
-                            self.labels.font_pt,
-                        ];
-                        let mut global_font = if fonts_row
-                            .iter()
-                            .all(|v| (*v - fonts_row[0]).abs() < 0.001)
-                        {
-                            fonts_row[0]
-                        } else {
-                            -1.0
-                        };
-                        let bold_now = self.labels.bold_date
-                            && self.labels.bold_expiry
-                            && self.labels.bold_batch
-                            && self.labels.bold_code;
-                        let controls_w = 84.0 + 64.0 + 138.0 + 6.0 * 3.0;
-                        let label_w =
-                            (ui.available_width() - controls_w).max(60.0);
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 6.0;
-                            ui.allocate_ui_with_layout(
-                                egui::vec2(label_w, metrics::CONTROLS_HEIGHT),
-                                egui::Layout::left_to_right(egui::Align::Center),
-                                |ui| {
-                                    ui.add(
-                                        egui::Label::new(
-                                            egui::RichText::new("Шрифт и начертание")
-                                                .size(9.5)
-                                                .color(palette.muted),
-                                        )
-                                        .truncate(),
-                                    )
-                                    .on_hover_text("Применяется ко всем полям этикетки");
-                                },
-                            );
-                            if global_font_combo(ui, palette, 84.0, &mut global_font) {
-                                self.labels.font_date = global_font;
-                                self.labels.font_expiry = global_font;
-                                self.labels.font_batch = global_font;
-                                self.labels.font_pt = global_font;
-                            }
-                            if segment_button(ui, palette, "Об.", !bold_now, 32.0) {
-                                self.labels.bold_date = false;
-                                self.labels.bold_expiry = false;
-                                self.labels.bold_batch = false;
-                                self.labels.bold_code = false;
-                                self.prefs.default_bold = false;
-                            }
-                            if segment_button(ui, palette, "Жир.", bold_now, 32.0) {
-                                self.labels.bold_date = true;
-                                self.labels.bold_expiry = true;
-                                self.labels.bold_batch = true;
-                                self.labels.bold_code = true;
-                                self.prefs.default_bold = true;
-                            }
-                            let details_label = if self.labels_style_details {
-                                "▾ Отдельно по полям (3)"
-                            } else {
-                                "▸ Отдельно по полям (3)"
-                            };
-                            if segment_button(ui, palette, details_label, false, 138.0) {
-                                self.labels_style_details = !self.labels_style_details;
-                            }
                         });
-                        if self.labels_style_details {
-                            ui.add_space(2.0);
-                            compact_style_row(
+
+                        if jasper_active {
+                            ui.add_space(5.0);
+                            if let Some(engine) = self.jasper_engine.as_ref() {
+                                let templates_dir = engine.templates_dir.clone();
+                                ui.horizontal(|ui| {
+                                    if flat_action_button(
+                                        ui,
+                                        palette,
+                                        "Папка шаблонов",
+                                        118.0,
+                                    ) {
+                                        open_folder_path(&templates_dir);
+                                    }
+                                });
+                                ui.add_space(5.0);
+                                let details = format!(
+                                    "Java: {}\nJasperReports: {}\nШаблон: {}",
+                                    engine.java.display(),
+                                    engine.jar.display(),
+                                    template_path_text
+                                );
+                                if template_exists {
+                                    jasper_status_line(
+                                        ui,
+                                        palette,
+                                        StatusTone::Ok,
+                                        "Java найдена · JasperReports 6.20 · шрифты из шаблона",
+                                        Some(("Детали", details.as_str())),
+                                    );
+                                } else {
+                                    let text = format!(
+                                        "Шаблон не найден: {template_name} — выберите другой размер или встроенную вёрстку"
+                                    );
+                                    jasper_status_line(
+                                        ui,
+                                        palette,
+                                        StatusTone::Warn,
+                                        &text,
+                                        Some(("", details.as_str())),
+                                    );
+                                }
+                            }
+                        } else if !jasper_available {
+                            ui.add_space(5.0);
+                            let java_present = dctools_jasper::find_java().is_some();
+                            let bridge_present = dctools_jasper::find_bridge().is_some();
+                            let templates_present = dctools_jasper::find_templates().is_some();
+                            let text = if !java_present {
+                                "Java не найдена — установите Java 17+ или задайте DCTOOLS_JAVA"
+                            } else if !bridge_present {
+                                "JasperReports не найден — проверьте наличие dctools-jasper.jar"
+                            } else if !templates_present {
+                                "Папка шаблонов Jasper не найдена — проверьте установку"
+                            } else {
+                                "JasperReports недоступен — используется встроенный движок"
+                            };
+                            jasper_status_line(
                                 ui,
                                 palette,
-                                "Начертание и шрифт даты",
-                                &mut self.labels.bold_date,
-                                &mut self.labels.font_date,
-                                "font_date",
-                            );
-                            compact_style_row(
-                                ui,
-                                palette,
-                                "Начертание и шрифт срока",
-                                &mut self.labels.bold_expiry,
-                                &mut self.labels.font_expiry,
-                                "font_expiry",
-                            );
-                            compact_style_row(
-                                ui,
-                                palette,
-                                "Начертание и шрифт партии",
-                                &mut self.labels.bold_batch,
-                                &mut self.labels.font_batch,
-                                "font_batch",
+                                StatusTone::Error,
+                                text,
+                                Some((
+                                    "",
+                                    "Установите Java 17+ и проверьте компоненты Jasper рядом с приложением",
+                                )),
                             );
                         }
+
+                        if !jasper_active {
+                            let fonts_row = [
+                                self.labels.font_date,
+                                self.labels.font_expiry,
+                                self.labels.font_batch,
+                                self.labels.font_pt,
+                            ];
+                            let mut global_font = if fonts_row
+                                .iter()
+                                .all(|v| (*v - fonts_row[0]).abs() < 0.001)
+                            {
+                                fonts_row[0]
+                            } else {
+                                -1.0
+                            };
+                            let bold_now = self.labels.bold_date
+                                && self.labels.bold_expiry
+                                && self.labels.bold_batch
+                                && self.labels.bold_code;
+                            let controls_w = 84.0 + 64.0 + 138.0 + 6.0 * 3.0;
+                            let label_w = (ui.available_width() - controls_w).max(60.0);
+                            ui.add_space(5.0);
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 6.0;
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(label_w, metrics::CONTROLS_HEIGHT),
+                                    egui::Layout::left_to_right(egui::Align::Center),
+                                    |ui| {
+                                        ui.add(
+                                            egui::Label::new(
+                                                egui::RichText::new("Шрифт и начертание")
+                                                    .size(9.5)
+                                                    .color(palette.muted),
+                                            )
+                                            .truncate(),
+                                        )
+                                        .on_hover_text("Применяется ко всем полям этикетки");
+                                    },
+                                );
+                                if global_font_combo(ui, palette, 84.0, &mut global_font) {
+                                    self.labels.font_date = global_font;
+                                    self.labels.font_expiry = global_font;
+                                    self.labels.font_batch = global_font;
+                                    self.labels.font_pt = global_font;
+                                }
+                                if segment_button(ui, palette, "Об.", !bold_now, 32.0) {
+                                    self.labels.bold_date = false;
+                                    self.labels.bold_expiry = false;
+                                    self.labels.bold_batch = false;
+                                    self.labels.bold_code = false;
+                                    self.prefs.default_bold = false;
+                                }
+                                if segment_button(ui, palette, "Жир.", bold_now, 32.0) {
+                                    self.labels.bold_date = true;
+                                    self.labels.bold_expiry = true;
+                                    self.labels.bold_batch = true;
+                                    self.labels.bold_code = true;
+                                    self.prefs.default_bold = true;
+                                }
+                                let details_label = if self.labels_style_details {
+                                    "▾ Отдельно по полям (3)"
+                                } else {
+                                    "▸ Отдельно по полям (3)"
+                                };
+                                if segment_button(
+                                    ui,
+                                    palette,
+                                    details_label,
+                                    false,
+                                    138.0,
+                                ) {
+                                    self.labels_style_details = !self.labels_style_details;
+                                }
+                            });
+                            if self.labels_style_details {
+                                ui.add_space(2.0);
+                                compact_style_row(
+                                    ui,
+                                    palette,
+                                    "Начертание и шрифт даты",
+                                    &mut self.labels.bold_date,
+                                    &mut self.labels.font_date,
+                                    "font_date",
+                                );
+                                compact_style_row(
+                                    ui,
+                                    palette,
+                                    "Начертание и шрифт срока",
+                                    &mut self.labels.bold_expiry,
+                                    &mut self.labels.font_expiry,
+                                    "font_expiry",
+                                );
+                                compact_style_row(
+                                    ui,
+                                    palette,
+                                    "Начертание и шрифт партии",
+                                    &mut self.labels.bold_batch,
+                                    &mut self.labels.font_batch,
+                                    "font_batch",
+                                );
+                            }
+                        }
+                        ui.add_space(5.0);
                         folder_field(
                             ui,
                             palette,
@@ -7975,6 +8028,7 @@ impl DctoolsApp {
                             ui.available_width(),
                             &mut self.labels.output_dir,
                         );
+                        ui.add_space(5.0);
                         ui.columns(2, |cols| {
                             if style_button(
                                 &mut cols[0],
@@ -7993,7 +8047,6 @@ impl DctoolsApp {
                                 self.load_template();
                             }
                         });
-                        }
                     },
                 );
             },
@@ -8002,8 +8055,11 @@ impl DctoolsApp {
 
     fn labels_right_column(&mut self, ui: &mut egui::Ui, palette: &theme::Palette, width: f32) {
         let warning_active = self.labels_size_warning_active();
-        let jasper_hint = (self.labels.use_jasper && self.jasper_engine.is_some())
-            .then(|| format!("Jasper · {}", template_file(&self.labels.size)));
+        let jasper_hint = if self.labels.use_jasper && self.jasper_engine.is_some() {
+            format!("Jasper · {}", template_file(&self.labels.size))
+        } else {
+            "Встроенный движок".to_string()
+        };
         ui.scope_builder(
             egui::UiBuilder::new().layout(egui::Layout::top_down(egui::Align::Min)),
             |ui| {
@@ -8013,13 +8069,14 @@ impl DctoolsApp {
                     ui,
                     palette,
                     "Предпросмотр",
-                    jasper_hint.as_deref(),
+                    Some(jasper_hint.as_str()),
                     |ui| {
                         let stage_fill = if palette.dark {
                             egui::Color32::from_rgb(0x0e, 0x12, 0x18)
                         } else {
                             palette.field
                         };
+                        let mut real_jasper_preview = false;
                         egui::Frame::new()
                             .fill(stage_fill)
                             .stroke(egui::Stroke::new(1.0_f32, palette.border))
@@ -8044,7 +8101,19 @@ impl DctoolsApp {
                                 ui.vertical_centered(|ui| {
                                     let size = self.labels.size.clone();
                                     let key = self.labels_preview_key();
-                                    let texture = self.labels_preview_texture(ui.ctx(), &size, key);
+                                    let texture = self.labels_preview_texture(
+                                        ui.ctx(),
+                                        &size,
+                                        key.clone(),
+                                    );
+                                    real_jasper_preview = self.labels.use_jasper
+                                        && self.jasper_engine.is_some()
+                                        && self
+                                            .preview_pdf_cache
+                                            .get("labels")
+                                            .is_some_and(|(cached_key, texture)| {
+                                                *cached_key == key && texture.is_some()
+                                            });
                                     if let Some(texture) = texture {
                                         pdf_preview_image(ui, &texture, 150.0);
                                     } else {
@@ -8085,6 +8154,19 @@ impl DctoolsApp {
                                 },
                             );
                         });
+                        ui.add_space(4.0);
+                        let note = if self.labels.use_jasper
+                            && self.jasper_engine.is_some()
+                        {
+                            if real_jasper_preview {
+                                "Рендер Jasper. Итоговый PDF формируется через JasperReports по шаблону."
+                            } else {
+                                "Схематичный предпросмотр. Итоговый PDF рендерится через Jasper по шаблону."
+                            }
+                        } else {
+                            "WYSIWYG-предпросмотр. PDF генерируется встроенным движком, без Java."
+                        };
+                        preview_note(ui, palette, note);
                     },
                 );
                 settings_card(ui, palette, "Действия", None, |ui| {
@@ -9715,6 +9797,21 @@ fn draw_update_note_list(ui: &mut egui::Ui, items: &[String]) {
     }
 }
 
+fn open_folder_path(dir: &std::path::Path) {
+    #[cfg(target_os = "windows")]
+    let result = std::process::Command::new("explorer").arg(dir).spawn();
+    #[cfg(target_os = "macos")]
+    let result = std::process::Command::new("open").arg(dir).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let result = std::process::Command::new("xdg-open").arg(dir).spawn();
+    #[cfg(not(any(target_os = "windows", target_os = "macos", unix)))]
+    let result: std::io::Result<()> = Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "открытие папки не поддерживается",
+    ));
+    let _ = result;
+}
+
 fn open_path_in_explorer(path: &str) {
     #[cfg(target_os = "windows")]
     {
@@ -10064,6 +10161,342 @@ fn global_font_combo(
             });
     });
     (*value - before).abs() > 0.001
+}
+
+#[derive(Clone, Copy)]
+enum StatusTone {
+    Ok,
+    Warn,
+    Error,
+}
+
+fn engine_segment(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    selected_jasper: bool,
+    width: f32,
+    jasper_available: bool,
+) -> Option<bool> {
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(width, metrics::CONTROLS_HEIGHT),
+        egui::Sense::click(),
+    );
+    let (hover_pos, click_pos) = ui.input(|input| {
+        (
+            input.pointer.hover_pos(),
+            if response.clicked() {
+                input.pointer.interact_pos()
+            } else {
+                None
+            },
+        )
+    });
+    ui.painter()
+        .rect_filled(rect, egui::CornerRadius::same(7), palette.field);
+    ui.painter().rect_stroke(
+        rect,
+        egui::CornerRadius::same(7),
+        egui::Stroke::new(1.0_f32, palette.border),
+        egui::StrokeKind::Inside,
+    );
+    let inner = rect.shrink(2.0);
+    let gap = 2.0_f32;
+    let half = ((inner.width() - gap) / 2.0).max(0.0);
+    let builtin_rect = egui::Rect::from_min_size(inner.min, egui::vec2(half, inner.height()));
+    let jasper_rect = egui::Rect::from_min_size(
+        egui::pos2(inner.min.x + half + gap, inner.min.y),
+        egui::vec2(half, inner.height()),
+    );
+    let accent_border = egui::Color32::from_rgba_unmultiplied(139, 92, 246, 115);
+    let accent_light = egui::Color32::from_rgb(0xa7, 0x8b, 0xfa);
+    let mut picked = None;
+    if let Some(pos) = click_pos {
+        if builtin_rect.contains(pos) && selected_jasper {
+            picked = Some(false);
+        } else if jasper_rect.contains(pos) && jasper_available && !selected_jasper {
+            picked = Some(true);
+        }
+    }
+    for (part_rect, active, label, enabled) in [
+        (builtin_rect, !selected_jasper, "Встроенный", true),
+        (jasper_rect, selected_jasper, "Jasper", jasper_available),
+    ] {
+        let hovered = enabled && hover_pos.is_some_and(|pos| part_rect.contains(pos));
+        let fill = if active {
+            palette.accent_soft
+        } else if hovered {
+            palette.card_alt
+        } else {
+            egui::Color32::TRANSPARENT
+        };
+        if fill != egui::Color32::TRANSPARENT {
+            ui.painter()
+                .rect_filled(part_rect, egui::CornerRadius::same(5), fill);
+        }
+        if active {
+            ui.painter().rect_stroke(
+                part_rect,
+                egui::CornerRadius::same(5),
+                egui::Stroke::new(1.0_f32, accent_border),
+                egui::StrokeKind::Inside,
+            );
+        }
+        ui.painter().text(
+            part_rect.center(),
+            egui::Align2::CENTER_CENTER,
+            label,
+            egui::FontId::proportional(10.5),
+            if active {
+                accent_light
+            } else if enabled {
+                palette.muted
+            } else {
+                palette.border
+            },
+        );
+    }
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    if !jasper_available {
+        let _ = response.on_hover_text("Jasper недоступен: не найдена Java или dctools-jasper.jar");
+    }
+    picked
+}
+
+fn template_plate(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    file_name: &str,
+    full_path: &str,
+    width: f32,
+    active: bool,
+) {
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(width, metrics::CONTROLS_HEIGHT),
+        egui::Sense::hover(),
+    );
+    ui.painter()
+        .rect_filled(rect, egui::CornerRadius::same(8), palette.field);
+    ui.painter().rect_stroke(
+        rect,
+        egui::CornerRadius::same(8),
+        egui::Stroke::new(1.0_f32, palette.border),
+        egui::StrokeKind::Inside,
+    );
+    let inner = rect.shrink2(egui::vec2(8.0, 0.0));
+    let chip_w = 34.0_f32;
+    let chip_rect = egui::Rect::from_min_size(
+        egui::pos2(inner.right() - chip_w, rect.center().y - 8.0),
+        egui::vec2(chip_w, 16.0),
+    );
+    ui.painter().rect_stroke(
+        chip_rect,
+        egui::CornerRadius::same(4),
+        egui::Stroke::new(1.0_f32, palette.border),
+        egui::StrokeKind::Inside,
+    );
+    ui.painter().text(
+        chip_rect.center(),
+        egui::Align2::CENTER_CENTER,
+        ".jrxml",
+        egui::FontId::monospace(8.5),
+        palette.muted,
+    );
+    let text_rect = egui::Rect::from_min_max(
+        inner.min,
+        egui::pos2((chip_rect.left() - 5.0).max(inner.left()), inner.max.y),
+    );
+    let mut text_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(text_rect)
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+    );
+    text_ui.add(
+        egui::Label::new(
+            egui::RichText::new(file_name)
+                .font(egui::FontId::monospace(10.5))
+                .strong()
+                .color(if active { palette.text } else { palette.muted }),
+        )
+        .truncate(),
+    );
+    let _ = response.on_hover_text(full_path.to_string());
+}
+
+fn flat_action_button(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    label: &str,
+    width: f32,
+) -> bool {
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(width, metrics::CONTROLS_HEIGHT),
+        egui::Sense::click(),
+    );
+    let hovered = response.hovered();
+    ui.painter().rect_filled(
+        rect,
+        egui::CornerRadius::same(5),
+        if hovered {
+            palette.card_alt
+        } else {
+            egui::Color32::TRANSPARENT
+        },
+    );
+    ui.painter().rect_stroke(
+        rect,
+        egui::CornerRadius::same(5),
+        egui::Stroke::new(
+            1.0_f32,
+            if hovered {
+                palette.accent
+            } else {
+                palette.border
+            },
+        ),
+        egui::StrokeKind::Inside,
+    );
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        label,
+        egui::FontId::proportional(10.0),
+        if hovered { palette.text } else { palette.muted },
+    );
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
+}
+
+fn status_action_width(label: &str) -> f32 {
+    (label.chars().count() as f32 * 5.6 + 16.0).max(36.0)
+}
+
+fn status_action_button(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    label: &str,
+) -> egui::Response {
+    let width = status_action_width(label);
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 20.0), egui::Sense::hover());
+    let hovered = response.hovered();
+    ui.painter().rect_filled(
+        rect,
+        egui::CornerRadius::same(4),
+        if hovered {
+            palette.card_alt
+        } else {
+            palette.field
+        },
+    );
+    ui.painter().rect_stroke(
+        rect,
+        egui::CornerRadius::same(4),
+        egui::Stroke::new(
+            1.0_f32,
+            if hovered {
+                palette.accent
+            } else {
+                palette.border
+            },
+        ),
+        egui::StrokeKind::Inside,
+    );
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        label,
+        egui::FontId::proportional(9.5),
+        if hovered {
+            egui::Color32::from_rgb(0xa7, 0x8b, 0xfa)
+        } else {
+            palette.muted
+        },
+    );
+    response
+}
+
+fn jasper_status_line(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    tone: StatusTone,
+    text: &str,
+    action: Option<(&str, &str)>,
+) {
+    let (border, fill, text_color, dot_color) = match tone {
+        StatusTone::Ok => (
+            egui::Color32::from_rgba_unmultiplied(34, 197, 94, 90),
+            egui::Color32::from_rgba_unmultiplied(34, 197, 94, 10),
+            egui::Color32::from_rgb(0xa7, 0xf3, 0xd0),
+            palette.success,
+        ),
+        StatusTone::Warn => (
+            egui::Color32::from_rgba_unmultiplied(245, 158, 11, 97),
+            egui::Color32::from_rgba_unmultiplied(245, 158, 11, 20),
+            egui::Color32::from_rgb(0xfc, 0xd3, 0x4d),
+            egui::Color32::from_rgb(0xf5, 0x9e, 0x0b),
+        ),
+        StatusTone::Error => (
+            egui::Color32::from_rgba_unmultiplied(225, 29, 72, 102),
+            egui::Color32::from_rgba_unmultiplied(225, 29, 72, 30),
+            egui::Color32::from_rgb(0xfc, 0xa5, 0xa5),
+            egui::Color32::from_rgb(0xe1, 0x1d, 0x48),
+        ),
+    };
+    egui::Frame::new()
+        .fill(fill)
+        .stroke(egui::Stroke::new(1.0_f32, border))
+        .corner_radius(egui::CornerRadius::same(5))
+        .inner_margin(egui::Margin::symmetric(8, 4))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 5.0;
+                let (dot, _) = ui.allocate_exact_size(egui::vec2(6.0, 6.0), egui::Sense::hover());
+                ui.painter().circle_filled(dot.center(), 3.0, dot_color);
+                let action_w = action
+                    .filter(|(label, _)| !label.is_empty())
+                    .map(|(label, _)| status_action_width(label) + 5.0)
+                    .unwrap_or(0.0);
+                let text_w = (ui.available_width() - action_w).max(40.0);
+                let text_response = ui.add_sized(
+                    [text_w, 16.0],
+                    egui::Label::new(egui::RichText::new(text).size(9.5).color(text_color))
+                        .truncate(),
+                );
+                let mut text_tip = text.to_string();
+                if let Some((label, tip)) = action {
+                    if !label.is_empty() {
+                        let response = status_action_button(ui, palette, label);
+                        let _ = response.on_hover_text(tip);
+                    } else {
+                        text_tip = tip.to_string();
+                    }
+                }
+                let _ = text_response.on_hover_text(text_tip);
+            });
+        });
+}
+
+fn preview_note(ui: &mut egui::Ui, palette: &theme::Palette, text: &str) {
+    egui::Frame::new()
+        .fill(egui::Color32::TRANSPARENT)
+        .stroke(egui::Stroke::new(1.0_f32, palette.border))
+        .corner_radius(egui::CornerRadius::same(4))
+        .inner_margin(egui::Margin::symmetric(6, 4))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                if let Some(icon) = crate::theme::icon("circle-question-mark", palette.muted, 11.0)
+                {
+                    ui.add(icon);
+                }
+                ui.add(
+                    egui::Label::new(egui::RichText::new(text).size(9.0).color(palette.muted))
+                        .wrap(),
+                );
+            });
+        });
 }
 
 fn segment_button(
@@ -10452,12 +10885,15 @@ fn date_field(
     let format_before = *format;
     let hint = format.label();
     let mut output: Option<egui::text_edit::TextEditOutput> = None;
-    // Общая плашка как у icon_combo: рамка + заливка на всю ширину, внутри
-    // иконка календаря и само поле. При ховере плашка закрашивается и
-    // обводится акцентной линией (как у остальных плашек).
+    // Дата и формат — две отдельные ячейки в одной строке: слева поле ввода
+    // с иконкой календаря, справа самостоятельный селект формата. Так маска
+    // не дублируется внутри одного поля.
+    let gap = 5.0_f32;
+    let combo_w = 108.0_f32.min((width * 0.45).max(84.0));
+    let field_w = (width - combo_w - gap).max(48.0);
     let hovered = ui.rect_contains_pointer(egui::Rect::from_min_size(
         ui.cursor().min,
-        egui::vec2(width, metrics::CONTROLS_HEIGHT),
+        egui::vec2(field_w, metrics::CONTROLS_HEIGHT),
     ));
     let fill = if hovered {
         palette.card_alt
@@ -10473,29 +10909,25 @@ fn date_field(
         egui::vec2(width, metrics::CONTROLS_HEIGHT),
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
+            ui.spacing_mut().item_spacing.x = gap;
             let frame_resp = egui::Frame::new()
                 .fill(fill)
                 .stroke(egui::Stroke::new(1.0_f32, stroke_color))
                 .corner_radius(egui::CornerRadius::same(8))
                 .inner_margin(egui::Margin::symmetric(8, 0))
                 .show(ui, |ui| {
-                    ui.set_min_width(width - 16.0);
+                    ui.set_min_width((field_w - 16.0).max(20.0));
+                    ui.set_max_width((field_w - 16.0).max(20.0));
                     ui.set_min_height(metrics::CONTROLS_HEIGHT);
                     ui.spacing_mut().item_spacing.x = 4.0;
                     if with_calendar
-                        && let Some(image) = crate::theme::icon("calendar", palette.muted, 16.0)
+                        && let Some(image) = crate::theme::icon("calendar", palette.muted, 15.0)
                     {
                         ui.add(image);
                     }
-                    let combo_w = 122.0;
-                    let field_w = (width - 24.0 - 20.0 - combo_w - 4.0).max(40.0);
-                    // Плейсхолдер приглушённым цветом: это образец ввода, а не
-                    // текущее значение, поэтому он не должен светиться ярко.
-                    let hint = egui::RichText::new(hint).size(13.0).color(palette.muted);
-                    // Убираем собственный фон/рамку/expansion у TextEdit: плашку
-                    // рисует сам Frame, иначе ховер TextEdit закрашивает область
-                    // и «выступает» за акцентную рамку. Формат даты — рядом в
-                    // той же плашке: одна ячейка для ввода и выбора формата.
+                    let input_w =
+                        (field_w - 16.0 - if with_calendar { 19.0 } else { 0.0 }).max(20.0);
+                    let hint = egui::RichText::new(hint).size(11.0).color(palette.muted);
                     output = Some(
                         ui.scope(|ui| {
                             let visuals = ui.visuals_mut();
@@ -10511,37 +10943,48 @@ fn date_field(
                                 widget.expansion = 0.0;
                             }
                             egui::TextEdit::singleline(text)
-                                .desired_width(field_w)
+                                .desired_width(input_w)
                                 .clip_text(true)
                                 .hint_text(hint)
                                 .vertical_align(egui::Align::Center)
                                 .frame(false)
-                                .min_size(egui::vec2(field_w, metrics::CONTROLS_HEIGHT))
+                                .min_size(egui::vec2(input_w, metrics::CONTROLS_HEIGHT))
                                 .show(ui)
                         })
                         .inner,
                     );
-                    ui.scope(|ui| {
-                        ui.spacing_mut().button_padding = egui::vec2(6.0, 0.0);
-                        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
-                        egui::ComboBox::from_id_salt(format_id)
-                            .selected_text(format.label())
-                            .width(combo_w)
-                            .show_ui(ui, |ui| {
-                                for option in [
-                                    DateFormat::MonthYear,
-                                    DateFormat::MonthYearShort,
-                                    DateFormat::DayMonthYear,
-                                    DateFormat::DayMonthYearShort,
-                                ] {
-                                    ui.selectable_value(&mut *format, option, option.label());
-                                }
-                            });
-                    });
                 });
             if let Some(out) = out_rect.as_mut() {
                 **out = frame_resp.response.rect;
             }
+            ui.scope(|ui| {
+                let visuals = ui.visuals_mut();
+                visuals.widgets.inactive.weak_bg_fill = palette.field;
+                visuals.widgets.inactive.bg_fill = palette.field;
+                visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0_f32, palette.border);
+                visuals.widgets.hovered.bg_fill = palette.card_alt;
+                visuals.widgets.hovered.weak_bg_fill = palette.card_alt;
+                visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0_f32, palette.accent);
+                visuals.widgets.open.bg_fill = palette.card_alt;
+                visuals.widgets.open.weak_bg_fill = palette.card_alt;
+                ui.spacing_mut().button_padding = egui::vec2(6.0, 0.0);
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+                egui::ComboBox::from_id_salt(format_id)
+                    .selected_text(egui::RichText::new(format.label()).size(10.0))
+                    .width(combo_w)
+                    .show_ui(ui, |ui| {
+                        for option in [
+                            DateFormat::MonthYear,
+                            DateFormat::MonthYearShort,
+                            DateFormat::DayMonthYear,
+                            DateFormat::DayMonthYearShort,
+                        ] {
+                            ui.selectable_value(&mut *format, option, option.label());
+                        }
+                    })
+                    .response
+                    .on_hover_text("Формат даты");
+            });
         },
     );
     if *format != format_before {
