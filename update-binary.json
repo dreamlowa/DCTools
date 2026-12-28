@@ -1,0 +1,7 @@
+{
+    "kind":  "binary",
+    "version":  "3.0.0",
+    "build":  "20261228-143451",
+    "url":  "https://raw.githubusercontent.com/dreamlowa/DCTools/rust-binary/DCTools-rust.exe?v=20261228-143451",
+    "notes":  "Исправлена ошибка «не найден pdfium.dll или не удалось его загрузить»: библиотека pdfium.dll теперь встраивается в DCTools-rust.exe и при отсутствии рядом с программой автоматически извлекается в %LOCALAPPDATA%\\DCTools\\bin.\nДополнительно поиск pdfium.dll проверяет установленную копию программы в %LOCALAPPDATA%\\Programs\\DC Tools Rust."
+}
