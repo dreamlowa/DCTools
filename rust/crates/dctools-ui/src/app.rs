@@ -3650,10 +3650,12 @@ impl DctoolsApp {
     fn open_updates(&mut self, want_installer: bool) {
         self.updates.open = true;
         self.updates.want_installer = want_installer;
-        if matches!(
+        let need_recheck = matches!(
             self.updates.phase,
             UpdatePhase::Idle | UpdatePhase::Error(_)
-        ) {
+        ) || (want_installer
+            && !matches!(self.updates.phase, UpdatePhase::Downloading { .. }));
+        if need_recheck {
             self.start_update_check();
         }
     }
@@ -3734,16 +3736,17 @@ impl DctoolsApp {
             Message::Checked(Ok(result)) => {
                 let result = *result;
                 self.updates.latest_notes = result.latest_notes.clone();
-                if let Some(available) =
+                if self.updates.want_installer {
+                    self.updates.want_installer = false;
+                    self.updates.phase = UpdatePhase::UpToDate;
+                    if let Some(installer) = result.release_installer.clone() {
+                        self.start_update_download(&installer.url, false, false);
+                    }
+                } else if let Some(available) =
                     crate::update::offered_update(&result, self.skipped_update.as_deref())
                 {
-                    self.updates.phase = UpdatePhase::Available(Box::new(available.clone()));
-                    if self.updates.want_installer {
-                        self.updates.want_installer = false;
-                        self.start_update_download(&available.url, false, available.is_binary());
-                    }
+                    self.updates.phase = UpdatePhase::Available(Box::new(available));
                 } else {
-                    self.updates.want_installer = false;
                     self.updates.phase = UpdatePhase::UpToDate;
                 }
             }
@@ -5722,6 +5725,7 @@ impl DctoolsApp {
             ("Сканер", "scan-line"),
             ("Пути и папки", "folder"),
             ("Журнал", "scroll-text"),
+            ("Обновления", "download"),
             ("О программе", "circle-question-mark"),
         ];
         let mut changed = false;
@@ -5756,6 +5760,7 @@ impl DctoolsApp {
                             4 => self.settings_scanner_ui(ui, p),
                             5 => self.settings_paths_ui(ui, p),
                             6 => self.settings_log_ui(ui, p),
+                            7 => self.settings_updates_ui(ui, p),
                             _ => self.settings_about_ui(ui, p, &ctx),
                         };
                         ui.add_space(4.0);
@@ -6588,6 +6593,34 @@ impl DctoolsApp {
         changed
     }
 
+    fn settings_updates_ui(&mut self, ui: &mut egui::Ui, palette: &theme::Palette) -> bool {
+        settings_card(ui, palette, "Обновления", None, |ui| {
+            settings_row(
+                ui,
+                palette,
+                "Проверить обновления",
+                Some("Связаться с сервером обновлений"),
+                |ui| {
+                    if style_button(ui, palette, "Проверить", ButtonKind::Secondary) {
+                        self.open_updates(false);
+                    }
+                },
+            );
+            settings_row(
+                ui,
+                palette,
+                "Скачать обновление вручную",
+                Some("Скачать установщик последней версии в «Загрузки»"),
+                |ui| {
+                    if style_button(ui, palette, "Скачать", ButtonKind::Secondary) {
+                        self.open_updates(true);
+                    }
+                },
+            );
+        });
+        false
+    }
+
     fn settings_about_ui(
         &mut self,
         ui: &mut egui::Ui,
@@ -6608,17 +6641,6 @@ impl DctoolsApp {
             );
         });
         settings_card(ui, palette, "Действия", None, |ui| {
-            settings_row(
-                ui,
-                palette,
-                "Проверить обновления",
-                Some("Связаться с сервером обновлений"),
-                |ui| {
-                    if style_button(ui, palette, "Проверить", ButtonKind::Secondary) {
-                        self.open_updates(false);
-                    }
-                },
-            );
             settings_row(
                 ui,
                 palette,
@@ -6652,17 +6674,6 @@ impl DctoolsApp {
                     if style_button(ui, palette, "Импорт", ButtonKind::Secondary) {
                         self.import_settings(ctx);
                         changed = true;
-                    }
-                },
-            );
-            settings_row(
-                ui,
-                palette,
-                "Скачать обновление вручную",
-                Some("Открыть страницу загрузки установщика"),
-                |ui| {
-                    if style_button(ui, palette, "Скачать", ButtonKind::Secondary) {
-                        self.open_updates(true);
                     }
                 },
             );

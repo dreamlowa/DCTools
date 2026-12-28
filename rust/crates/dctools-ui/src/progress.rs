@@ -762,10 +762,10 @@ pub fn show_modal_badge<R>(
 ) -> Option<R> {
     let target = modal_logical_size(ctx);
     let screen = ctx.screen_rect();
-    let overlay = ctx.layer_painter(egui::LayerId::new(
-        egui::Order::Middle,
-        egui::Id::new((id, "modal_overlay")),
-    ));
+    // Затемнение рисуем в фоновом слое (под окнами): панели уже нарисованы
+    // в этом же слое, поэтому заливка ложится поверх них, а модальное окно
+    // остаётся в слое Middle и не затемняется.
+    let overlay = ctx.layer_painter(egui::LayerId::background());
     overlay.rect_filled(
         screen,
         0.0,

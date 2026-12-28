@@ -76,6 +76,9 @@ pub(crate) fn offered_update(
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct CheckResult {
     pub release: Option<Available>,
+    /// Последний релизный установщик независимо от того, новее ли он текущей
+    /// версии — нужен для ручного скачивания из раздела «Обновления».
+    pub release_installer: Option<Available>,
     pub binary: Option<Available>,
     pub latest_notes: String,
 }
@@ -273,8 +276,9 @@ fn check_to_available(check: &UpdateCheck) -> Available {
 fn fetch_manifest() -> Result<CheckResult, String> {
     let release_check = fetch_manifest_at(&release_manifest_url())?;
     let latest_notes = release_check.notes.clone();
+    let release_installer = Some(check_to_available(&release_check));
     let release = if release_check.is_newer() {
-        Some(check_to_available(&release_check))
+        release_installer.clone()
     } else {
         None
     };
@@ -284,6 +288,7 @@ fn fetch_manifest() -> Result<CheckResult, String> {
         .map(|check| check_to_available(&check));
     Ok(CheckResult {
         release,
+        release_installer,
         binary,
         latest_notes,
     })
@@ -360,6 +365,7 @@ mod tests {
         };
         let result = CheckResult {
             release: None,
+            release_installer: None,
             binary: Some(binary.clone()),
             latest_notes: String::new(),
         };
@@ -372,6 +378,7 @@ mod tests {
         };
         let newer_result = CheckResult {
             release: None,
+            release_installer: None,
             binary: Some(newer.clone()),
             latest_notes: String::new(),
         };
