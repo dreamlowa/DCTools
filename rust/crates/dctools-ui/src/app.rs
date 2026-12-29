@@ -44,7 +44,9 @@ use crate::theme::{self, Skin};
 
 const SIZES: &[&str] = JASPER_SIZES;
 /// Индекс категории «Автоматизация» в списке настроек (в конце списка).
-const SETTINGS_TAB_AUTOMATION: usize = 9;
+const SETTINGS_TAB_AUTOMATION: usize = 10;
+/// Индекс категории «Печать» в списке настроек (сразу после «Общих»).
+const SETTINGS_TAB_PRINT: usize = 1;
 /// Размеры одиночной этикетки по макету 3.0.0: 20 × 20 по умолчанию.
 const SINGLE_SIZES: &[&str] = &["20 × 20", "15 × 15", "20 × 15", "30 × 20"];
 const FONT_SIZE_FIELD_WIDTH: f32 = 116.0;
@@ -2178,16 +2180,21 @@ impl DctoolsApp {
         self.start_print_job(printer, path);
     }
 
-    /// Принтер для печати этикеток: сохранённый в настройках или выбранный в
-    /// системном диалоге (выбор запоминается). `None` — печать отменена.
+    /// Принтер для печати этикеток: сохранённый в настройках, иначе принтер
+    /// Windows по умолчанию, и только затем — системный диалог выбора.
+    /// `None` — печать отменена.
     fn resolve_label_printer(&mut self) -> Option<String> {
         let saved = self.prefs.label_printer.trim().to_string();
-        if !saved.is_empty() && printing::printer_exists(&saved) {
-            return Some(saved);
-        }
         let printers = printing::available_printers();
+        let default = printing::default_printer();
+        if let Some(printer) = printing::preferred_printer(&saved, &printers, default.as_deref()) {
+            return Some(printer);
+        }
         if printers.is_empty() {
-            self.set_status("В системе не найдено ни одного принтера", true);
+            self.set_status(
+                "В системе не найдено ни одного принтера — подключите принтер и повторите печать",
+                true,
+            );
             return None;
         }
         match printing::choose_printer() {
@@ -2203,7 +2210,12 @@ impl DctoolsApp {
                 None
             }
             Err(err) => {
-                self.set_status(format!("Не удалось выбрать принтер: {err}"), true);
+                self.set_status(
+                    format!(
+                        "Не удалось выбрать принтер: {err}. Откройте меню «Печать» и выберите принтер"
+                    ),
+                    true,
+                );
                 None
             }
         }
@@ -3353,6 +3365,22 @@ impl eframe::App for DctoolsApp {
                         self.tab = tab;
                         self.show_settings = false;
                     }
+                }
+                let print_menu_active =
+                    self.show_settings && self.settings_tab == SETTINGS_TAB_PRINT;
+                if nav_item(
+                    ui,
+                    &palette,
+                    "printer",
+                    "Печать",
+                    print_menu_active,
+                    expanded,
+                )
+                .0
+                {
+                    self.show_settings = true;
+                    self.settings_tab = SETTINGS_TAB_PRINT;
+                    self.printers_loaded = false;
                 }
                 if nav_item(ui, &palette, "list", "Слияние CSV", false, expanded).0 {
                     merge_csv_clicked = true;
@@ -6435,6 +6463,7 @@ impl DctoolsApp {
         let ctx = ui.ctx().clone();
         let categories = [
             ("Общие", "settings"),
+            ("Печать", "printer"),
             ("Этикетка", "grid-2x2"),
             ("Экспорт PDF", "file-text"),
             ("Проверка", "check"),
@@ -6474,14 +6503,15 @@ impl DctoolsApp {
                         let p = &palette;
                         changed |= match self.settings_tab {
                             0 => self.settings_general_ui(ui, p, &ctx),
-                            1 => self.settings_label_ui(ui, p),
-                            2 => self.settings_pdf_ui(ui, p),
-                            3 => self.settings_validate_ui(ui, p),
-                            4 => self.settings_scanner_ui(ui, p),
-                            5 => self.settings_paths_ui(ui, p),
-                            6 => self.settings_log_ui(ui, p),
-                            7 => self.settings_updates_ui(ui, p),
-                            8 => self.settings_about_ui(ui, p, &ctx),
+                            SETTINGS_TAB_PRINT => self.settings_print_ui(ui, p),
+                            2 => self.settings_label_ui(ui, p),
+                            3 => self.settings_pdf_ui(ui, p),
+                            4 => self.settings_validate_ui(ui, p),
+                            5 => self.settings_scanner_ui(ui, p),
+                            6 => self.settings_paths_ui(ui, p),
+                            7 => self.settings_log_ui(ui, p),
+                            8 => self.settings_updates_ui(ui, p),
+                            9 => self.settings_about_ui(ui, p, &ctx),
                             _ => self.settings_automation_ui(ui, p),
                         };
                         if self.settings_tab != 0 {
@@ -6507,7 +6537,6 @@ impl DctoolsApp {
         ctx: &egui::Context,
     ) -> bool {
         let mut changed = false;
-        let mut pick_printer = false;
         ui.spacing_mut().item_spacing.y = 4.0;
         settings_card_tight(
             ui,
@@ -6632,25 +6661,38 @@ impl DctoolsApp {
                 },
             );
         });
+        changed
+    }
+
+    fn settings_print_ui(&mut self, ui: &mut egui::Ui, palette: &theme::Palette) -> bool {
+        let mut changed = false;
+        ui.spacing_mut().item_spacing.y = 4.0;
         if !self.printers_loaded {
             self.printers = printing::available_printers();
             self.printers_loaded = true;
         }
         let printers = self.printers.clone();
+        let default_printer = printing::default_printer();
+        let default_label = match default_printer.as_deref() {
+            Some(name) => format!("Как в Windows (по умолчанию: {name})"),
+            None => "Спрашивать при печати".to_string(),
+        };
         settings_card_tight(
             ui,
             palette,
-            "Печать",
-            Some("Принтер для этикеток"),
+            "Печать этикеток",
+            Some("Куда печатать по кнопке «Печать»"),
             |ui| {
                 settings_row(
                     ui,
                     palette,
                     "Принтер для этикеток",
-                    Some("Куда печатать по кнопке «Печать»; если не выбран — спросить"),
+                    Some(
+                        "Пусто — принтер Windows по умолчанию; кнопка «Печать» спросит, если принтера нет",
+                    ),
                     |ui| {
                         let selected = if self.prefs.label_printer.trim().is_empty() {
-                            "Спрашивать при печати".to_string()
+                            default_label.clone()
                         } else {
                             self.prefs.label_printer.clone()
                         };
@@ -6661,7 +6703,7 @@ impl DctoolsApp {
                                 if ui
                                     .selectable_label(
                                         self.prefs.label_printer.is_empty(),
-                                        "Спрашивать при печати",
+                                        default_label.as_str(),
                                     )
                                     .clicked()
                                 {
@@ -6683,34 +6725,19 @@ impl DctoolsApp {
                             });
                     },
                 );
-                settings_row(
-                    ui,
-                    palette,
-                    "Выбор принтера в Windows",
-                    Some("Системный диалог; выбранный принтер запомнится для этикеток"),
-                    |ui| {
-                        if style_button(ui, palette, "Выбрать…", ButtonKind::Secondary) {
-                            pick_printer = true;
-                        }
-                    },
-                );
+                if printers.is_empty() {
+                    ui.label(hint_text(
+                        "В системе не найдено принтеров — подключите принтер и откройте настройки снова",
+                        palette,
+                    ));
+                } else {
+                    ui.label(hint_text(
+                        "Если принтер не выбран, используется принтер Windows по умолчанию",
+                        palette,
+                    ));
+                }
             },
         );
-        if pick_printer {
-            match printing::choose_printer() {
-                Ok(Some(name)) => {
-                    self.prefs.label_printer = name.clone();
-                    self.printers = printing::available_printers();
-                    self.printers_loaded = true;
-                    changed = true;
-                    self.set_status(format!("Принтер для этикеток: {name}"), false);
-                }
-                Ok(None) => {}
-                Err(err) => {
-                    self.set_status(format!("Не удалось выбрать принтер: {err}"), true);
-                }
-            }
-        }
         changed
     }
 
@@ -10371,8 +10398,14 @@ fn engine_segment(
         egui::pos2(inner.min.x + half + gap, inner.min.y),
         egui::vec2(half, inner.height()),
     );
-    let accent_border = egui::Color32::from_rgba_unmultiplied(139, 92, 246, 115);
-    let accent_light = egui::Color32::from_rgb(0xa7, 0x8b, 0xfa);
+    let accent = palette.accent;
+    let accent_border =
+        egui::Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 115);
+    let accent_light = egui::Color32::from_rgb(
+        accent.r().saturating_add((255 - accent.r()) / 4),
+        accent.g().saturating_add((255 - accent.g()) / 4),
+        accent.b().saturating_add((255 - accent.b()) / 4),
+    );
     let mut picked = None;
     if let Some(pos) = click_pos {
         if builtin_rect.contains(pos) && selected_jasper {

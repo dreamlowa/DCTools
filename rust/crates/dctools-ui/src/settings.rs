@@ -247,7 +247,7 @@ mod tests {
             output_dir: Some(r"C:\Users\me\Downloads".to_string()),
             label_size: Some("15 × 15".to_string()),
             dpi: Some(400),
-            skin: Some("aurora".to_string()),
+            skin: Some("dolphin".to_string()),
             auto_theme: true,
             recent_files: vec![r"C:\Users\me\Downloads\codes.csv".to_string()],
             skipped_update: Some("binary:2.0.7:20261216-161119".to_string()),

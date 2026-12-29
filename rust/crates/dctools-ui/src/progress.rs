@@ -259,27 +259,27 @@ pub fn centered_button(
         fill.linear_multiply(0.65)
     };
     if primary {
+        // Градиент строится из акцента текущего скина: синий у Сапфира,
+        // серый у Графита, фиолетовый у Дельфина.
+        let base = palette.accent;
         let (start, end) = if enabled {
             if pressed {
                 (
-                    egui::Color32::from_rgb(0x8a, 0x60, 0xe6),
-                    egui::Color32::from_rgb(0x6c, 0x31, 0xd6),
+                    mix_color(base, egui::Color32::BLACK, 0.18),
+                    mix_color(base, egui::Color32::BLACK, 0.28),
                 )
             } else if hovered {
                 (
-                    egui::Color32::from_rgb(0xa4, 0x79, 0xff),
-                    egui::Color32::from_rgb(0x88, 0x43, 0xf5),
+                    mix_color(base, egui::Color32::WHITE, 0.14),
+                    mix_color(base, egui::Color32::WHITE, 0.05),
                 )
             } else {
-                (
-                    egui::Color32::from_rgb(0x9b, 0x6d, 0xff),
-                    egui::Color32::from_rgb(0x7c, 0x3a, 0xed),
-                )
+                (mix_color(base, egui::Color32::WHITE, 0.08), base)
             }
         } else {
             (
-                egui::Color32::from_rgb(0x66, 0x49, 0xa8),
-                egui::Color32::from_rgb(0x52, 0x2a, 0x9b),
+                mix_color(base, palette.card_alt, 0.42),
+                mix_color(base, palette.card_alt, 0.58),
             )
         };
         paint_rounded_gradient(ui.painter(), rect, 5.0, start, end);
@@ -292,7 +292,7 @@ pub fn centered_button(
         egui::Stroke::new(
             1.0_f32,
             if primary && palette.dark {
-                egui::Color32::from_rgb(0xa7, 0x8b, 0xfa)
+                mix_color(palette.accent, egui::Color32::WHITE, 0.22)
             } else {
                 stroke
             },
@@ -794,6 +794,7 @@ pub fn show_modal_badge<R>(
     open: Option<&mut bool>,
     add_contents: impl FnOnce(&mut egui::Ui) -> R,
 ) -> Option<R> {
+    let palette = crate::theme::current(ctx);
     let target = modal_logical_size(ctx);
     let screen = ctx.screen_rect();
     // Затемнение рисуем в фоновом слое (под окнами): панели уже нарисованы
@@ -872,18 +873,27 @@ pub fn show_modal_badge<R>(
                             .color(mcol(0xeef2f9)),
                     ));
                     if let Some(badge) = badge {
+                        let accent = palette.accent;
+                        let accent_soft = egui::Color32::from_rgba_unmultiplied(
+                            accent.r(),
+                            accent.g(),
+                            accent.b(),
+                            41,
+                        );
+                        let accent_border = egui::Color32::from_rgba_unmultiplied(
+                            accent.r(),
+                            accent.g(),
+                            accent.b(),
+                            115,
+                        );
+                        let accent_text = mix_color(accent, egui::Color32::WHITE, 0.45);
                         egui::Frame::new()
-                            .fill(egui::Color32::from_rgba_unmultiplied(0x8b, 0x5c, 0xf6, 41))
-                            .stroke(egui::Stroke::new(
-                                1.0_f32,
-                                egui::Color32::from_rgba_unmultiplied(0x8b, 0x5c, 0xf6, 115),
-                            ))
+                            .fill(accent_soft)
+                            .stroke(egui::Stroke::new(1.0_f32, accent_border))
                             .corner_radius(egui::CornerRadius::same(5))
                             .inner_margin(egui::Margin::symmetric(6, 1))
                             .show(ui, |ui| {
-                                ui.label(
-                                    egui::RichText::new(badge).size(9.5).color(mcol(0xc4b5fd)),
-                                );
+                                ui.label(egui::RichText::new(badge).size(9.5).color(accent_text));
                             });
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1382,7 +1392,6 @@ impl ProgressModal {
     }
 
     fn draw_contents_v3(&mut self, ui: &mut egui::Ui, palette: &Palette, _size: egui::Vec2) {
-        let _ = palette;
         let elapsed = self.elapsed();
         let remaining = self.remaining();
         let speed = self.speed();
@@ -1473,7 +1482,7 @@ impl ProgressModal {
                         );
                     });
                 });
-                draw_modal_progress(ui, self.fraction(), kind);
+                draw_modal_progress(ui, palette, self.fraction(), kind);
                 let gap = 8.0;
                 let chip_w = ((ui.available_width() - gap * 2.0) / 3.0).max(70.0);
                 ui.horizontal(|ui| {
@@ -1549,25 +1558,13 @@ impl ProgressModal {
                 );
                 ui.horizontal(|ui| {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if filter_chip(
-                            ui,
-                            "Ошибки",
-                            self.files_filter == 2,
-                        ) {
+                        if filter_chip(ui, palette, "Ошибки", self.files_filter == 2) {
                             self.files_filter = 2;
                         }
-                        if filter_chip(
-                            ui,
-                            "Готово",
-                            self.files_filter == 1,
-                        ) {
+                        if filter_chip(ui, palette, "Готово", self.files_filter == 1) {
                             self.files_filter = 1;
                         }
-                        if filter_chip(
-                            ui,
-                            "Все",
-                            self.files_filter == 0,
-                        ) {
+                        if filter_chip(ui, palette, "Все", self.files_filter == 0) {
                             self.files_filter = 0;
                         }
                     });
@@ -1606,7 +1603,7 @@ impl ProgressModal {
                                         let dot_color = match entry.status {
                                             FileEntryStatus::Done => mcol(0x22c55e),
                                             FileEntryStatus::Error => mcol(0xe11d48),
-                                            FileEntryStatus::Current => mcol(0x8b5cf6),
+                                            FileEntryStatus::Current => palette.accent,
                                             FileEntryStatus::Canceled => mcol(0x6f7b91),
                                         };
                                         ui.horizontal(|ui| {
@@ -1678,10 +1675,10 @@ impl ProgressModal {
                 }
             });
         ui.add_space(2.0);
-        self.draw_footer_v3(ui);
+        self.draw_footer_v3(ui, palette);
     }
 
-    fn draw_footer_v3(&mut self, ui: &mut egui::Ui) {
+    fn draw_footer_v3(&mut self, ui: &mut egui::Ui, palette: &Palette) {
         let line_y = ui.cursor().min.y;
         ui.painter().hline(
             ui.max_rect().x_range(),
@@ -1704,15 +1701,15 @@ impl ProgressModal {
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if self.finished {
-                    if modal_button(ui, "Продолжить", ModalButtonKind::Primary) {
+                    if modal_button(ui, palette, "Продолжить", ModalButtonKind::Primary) {
                         self.visible = false;
                         self.close_requested = true;
                     }
-                    if modal_button(ui, "Закрыть", ModalButtonKind::Ghost) {
+                    if modal_button(ui, palette, "Закрыть", ModalButtonKind::Ghost) {
                         self.visible = false;
                         self.close_requested = true;
                     }
-                    if modal_button(ui, "Журнал с КМ", ModalButtonKind::Ghost) {
+                    if modal_button(ui, palette, "Журнал с КМ", ModalButtonKind::Ghost) {
                         self.visible = false;
                         self.open_journal_requested = true;
                     }
@@ -1725,10 +1722,10 @@ impl ProgressModal {
                     } else {
                         "Пауза"
                     };
-                    if modal_button(ui, pause_label, ModalButtonKind::Primary) {
+                    if modal_button(ui, palette, pause_label, ModalButtonKind::Primary) {
                         self.toggle_pause();
                     }
-                    if modal_button(ui, "Отмена", ModalButtonKind::Ghost) {
+                    if modal_button(ui, palette, "Отмена", ModalButtonKind::Ghost) {
                         self.request_cancel();
                     }
                 }
@@ -1761,7 +1758,7 @@ fn draw_result_banner(ui: &mut egui::Ui, kind: ModalResultKind, title: &str, sub
     crate::modal_ui::result_banner(ui, banner_kind, icon, title, subtitle);
 }
 
-fn draw_modal_progress(ui: &mut egui::Ui, progress: f32, kind: ModalResultKind) {
+fn draw_modal_progress(ui: &mut egui::Ui, palette: &Palette, progress: f32, kind: ModalResultKind) {
     let width = ui.available_width().max(96.0);
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 8.0), egui::Sense::hover());
     ui.painter()
@@ -1776,7 +1773,10 @@ fn draw_modal_progress(ui: &mut egui::Ui, progress: f32, kind: ModalResultKind) 
         ModalResultKind::Error => (mcol(0xe11d48), mcol(0xbe123c)),
         ModalResultKind::Warning => (mcol(0xf59e0b), mcol(0xd97706)),
         ModalResultKind::Success => (mcol(0x22c55e), mcol(0x16a34a)),
-        ModalResultKind::Active => (mcol(0x9b6dff), mcol(0x7c3aed)),
+        ModalResultKind::Active => {
+            let accent = palette.accent;
+            (mix_color(accent, egui::Color32::WHITE, 0.12), accent)
+        }
     };
     paint_rounded_gradient(ui.painter(), fill_rect, 4.0, start, end);
 }
@@ -1807,19 +1807,20 @@ fn kpi_chip(ui: &mut egui::Ui, width: f32, label: &str, value: &str, value_color
     });
 }
 
-fn filter_chip(ui: &mut egui::Ui, label: &str, active: bool) -> bool {
+fn filter_chip(ui: &mut egui::Ui, palette: &Palette, label: &str, active: bool) -> bool {
+    let accent = palette.accent;
     let fill = if active {
-        egui::Color32::from_rgba_unmultiplied(0x8b, 0x5c, 0xf6, 41)
+        egui::Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 41)
     } else {
         egui::Color32::TRANSPARENT
     };
     let stroke = if active {
-        egui::Color32::from_rgba_unmultiplied(0x8b, 0x5c, 0xf6, 115)
+        egui::Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 115)
     } else {
         mcol(0x262d3b)
     };
     let color = if active {
-        mcol(0xc4b5fd)
+        mix_color(accent, egui::Color32::WHITE, 0.45)
     } else {
         mcol(0xa8b3c7)
     };
@@ -1833,9 +1834,13 @@ fn filter_chip(ui: &mut egui::Ui, label: &str, active: bool) -> bool {
     .clicked()
 }
 
-fn modal_button(ui: &mut egui::Ui, label: &str, kind: ModalButtonKind) -> bool {
+fn modal_button(ui: &mut egui::Ui, palette: &Palette, label: &str, kind: ModalButtonKind) -> bool {
     let (fill, stroke, color) = match kind {
-        ModalButtonKind::Primary => (mcol(0x7c3aed), mcol(0xa78bfa), egui::Color32::WHITE),
+        ModalButtonKind::Primary => (
+            palette.accent,
+            mix_color(palette.accent, egui::Color32::WHITE, 0.25),
+            egui::Color32::WHITE,
+        ),
         ModalButtonKind::Ghost => (egui::Color32::TRANSPARENT, mcol(0x344055), mcol(0xeef2f9)),
     };
     ui.add(

@@ -19,7 +19,7 @@ pub enum Skin {
     Sapphire,
     SapphireLight,
     Graphite,
-    Aurora,
+    Dolphin,
 }
 
 impl Skin {
@@ -27,7 +27,7 @@ impl Skin {
         Self::Sapphire,
         Self::SapphireLight,
         Self::Graphite,
-        Self::Aurora,
+        Self::Dolphin,
     ];
 
     #[must_use]
@@ -36,7 +36,7 @@ impl Skin {
             Self::Sapphire => "sapphire",
             Self::SapphireLight => "sapphire-light",
             Self::Graphite => "graphite",
-            Self::Aurora => "aurora",
+            Self::Dolphin => "dolphin",
         }
     }
 
@@ -45,7 +45,7 @@ impl Skin {
         match key {
             "sapphire-light" | "light" => Self::SapphireLight,
             "graphite" => Self::Graphite,
-            "aurora" => Self::Aurora,
+            "dolphin" | "aurora" => Self::Dolphin,
             _ => Self::Sapphire,
         }
     }
@@ -56,7 +56,7 @@ impl Skin {
             Self::Sapphire => "Сапфир (тёмный)",
             Self::SapphireLight => "Сапфир (светлый)",
             Self::Graphite => "Графит",
-            Self::Aurora => "Аврора",
+            Self::Dolphin => "Дельфин",
         }
     }
 
@@ -66,7 +66,7 @@ impl Skin {
             Self::Sapphire => "moon",
             Self::SapphireLight => "sun",
             Self::Graphite => "contrast",
-            Self::Aurora => "sparkles",
+            Self::Dolphin => "sparkles",
         }
     }
 
@@ -86,8 +86,8 @@ impl Skin {
                 card: c(0x181d27),
                 card_alt: c(0x1d2330),
                 field: c(0x10141c),
-                accent: c(0x8b5cf6),
-                accent_soft: c(0x2a2340),
+                accent: c(0x3b82f6),
+                accent_soft: c(0x18263d),
                 text: c(0xeef2f9),
                 muted: c(0x8b96ab),
                 border: c(0x262d3b),
@@ -101,8 +101,8 @@ impl Skin {
                 card: c(0xffffff),
                 card_alt: c(0xf1f4fa),
                 field: c(0xf7f9fc),
-                accent: c(0x8b5cf6),
-                accent_soft: c(0xede7ff),
+                accent: c(0x2563eb),
+                accent_soft: c(0xdbe7fe),
                 text: c(0x1f2430),
                 muted: c(0x6b7280),
                 border: c(0xd6dce8),
@@ -124,7 +124,7 @@ impl Skin {
                 success: c(0x4ade80),
                 danger: c(0xf87171),
             },
-            Self::Aurora => Palette {
+            Self::Dolphin => Palette {
                 dark: true,
                 bg: c(0x121319),
                 panel: c(0x161822),
@@ -143,7 +143,29 @@ impl Skin {
     }
 }
 
+/// Актуальная палитра текущего скина, чтобы модалки и отдельные элементы
+/// брали акцент из выбранной темы, а не из зашитых констант.
+static ACTIVE_SKIN: std::sync::OnceLock<std::sync::Mutex<Palette>> = std::sync::OnceLock::new();
+
+fn push_active_skin(palette: Palette) {
+    let _ = ACTIVE_SKIN
+        .get_or_init(|| std::sync::Mutex::new(Skin::Sapphire.palette()))
+        .lock()
+        .map(|mut slot| *slot = palette);
+}
+
+/// Текущая палитра скина (последняя применённая через [`apply`]).
+#[must_use]
+pub fn current(_ctx: &egui::Context) -> Palette {
+    ACTIVE_SKIN
+        .get_or_init(|| std::sync::Mutex::new(Skin::Sapphire.palette()))
+        .lock()
+        .map(|slot| slot.clone())
+        .unwrap_or_else(|_| Skin::Sapphire.palette())
+}
+
 /// Цвета одного скина.
+#[derive(Debug, Clone)]
 pub struct Palette {
     pub dark: bool,
     pub bg: egui::Color32,
@@ -170,6 +192,7 @@ pub fn apply(ctx: &egui::Context, skin: Skin) {
     style.visuals.override_text_color = Some(p.text);
     style.visuals.panel_fill = p.bg;
     style.visuals.window_fill = p.card;
+    push_active_skin(p.clone());
     style.visuals.window_stroke = egui::Stroke::new(1.0_f32, p.border);
     style.visuals.window_corner_radius = egui::CornerRadius::same(14);
     style.visuals.menu_corner_radius = egui::CornerRadius::same(10);
@@ -421,10 +444,32 @@ mod tests {
     }
 
     #[test]
-    fn sapphire_accents_are_violet() {
-        let expected = egui::Color32::from_rgb(0x8b, 0x5c, 0xf6);
-        assert_eq!(Skin::Sapphire.palette().accent, expected);
-        assert_eq!(Skin::SapphireLight.palette().accent, expected);
+    fn sapphire_accents_are_blue_and_dolphin_violet() {
+        assert_eq!(
+            Skin::Sapphire.palette().accent,
+            egui::Color32::from_rgb(0x3b, 0x82, 0xf6)
+        );
+        assert_eq!(
+            Skin::SapphireLight.palette().accent,
+            egui::Color32::from_rgb(0x25, 0x63, 0xeb)
+        );
+        assert_eq!(
+            Skin::Graphite.palette().accent,
+            egui::Color32::from_rgb(0x94, 0xa3, 0xb8)
+        );
+        assert_eq!(
+            Skin::Dolphin.palette().accent,
+            egui::Color32::from_rgb(0x8b, 0x5c, 0xf6)
+        );
+    }
+
+    #[test]
+    fn dolphin_skin_keeps_old_aurora_key() {
+        assert_eq!(Skin::Dolphin.title(), "Дельфин");
+        assert_eq!(Skin::Dolphin.key(), "dolphin");
+        assert_eq!(Skin::from_key("dolphin"), Skin::Dolphin);
+        assert_eq!(Skin::from_key("aurora"), Skin::Dolphin);
+        assert_eq!(Skin::from_key("sapphire-light"), Skin::SapphireLight);
     }
 
     #[test]

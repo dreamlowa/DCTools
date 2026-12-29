@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>DC Tools 3.0.8 — превью скинов, меню и подвала</title>
+<style>
+  :root {
+    --bg-window:#0d1015; --bg-panel:#13171f; --bg-card:#181d27;
+    --bg-input:#10141c; --bg-input-hover:#161b26;
+    --border:#262d3b; --border-strong:#344055;
+    --text-main:#eef2f9; --text-secondary:#a8b3c7; --text-muted:#6f7b91;
+    --accent:#3b82f6; --accent-hover:#2563eb; --accent-light:#93c5fd;
+    --accent-soft:rgba(59,130,246,0.16); --accent-border:rgba(59,130,246,0.45);
+    --success:#22c55e; --danger:#e11d48;
+    --radius-sm:5px; --radius-md:7px;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    min-height: 100%; font-family: Inter, "Segoe UI", system-ui, sans-serif;
+    font-size: 12px; line-height: 1.35; color: var(--text-main);
+    background: #0a0d12;
+  }
+  body { padding: 18px; display: flex; flex-direction: column; gap: 14px; align-items: center; }
+  .page-head { width: 800px; display: flex; flex-direction: column; gap: 4px; }
+  .page-head h1 { font-size: 17px; font-weight: 700; }
+  .page-head p { font-size: 11px; color: var(--text-secondary); }
+  .skin-switch { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 6px; }
+  .skin-switch button {
+    height: 26px; padding: 0 9px; border-radius: 6px; border: 1px solid var(--border);
+    background: var(--bg-card); color: var(--text-secondary); cursor: pointer;
+    font: inherit; font-size: 10.5px;
+  }
+  .skin-switch button:hover { border-color: var(--border-strong); color: var(--text-main); }
+  .skin-switch button.active { background: var(--accent-soft); color: var(--accent); border-color: var(--accent-border); }
+
+  .window {
+    width: 800px; height: 560px; background: var(--bg-window);
+    border: 1px solid var(--border); border-radius: 10px;
+    box-shadow: 0 26px 70px rgba(0,0,0,.6);
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+
+  /* TITLE BAR */
+  .titlebar {
+    height: 30px; background: linear-gradient(180deg,#161b25,#12161f);
+    border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 0 0 8px; flex-shrink: 0;
+  }
+  .titlebar-left { display: flex; align-items: center; gap: 7px; min-width: 0; }
+  .app-icon {
+    width: 16px; height: 16px; border-radius: 4px;
+    background: linear-gradient(135deg,var(--accent-light),var(--accent));
+    display: grid; place-items: center; font-size: 8px; font-weight: 800; color: #fff;
+  }
+  .title-text { font-size: 11.5px; color: #a8b3c7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .win-controls { display: flex; height: 30px; }
+  .win-btn { width: 38px; height: 30px; border: 0; background: transparent; color: #a8b3c7; display: grid; place-items: center; font-size: 11px; }
+  .win-btn:hover { background: rgba(255,255,255,.06); color: #eef2f9; }
+  .win-btn.close:hover { background: var(--danger); color: #fff; }
+
+  /* BODY: sidebar + content + status bar spans full width incl. under sidebar */
+  .body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .body-row { flex: 1; min-height: 0; display: flex; }
+
+  /* SIDEBAR */
+  .sidebar {
+    width: 44px; flex-shrink: 0; background: var(--bg-panel);
+    border-right: 1px solid var(--border);
+    display: flex; flex-direction: column; align-items: center;
+    padding: 8px 0; gap: 3px; position: relative;
+  }
+  .nav-icon {
+    width: 32px; height: 32px; display: grid; place-items: center;
+    border-radius: 6px; color: var(--text-secondary); border: 1px solid transparent;
+  }
+  .nav-icon svg { width: 15px; height: 15px; }
+  .nav-icon.active { background: var(--accent-soft); color: var(--accent); border-color: var(--accent-border); }
+  .nav-sep { width: 22px; height: 1px; background: var(--border); margin: 3px 0; }
+  .sidebar-spacer { flex: 1; }
+
+  /* CONTENT */
+  .content { flex: 1; min-width: 0; padding: 8px 10px 10px; }
+  .page-title { font-size: 12.5px; font-weight: 650; margin-bottom: 6px; }
+
+  .card {
+    background: var(--bg-card); border: 1px solid var(--border);
+    border-radius: var(--radius-md); padding: 7px 9px 8px; margin-bottom: 6px;
+  }
+  .card-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px; }
+  .card-title { font-size: 10px; font-weight: 650; text-transform: uppercase; letter-spacing: .07em; color: var(--text-secondary); }
+  .card-hint { font-size: 9.5px; color: var(--text-muted); }
+  .field-label { display: block; font-size: 10px; color: var(--text-secondary); margin-bottom: 3px; }
+  .input, .select {
+    height: 25px; width: 100%; background: var(--bg-input); border: 1px solid var(--border);
+    border-radius: var(--radius-sm); padding: 0 7px; color: var(--text-main); font: inherit; font-size: 11px;
+  }
+  .row { display: flex; gap: 6px; align-items: center; }
+  .btn {
+    height: 25px; padding: 0 9px; border-radius: var(--radius-sm); border: 1px solid var(--border-strong);
+    background: #1d2330; color: var(--text-main); font: inherit; font-size: 10.5px; font-weight: 550;
+    display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink,#fff); }
+  .btn:hover { filter: brightness(1.08); }
+  .preview-stage {
+    height: 150px; display: grid; place-items: center;
+    background: var(--stage); border: 1px solid var(--border); border-radius: var(--radius-sm);
+    color: var(--text-muted); font-size: 10.5px; text-align: center;
+  }
+  .preview-stage .label-sheet {
+    width: 120px; height: 120px; background: var(--paper); border: 1px solid var(--border);
+    border-radius: 3px; display: grid; place-items: center; color: var(--text-muted); font-size: 9px;
+  }
+  .hint { font-size: 9.5px; color: var(--text-muted); margin-top: 4px; }
+
+  /* Status bar: full width of window, under sidebar as well */
+  .statusbar {
+    width: 100%; height: 20px; flex-shrink: 0; background: var(--bg-panel);
+    border-top: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 8px; font-size: 9.5px; color: var(--text-muted);
+  }
+  .status-left { display: flex; align-items: center; gap: 5px; }
+  .status-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--success); }
+
+  .note {
+    width: 800px; background: var(--bg-card); border: 1px solid var(--border);
+    border-radius: 8px; padding: 10px 12px; font-size: 11px; color: var(--text-secondary);
+  }
+  .note b { color: var(--text-main); }
+  .note ul { margin: 6px 0 0 16px; display: flex; flex-direction: column; gap: 3px; }
+</style>
+</head>
+<body>
+
+<div class="page-head">
+  <h1>DC Tools 3.0.8 — превью скинов</h1>
+  <p>Слева внизу теперь только «Настройки», «Скин» и «Развернуть меню»; нижний подвал тянется от левого края окна до правого. Нажмите скин — меняется вся палитра.</p>
+  <div class="skin-switch" id="skinSwitch"></div>
+</div>
+
+<div class="window" data-skin="sapphire">
+  <div class="titlebar">
+    <div class="titlebar-left">
+      <div class="app-icon">DC</div>
+      <div class="title-text" id="titleText">DC Tools 3.0.8 — Этикетки DataMatrix</div>
+    </div>
+    <div class="win-controls">
+      <button class="win-btn" title="Свернуть">—</button>
+      <button class="win-btn" title="Развернуть">□</button>
+      <button class="win-btn close" title="Закрыть">✕</button>
+    </div>
+  </div>
+
+  <div class="body">
+    <div class="body-row">
+      <aside class="sidebar" aria-label="Боковое меню">
+        <div class="nav-icon active" title="Этикетки DataMatrix">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM19 14h2M14 19h2M19 19h2"/></svg>
+        </div>
+        <div class="nav-icon" title="Этикетка">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+        </div>
+        <div class="nav-icon" title="Быстрый DataMatrix">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2L3 14h7l-1 8 10-12h-7l1-8z"/></svg>
+        </div>
+        <div class="nav-sep"></div>
+        <div class="nav-icon" title="Сканер">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7V5a2 2 0 012-2h2M17 3h2a2 2 0 012 2v2M21 17v2a2 2 0 01-2 2h-2M7 21H5a2 2 0 01-2-2v-2"/><line x1="7" y1="12" x2="17" y2="12"/></svg>
+        </div>
+        <div class="nav-icon" title="PDF → CSV">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+        </div>
+        <div class="nav-icon" title="Объединение PDF">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="8" y="2" width="8" height="4" rx="1"/><rect x="8" y="18" width="8" height="4" rx="1"/><path d="M12 6v12"/></svg>
+        </div>
+        <div class="nav-icon" title="Конвертер">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 014-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 01-4 4H3"/></svg>
+        </div>
+        <div class="nav-icon" title="Журнал">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16v16H4z"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>
+        </div>
+        <div class="nav-icon" title="Печать">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9V3h12v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M7 17h10v4H7z"/></svg>
+        </div>
+        <div class="sidebar-spacer"></div>
+        <div class="nav-icon" id="btnSkin" title="Сменить скин">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3a9 9 0 109 9 7 7 0 01-9-9z"/></svg>
+        </div>
+        <div class="nav-icon" title="Настройки">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 11-4 0v-.09a1.65 1.65 0 00-1-1.51 1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 11-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 110-4h.09a1.65 1.65 0 001.51-1 1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 112.83-2.83l.06.06a1.65 1.65 0 000 0"/></svg>
+        </div>
+        <div class="nav-icon" title="Развернуть меню">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 12h16M9 7l-5 5 5 5"/></svg>
+        </div>
+      </aside>
+
+      <main class="content">
+        <div class="page-title">Этикетки DataMatrix</div>
+        <div class="card">
+          <div class="card-head"><span class="card-title">Данные этикетки</span><span class="card-hint">стекло 25×25</span></div>
+          <label class="field-label">Файл CSV</label>
+          <div class="row"><input class="input" value="label-25x25.csv" readonly><button class="btn">Выбрать…</button></div>
+          <div style="height:6px"></div>
+          <div class="row"><div style="flex:1"><label class="field-label">Дата произв.</label><input class="input" value="12.05.2026" readonly></div><div style="flex:1"><label class="field-label">Годен до</label><input class="input" value="12.11.2026" readonly></div></div>
+          <div style="height:6px"></div>
+          <div class="row"><div style="flex:1"><label class="field-label">Партия</label><input class="input" value="L-042" readonly></div><button class="btn primary">Встроенный</button><button class="btn">Jasper</button></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><span class="card-title">Предпросмотр</span><span class="card-hint">1 этикетка / стр.</span></div>
+          <div class="preview-stage"><div class="label-sheet">DataMatrix 25×25</div></div>
+        </div>
+      </main>
+    </div>
+
+    <footer class="statusbar">
+      <div class="status-left"><span class="status-dot"></span><span>Готово к работе · Jasper · label-25x25.jrxml</span></div>
+      <div>v3.0.8 · rust</div>
+    </footer>
+  </div>
+</div>
+
+<div class="note">
+  <b>Что в этом превью:</b>
+  <ul>
+    <li>акцент берётся из скина: Сапфир тёмный/светлый — синий (а не фиолетовый), Графит — серый, Дельфин — фиолетово-синий;</li>
+    <li>скрин показывает, что «Настройки» и «Сменить скин» стоят внизу сайдбара над «Развернуть меню»;</li>
+    <li>нижний статус-бар — на всю ширину окна, от левого края до правого;</li>
+    <li>превью этикетки на вкладках имеет одинаковую ширину и высоту.</li>
+  </ul>
+</div>
+
+<script>
+  const skins = {
+    sapphire: {
+      name: 'Сапфир (тёмный)',
+      v: {
+        '--bg-window':'#0d1015','--bg-panel':'#13171f','--bg-card':'#181d27','--bg-input':'#10141c','--bg-input-hover':'#161b26',
+        '--border':'#262d3b','--border-strong':'#344055','--text-main':'#eef2f9','--text-secondary':'#a8b3c7','--text-muted':'#6f7b91',
+        '--accent':'#3b82f6','--accent-hover':'#2563eb','--accent-light':'#93c5fd','--accent-soft':'rgba(59,130,246,0.16)',
+        '--accent-border':'rgba(59,130,246,0.45)','--success':'#22c55e','--danger':'#e11d48',
+        '--stage':'#0e1218','--paper':'#1d2330','--accent-ink':'#ffffff'
+      }
+    },
+    'sapphire-light': {
+      name: 'Сапфир (светлый)',
+      v: {
+        '--bg-window':'#eceff6','--bg-panel':'#f4f6fb','--bg-card':'#ffffff','--bg-input':'#f7f9fc','--bg-input-hover':'#eef3fb',
+        '--border':'#d6dce8','--border-strong':'#aeb9cc','--text-main':'#1f2430','--text-secondary':'#4b5567','--text-muted':'#6b7280',
+        '--accent':'#2563eb','--accent-hover':'#1d4fd8','--accent-light':'#1d4ed8','--accent-soft':'#dbe7fe',
+        '--accent-border':'rgba(37,99,235,0.45)','--success':'#16a34a','--danger':'#dc2626',
+        '--stage':'#f7f9fc','--paper':'#ffffff','--accent-ink':'#ffffff'
+      }
+    },
+    graphite: {
+      name: 'Графит',
+      v: {
+        '--bg-window':'#15171a','--bg-panel':'#191c20','--bg-card':'#1e2126','--bg-input':'#16181c','--bg-input-hover':'#1b1e23',
+        '--border':'#2e333a','--border-strong':'#46505c','--text-main':'#e5e7eb','--text-secondary':'#b8bec8','--text-muted':'#9ca3af',
+        '--accent':'#94a3b8','--accent-hover':'#cbd5e1','--accent-light':'#e2e8f0','--accent-soft':'#2a2f37',
+        '--accent-border':'rgba(148,163,184,0.45)','--success':'#4ade80','--danger':'#f87171',
+        '--stage':'#121418','--paper':'#24282e','--accent-ink':'#15171a'
+      }
+    },
+    dolphin: {
+      name: 'Дельфин',
+      v: {
+        '--bg-window':'#121319','--bg-panel':'#161822','--bg-card':'#1a1c26','--bg-input':'#14161d','--bg-input-hover':'#1e2230',
+        '--border':'#2f2b45','--border-strong':'#4b4470','--text-main':'#e9e7f2','--text-secondary':'#c5c1d8','--text-muted':'#a39fb8',
+        '--accent':'#8b5cf6','--accent-hover':'#7c3aed','--accent-light':'#a78bfa','--accent-soft':'#2a2340',
+        '--accent-border':'rgba(139,92,246,0.45)','--success':'#34d399','--danger':'#fb7185',
+        '--stage':'#11131c','--paper':'#222533','--accent-ink':'#ffffff'
+      }
+    }
+  };
+  const order = ['sapphire','sapphire-light','graphite','dolphin'];
+  let active = 'sapphire';
+  const root = document.documentElement;
+  const sw = document.getElementById('skinSwitch');
+  const win = document.querySelector('.window');
+  const title = document.getElementById('titleText');
+  const skinBtn = document.getElementById('btnSkin');
+
+  function renderSwitch() {
+    sw.innerHTML = '';
+    order.forEach(id => {
+      const b = document.createElement('button');
+      b.textContent = skins[id].name;
+      if (id === active) b.classList.add('active');
+      b.onclick = () => apply(id);
+      sw.appendChild(b);
+    });
+  }
+  function apply(id) {
+    active = id;
+    Object.entries(skins[id].v).forEach(([k,v]) => root.style.setProperty(k,v));
+    win.dataset.skin = id;
+    title.textContent = `DC Tools 3.0.8 — Этикетки DataMatrix · ${skins[id].name}`;
+    renderSwitch();
+  }
+  skinBtn.onclick = () => apply(order[(order.indexOf(active)+1) % order.length]);
+  apply('sapphire');
+</script>
+</body>
+</html>

@@ -18,8 +18,6 @@ const BORDER_STRONG: u32 = 0x344055;
 const TEXT_MAIN: u32 = 0xeef2f9;
 const TEXT_SECONDARY: u32 = 0xa8b3c7;
 const TEXT_MUTED: u32 = 0x6f7b91;
-const ACCENT: u32 = 0x8b5cf6;
-const ACCENT_LIGHT: u32 = 0xa78bfa;
 const SUCCESS: u32 = 0x22c55e;
 const WARNING: u32 = 0xf59e0b;
 const WARNING_TEXT: u32 = 0xfcd34d;
@@ -40,6 +38,20 @@ fn rgba(rgb: u32, alpha: u8) -> egui::Color32 {
         (rgb & 0xff) as u8,
         alpha,
     )
+}
+
+/// Акцент текущего скина для модалок: палитра берётся из `ui.ctx()`.
+fn accent(ui: &egui::Ui) -> egui::Color32 {
+    theme::current(ui.ctx()).accent
+}
+
+fn accent_with_alpha(ui: &egui::Ui, alpha: u8) -> egui::Color32 {
+    let color = accent(ui);
+    egui::Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha)
+}
+
+fn accent_light(ui: &egui::Ui) -> egui::Color32 {
+    mix(accent(ui), egui::Color32::WHITE, 0.25)
 }
 
 /// Ширина модалки: min(552, 92% ширины окна), логические px.
@@ -89,10 +101,10 @@ pub fn result_banner(ui: &mut egui::Ui, kind: BannerKind, icon: &str, title: &st
             col(0xfde68a),
         ),
         BannerKind::Info => (
-            rgba(ACCENT, 41),
-            rgba(ACCENT, 115),
-            rgba(ACCENT, 64),
-            col(0xc4b5fd),
+            accent_with_alpha(ui, 41),
+            accent_with_alpha(ui, 115),
+            accent_with_alpha(ui, 64),
+            accent_light(ui),
             col(TEXT_MAIN),
         ),
     };
@@ -464,15 +476,18 @@ fn mix(a: egui::Color32, b: egui::Color32, t: f32) -> egui::Color32 {
 
 fn action_button(ui: &mut egui::Ui, label: &str, kind: ButtonKind, enabled: bool) -> bool {
     let (fill, fill_hover, fill_active, stroke, stroke_hover, text, text_hover) = match kind {
-        ButtonKind::Primary => (
-            col(0x7c3aed),
-            mix(col(0x7c3aed), egui::Color32::WHITE, 0.08),
-            col(0x6d28d9),
-            col(ACCENT_LIGHT),
-            col(ACCENT_LIGHT),
-            egui::Color32::WHITE,
-            egui::Color32::WHITE,
-        ),
+        ButtonKind::Primary => {
+            let base = accent(ui);
+            (
+                base,
+                mix(base, egui::Color32::WHITE, 0.10),
+                mix(base, egui::Color32::BLACK, 0.16),
+                accent_light(ui),
+                accent_light(ui),
+                egui::Color32::WHITE,
+                egui::Color32::WHITE,
+            )
+        }
         ButtonKind::Secondary => (
             col(0x1d2330),
             col(0x252d3d),
@@ -552,8 +567,8 @@ pub fn progress_track(ui: &mut egui::Ui, fraction: f32) {
     let fill_width = (rect.width() * fraction).max(2.0).min(rect.width());
     let fill_rect = egui::Rect::from_min_size(rect.min, egui::vec2(fill_width, rect.height()));
     let radius = 4.0_f32.min(fill_rect.height() / 2.0);
-    let start = col(0x7c3aed);
-    let end = col(ACCENT_LIGHT);
+    let start = accent(ui);
+    let end = accent_light(ui);
     let segments = 16_i32;
     let mut x = fill_rect.left();
     for index in 0..segments {

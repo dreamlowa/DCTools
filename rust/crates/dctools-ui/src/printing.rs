@@ -44,21 +44,47 @@ pub fn available_printers() -> Vec<String> {
     imp::available_printers()
 }
 
+/// Принтер Windows по умолчанию (который выбран в системе). `None` — принтер
+/// по умолчанию не задан.
+#[must_use]
+pub fn default_printer() -> Option<String> {
+    imp::default_printer()
+}
+
 /// Показывает стандартный диалог печати Windows и возвращает имя выбранного
 /// принтера. `Ok(None)` — пользователь отменил выбор.
 pub fn choose_printer() -> Result<Option<String>, PrintError> {
     imp::choose_printer()
 }
 
-/// Проверяет, есть ли принтер с таким именем в системе (имена в Windows
-/// регистронезависимы).
+/// Сравнивает имена принтеров без учёта регистра (Windows считает имена
+/// регистронезависимыми).
 #[must_use]
-pub fn printer_exists(printer: &str) -> bool {
-    let needle = printer.trim().to_lowercase();
-    !needle.is_empty()
-        && available_printers()
-            .iter()
-            .any(|name| name.to_lowercase() == needle)
+fn same_printer(a: &str, b: &str) -> bool {
+    a.trim().to_lowercase() == b.trim().to_lowercase()
+}
+
+/// Выбирает принтер для печати без диалога: сохранённый в настройках, если он
+/// есть в системе, иначе принтер Windows по умолчанию. `None` — ни сохранённый,
+/// ни принтер по умолчанию недоступны (тогда нужно спросить пользователя).
+#[must_use]
+pub fn preferred_printer(
+    saved: &str,
+    printers: &[String],
+    default: Option<&str>,
+) -> Option<String> {
+    let saved = saved.trim();
+    if !saved.is_empty() && printers.iter().any(|name| same_printer(name, saved)) {
+        return Some(saved.to_string());
+    }
+    let default = default?.trim();
+    if default.is_empty() {
+        return None;
+    }
+    printers
+        .iter()
+        .find(|name| same_printer(name, default))
+        .cloned()
 }
 
 /// Печатает PDF на указанный принтер: каждая страница выводится в натуральную
@@ -123,7 +149,8 @@ mod imp {
         StretchDIBits, VERTRES,
     };
     use windows_sys::Win32::Graphics::Printing::{
-        EnumPrintersW, PRINTER_ENUM_CONNECTIONS, PRINTER_ENUM_LOCAL, PRINTER_INFO_4W,
+        EnumPrintersW, GetDefaultPrinterW, PRINTER_ENUM_CONNECTIONS, PRINTER_ENUM_LOCAL,
+        PRINTER_INFO_4W,
     };
     use windows_sys::Win32::Storage::Xps::{
         AbortDoc, DOCINFOW, EndDoc, EndPage, StartDocW, StartPage,
@@ -234,6 +261,23 @@ mod imp {
         (!name.is_empty()).then_some(name)
     }
 
+    /// Принтер Windows по умолчанию: сначала узнаём длину имени, затем само имя.
+    pub fn default_printer() -> Option<String> {
+        unsafe {
+            let mut length = 0u32;
+            GetDefaultPrinterW(std::ptr::null_mut(), &mut length);
+            if length == 0 {
+                return None;
+            }
+            let mut buffer = vec![0u16; length as usize];
+            if GetDefaultPrinterW(buffer.as_mut_ptr(), &mut length) == 0 {
+                return None;
+            }
+            let name = wide_ptr_to_string(buffer.as_ptr());
+            (!name.is_empty()).then_some(name)
+        }
+    }
+
     pub fn choose_printer() -> Result<Option<String>, PrintError> {
         unsafe {
             let mut dialog = PRINTDLGW {
@@ -274,11 +318,11 @@ mod imp {
             }
             let selected = printer_name_from_devnames(dialog.hDevNames);
             free_dialog(&mut dialog);
+            // Пустое имя в успешно закрытом диалоге — тот же отказ от выбора,
+            // а не техническая ошибка: не пугаем пользователя красной строкой.
             match selected {
-                Some(name) => Ok(Some(name)),
-                None => Err(PrintError::Windows(
-                    "не удалось определить выбранный принтер".to_string(),
-                )),
+                Some(name) if !name.trim().is_empty() => Ok(Some(name)),
+                _ => Ok(None),
             }
         }
     }
@@ -501,6 +545,10 @@ mod imp {
         Vec::new()
     }
 
+    pub fn default_printer() -> Option<String> {
+        None
+    }
+
     pub fn choose_printer() -> Result<Option<String>, PrintError> {
         Err(unsupported())
     }
@@ -519,6 +567,36 @@ mod imp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_printer_wins_when_available() {
+        let printers = vec!["Zebra".to_string(), "HP".to_string()];
+        assert_eq!(
+            preferred_printer("Zebra", &printers, Some("HP")),
+            Some("Zebra".to_string())
+        );
+    }
+
+    #[test]
+    fn missing_saved_printer_falls_back_to_windows_default() {
+        let printers = vec!["Zebra".to_string(), "HP".to_string()];
+        assert_eq!(
+            preferred_printer("Старый принтер", &printers, Some("hp")),
+            Some("HP".to_string())
+        );
+        assert_eq!(
+            preferred_printer("", &printers, Some("HP")),
+            Some("HP".to_string())
+        );
+    }
+
+    #[test]
+    fn no_saved_or_default_returns_none() {
+        let printers = vec!["Zebra".to_string()];
+        assert_eq!(preferred_printer("", &printers, None), None);
+        assert_eq!(preferred_printer("Zebra", &[], Some("Zebra")), None);
+        assert_eq!(preferred_printer("", &printers, Some("")), None);
+    }
 
     #[test]
     fn label_prints_at_actual_size() {
