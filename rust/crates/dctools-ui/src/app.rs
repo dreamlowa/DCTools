@@ -32,6 +32,7 @@ use crate::modal_ui::{
     warning_strip,
 };
 use crate::paths::{downloads_dir, pdfium_library, unique_path, zint_exe};
+use crate::printing;
 use crate::progress::{
     ButtonKind, OperationControl, ProgressModal, ProgressUnit, error_box, field_label_text,
     format_bytes, format_duration, hint_text, icon_combo, icon_combo_disabled, icon_toggle,
@@ -655,6 +656,11 @@ pub struct DctoolsApp {
     progress: Option<ProgressModal>,
     load_job: Option<Receiver<LoadMessage>>,
     merge_job: Option<Receiver<MergeMessage>>,
+    /// Задание печати PDF, выполняемое в фоне: принтер и число страниц.
+    print_job: Option<Receiver<Result<(String, usize), printing::PrintError>>>,
+    /// Кэш списка принтеров для настроек (обновляется при открытии настроек).
+    printers: Vec<String>,
+    printers_loaded: bool,
     last_tab: Tab,
     show_settings: bool,
     settings_tab: usize,
@@ -747,6 +753,9 @@ impl DctoolsApp {
             progress: None,
             load_job: None,
             merge_job: None,
+            print_job: None,
+            printers: Vec::new(),
+            printers_loaded: false,
             last_tab: Tab::Labels,
             show_settings: false,
             settings_tab: 0,
@@ -2155,17 +2164,89 @@ impl DctoolsApp {
             self.set_status("Сначала сгенерируйте PDF", true);
             return;
         };
-        let script = format!("Start-Process -FilePath '{}' -Verb Print", path.display());
-        let mut command = std::process::Command::new("powershell");
-        command.args(["-NoProfile", "-Command", &script]);
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        if !path.is_file() {
+            self.set_status(format!("Файл не найден: {}", path.display()), true);
+            return;
         }
-        match command.spawn() {
-            Ok(_) => self.set_status(format!("Отправлено на печать: {}", path.display()), false),
-            Err(err) => self.set_status(format!("Не удалось напечатать: {err}"), true),
+        if self.print_job.is_some() {
+            self.set_status("Печать уже идёт — дождитесь завершения", true);
+            return;
+        }
+        let Some(printer) = self.resolve_label_printer() else {
+            return;
+        };
+        self.start_print_job(printer, path);
+    }
+
+    /// Принтер для печати этикеток: сохранённый в настройках или выбранный в
+    /// системном диалоге (выбор запоминается). `None` — печать отменена.
+    fn resolve_label_printer(&mut self) -> Option<String> {
+        let saved = self.prefs.label_printer.trim().to_string();
+        if !saved.is_empty() && printing::printer_exists(&saved) {
+            return Some(saved);
+        }
+        let printers = printing::available_printers();
+        if printers.is_empty() {
+            self.set_status("В системе не найдено ни одного принтера", true);
+            return None;
+        }
+        match printing::choose_printer() {
+            Ok(Some(name)) => {
+                self.prefs.label_printer = name.clone();
+                self.printers = printing::available_printers();
+                self.printers_loaded = true;
+                let _ = self.current_settings().save(&settings_path());
+                Some(name)
+            }
+            Ok(None) => {
+                self.set_status("Печать отменена", false);
+                None
+            }
+            Err(err) => {
+                self.set_status(format!("Не удалось выбрать принтер: {err}"), true);
+                None
+            }
+        }
+    }
+
+    fn start_print_job(&mut self, printer: String, path: PathBuf) {
+        let doc_name = path
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().to_string())
+            .unwrap_or_else(|| "Этикетки DataMatrix".to_string());
+        let (sender, receiver) = channel();
+        let thread_printer = printer.clone();
+        let thread_path = path.clone();
+        std::thread::spawn(move || {
+            let result = printing::print_pdf(&thread_printer, &thread_path, &doc_name)
+                .map(|pages| (thread_printer, pages));
+            let _ = sender.send(result);
+        });
+        self.print_job = Some(receiver);
+        self.set_status(format!("Печать на «{printer}»…"), false);
+    }
+
+    fn poll_print(&mut self, ctx: &egui::Context) {
+        let Some(receiver) = self.print_job.take() else {
+            return;
+        };
+        match receiver.try_recv() {
+            Ok(Ok((printer, pages))) => {
+                self.set_status(
+                    format!("Напечатано страниц: {pages} · принтер «{printer}»"),
+                    false,
+                );
+            }
+            Ok(Err(err)) => {
+                self.set_status(format!("Не удалось напечатать: {err}"), true);
+            }
+            Err(TryRecvError::Empty) => {
+                self.print_job = Some(receiver);
+                ctx.request_repaint_after(Duration::from_millis(100));
+            }
+            Err(TryRecvError::Disconnected) => {
+                self.set_status("Не удалось напечатать: задание печати прервано", true);
+            }
         }
     }
 
@@ -3163,6 +3244,7 @@ impl eframe::App for DctoolsApp {
         self.poll_updates(ctx);
         self.poll_load(ctx);
         self.poll_merge(ctx);
+        self.poll_print(ctx);
         if self.auto_theme && self.last_auto_theme_check.elapsed().as_secs() >= 15 * 60 {
             self.apply_auto_theme(ctx);
             self.last_auto_theme_check = std::time::Instant::now();
@@ -3294,6 +3376,9 @@ impl eframe::App for DctoolsApp {
                 .0
                 {
                     self.show_settings = !self.show_settings;
+                    if self.show_settings {
+                        self.printers_loaded = false;
+                    }
                 }
             });
         if merge_csv_clicked {
@@ -6422,6 +6507,7 @@ impl DctoolsApp {
         ctx: &egui::Context,
     ) -> bool {
         let mut changed = false;
+        let mut pick_printer = false;
         ui.spacing_mut().item_spacing.y = 4.0;
         settings_card_tight(
             ui,
@@ -6546,6 +6632,85 @@ impl DctoolsApp {
                 },
             );
         });
+        if !self.printers_loaded {
+            self.printers = printing::available_printers();
+            self.printers_loaded = true;
+        }
+        let printers = self.printers.clone();
+        settings_card_tight(
+            ui,
+            palette,
+            "Печать",
+            Some("Принтер для этикеток"),
+            |ui| {
+                settings_row(
+                    ui,
+                    palette,
+                    "Принтер для этикеток",
+                    Some("Куда печатать по кнопке «Печать»; если не выбран — спросить"),
+                    |ui| {
+                        let selected = if self.prefs.label_printer.trim().is_empty() {
+                            "Спрашивать при печати".to_string()
+                        } else {
+                            self.prefs.label_printer.clone()
+                        };
+                        egui::ComboBox::from_id_salt("set_label_printer")
+                            .selected_text(selected)
+                            .width(220.0)
+                            .show_ui(ui, |ui| {
+                                if ui
+                                    .selectable_label(
+                                        self.prefs.label_printer.is_empty(),
+                                        "Спрашивать при печати",
+                                    )
+                                    .clicked()
+                                {
+                                    self.prefs.label_printer.clear();
+                                    changed = true;
+                                }
+                                for printer in &printers {
+                                    if ui
+                                        .selectable_label(
+                                            self.prefs.label_printer == *printer,
+                                            printer,
+                                        )
+                                        .clicked()
+                                    {
+                                        self.prefs.label_printer = printer.clone();
+                                        changed = true;
+                                    }
+                                }
+                            });
+                    },
+                );
+                settings_row(
+                    ui,
+                    palette,
+                    "Выбор принтера в Windows",
+                    Some("Системный диалог; выбранный принтер запомнится для этикеток"),
+                    |ui| {
+                        if style_button(ui, palette, "Выбрать…", ButtonKind::Secondary) {
+                            pick_printer = true;
+                        }
+                    },
+                );
+            },
+        );
+        if pick_printer {
+            match printing::choose_printer() {
+                Ok(Some(name)) => {
+                    self.prefs.label_printer = name.clone();
+                    self.printers = printing::available_printers();
+                    self.printers_loaded = true;
+                    changed = true;
+                    self.set_status(format!("Принтер для этикеток: {name}"), false);
+                }
+                Ok(None) => {}
+                Err(err) => {
+                    self.set_status(format!("Не удалось выбрать принтер: {err}"), true);
+                }
+            }
+        }
         changed
     }
 

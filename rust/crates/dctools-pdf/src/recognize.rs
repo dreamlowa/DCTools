@@ -160,6 +160,32 @@ pub struct RenderedPage {
     pub rgba: Vec<u8>,
 }
 
+/// Размер страницы PDF в типографских пунктах (1/72 дюйма).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PdfPageSize {
+    pub width_pt: f32,
+    pub height_pt: f32,
+}
+
+/// Возвращает размеры всех страниц PDF в пунктах — нужно для печати с
+/// сохранением пропорций страницы на выбранном принтере.
+pub fn pdf_page_sizes(pdfium: &Pdfium, path: &Path) -> Result<Vec<PdfPageSize>, PdfCodesError> {
+    let _guard = crate::PDFIUM_LOCK
+        .lock()
+        .unwrap_or_else(|err| err.into_inner());
+    let document = pdfium
+        .load_pdf_from_file(path, None)
+        .map_err(|err| PdfCodesError::Pdf(err.to_string()))?;
+    Ok(document
+        .pages()
+        .iter()
+        .map(|page| PdfPageSize {
+            width_pt: page.width().value.max(1.0),
+            height_pt: page.height().value.max(1.0),
+        })
+        .collect())
+}
+
 /// Отрисовывает страницу PDF (`page_index` с нуля) в RGBA-пиксели.
 ///
 /// `target_width` — желаемая ширина растра в пикселях, ограничена

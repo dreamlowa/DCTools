@@ -66,6 +66,8 @@ pub struct AppPrefs {
     pub log_max_mb: u32,
     pub log_auto_cleanup: bool,
     pub sidebar_expanded: bool,
+    /// Принтер для этикеток (пусто — спрашивать при печати).
+    pub label_printer: String,
 }
 
 impl Default for AppPrefs {
@@ -116,6 +118,7 @@ impl Default for AppPrefs {
             log_max_mb: 10,
             log_auto_cleanup: true,
             sidebar_expanded: false,
+            label_printer: String::new(),
         }
     }
 }
