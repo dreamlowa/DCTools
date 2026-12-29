@@ -96,16 +96,16 @@ impl Skin {
             },
             Self::SapphireLight => Palette {
                 dark: false,
-                bg: c(0xeceff6),
-                panel: c(0xf4f6fb),
+                bg: c(0xeef1f6),
+                panel: c(0xf7f9fc),
                 card: c(0xffffff),
-                card_alt: c(0xf1f4fa),
-                field: c(0xf7f9fc),
-                accent: c(0x2563eb),
-                accent_soft: c(0xdbe7fe),
-                text: c(0x1f2430),
-                muted: c(0x6b7280),
-                border: c(0xd6dce8),
+                card_alt: c(0xeef1f6),
+                field: c(0xffffff),
+                accent: c(0x7c3aed),
+                accent_soft: c(0xe9defd),
+                text: c(0x0f172a),
+                muted: c(0x64748b),
+                border: c(0xd7dde8),
                 success: c(0x16a34a),
                 danger: c(0xdc2626),
             },
@@ -444,14 +444,14 @@ mod tests {
     }
 
     #[test]
-    fn sapphire_accents_are_blue_and_dolphin_violet() {
+    fn sapphire_accents_are_blue_and_light_accent_is_brand_violet() {
         assert_eq!(
             Skin::Sapphire.palette().accent,
             egui::Color32::from_rgb(0x3b, 0x82, 0xf6)
         );
         assert_eq!(
             Skin::SapphireLight.palette().accent,
-            egui::Color32::from_rgb(0x25, 0x63, 0xeb)
+            egui::Color32::from_rgb(0x7c, 0x3a, 0xed)
         );
         assert_eq!(
             Skin::Graphite.palette().accent,

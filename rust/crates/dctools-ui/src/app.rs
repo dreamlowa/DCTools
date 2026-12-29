@@ -3336,8 +3336,8 @@ impl eframe::App for DctoolsApp {
                         palette.success
                     };
                     let (dot, _) =
-                        ui.allocate_exact_size(egui::vec2(5.0, 5.0), egui::Sense::hover());
-                    ui.painter().circle_filled(dot.center(), 2.5, color);
+                        ui.allocate_exact_size(egui::vec2(6.0, 6.0), egui::Sense::hover());
+                    ui.painter().circle_filled(dot.center(), 3.0, color);
                     let print_status = format!(
                         "Готово · Настройки печати · Принтер: {}",
                         if self.prefs.label_printer.trim().is_empty() {
@@ -3474,18 +3474,7 @@ impl eframe::App for DctoolsApp {
                         self.show_settings = false;
                     }
                 }
-                let print_menu_active =
-                    self.show_settings && self.settings_tab == SETTINGS_TAB_PRINT;
-                if nav_item(
-                    ui,
-                    &palette,
-                    "printer",
-                    "Печать",
-                    print_menu_active,
-                    expanded,
-                )
-                .0
-                {
+                if nav_item(ui, &palette, "printer", "Печать", false, expanded).0 {
                     self.show_settings = true;
                     self.settings_tab = SETTINGS_TAB_PRINT;
                     self.printers_loaded = false;
@@ -6545,36 +6534,52 @@ impl DctoolsApp {
             ("Автоматизация", "settings-2"),
         ];
         let mut changed = false;
+        let body_h = ui.available_height();
         ui.horizontal_top(|ui| {
             ui.vertical(|ui| {
-                ui.set_width(172.0);
+                ui.set_width(180.0);
+                ui.set_max_height(body_h);
                 ui.label(field_label_text("НАСТРОЙКИ", &palette));
                 ui.add_space(6.0);
                 ui.spacing_mut().item_spacing.y = 3.0;
-                for (idx, (title, icon)) in categories.iter().enumerate() {
-                    if settings_category_item(ui, &palette, icon, title, self.settings_tab == idx) {
-                        self.settings_tab = idx;
-                    }
-                }
+                egui::ScrollArea::vertical()
+                    .id_salt("settings_categories_scroll")
+                    .max_height((ui.available_height() - 4.0).max(80.0))
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        for (idx, (title, icon)) in categories.iter().enumerate() {
+                            if settings_category_item(
+                                ui,
+                                &palette,
+                                icon,
+                                title,
+                                self.settings_tab == idx,
+                            ) {
+                                self.settings_tab = idx;
+                            }
+                        }
+                    });
             });
-            ui.add_space(8.0);
+            ui.add_space(6.0);
             ui.separator();
-            ui.add_space(8.0);
+            ui.add_space(6.0);
             ui.vertical(|ui| {
-                ui.set_min_width(ui.available_width());
+                ui.set_width(ui.available_width());
+                ui.set_max_height(body_h);
                 let footer_h = if self.settings_tab == 0 || self.settings_tab == SETTINGS_TAB_PRINT
                 {
-                    34.0
+                    38.0
                 } else {
                     0.0
                 };
-                let scroll_h = (ui.available_height() - footer_h).max(120.0);
+                let scroll_h = (body_h - footer_h - 2.0).max(120.0);
                 egui::ScrollArea::vertical()
                     .id_salt("settings_scroll")
                     .max_height(scroll_h)
                     .auto_shrink([false, false])
+                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
                     .show(ui, |ui| {
-                        ui.spacing_mut().item_spacing.y = 6.0;
+                        ui.spacing_mut().item_spacing.y = 10.0;
                         let p = &palette;
                         changed |= match self.settings_tab {
                             0 => self.settings_general_ui(ui, p, &ctx),
@@ -6751,8 +6756,8 @@ impl DctoolsApp {
         let printers = self.printers.clone();
         let default_printer = printing::default_printer();
         let default_label = match default_printer.as_deref() {
-            Some(name) => format!("Как в Windows (по умолчанию: {name})"),
-            None => "Как в Windows (по умолчанию)".to_string(),
+            Some(name) => format!("Как в Windows — {name}"),
+            None => "Как в Windows".to_string(),
         };
         let mut refresh_printers = false;
         let mut test_print = false;
@@ -6775,43 +6780,40 @@ impl DctoolsApp {
                         } else {
                             self.prefs.label_printer.clone()
                         };
-                        egui::ComboBox::from_id_salt("set_label_printer")
-                            .selected_text(selected)
-                            .width(220.0)
-                            .show_ui(ui, |ui| {
-                                if ui
-                                    .selectable_label(
-                                        self.prefs.label_printer.is_empty(),
-                                        default_label.as_str(),
-                                    )
-                                    .clicked()
-                                {
-                                    self.prefs.label_printer.clear();
-                                    changed = true;
-                                }
-                                for printer in &printers {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            let combo = egui::ComboBox::from_id_salt("set_label_printer")
+                                .selected_text(selected.clone())
+                                .width(320.0)
+                                .show_ui(ui, |ui| {
                                     if ui
                                         .selectable_label(
-                                            self.prefs.label_printer == *printer,
-                                            printer,
+                                            self.prefs.label_printer.is_empty(),
+                                            default_label.as_str(),
                                         )
                                         .clicked()
                                     {
-                                        self.prefs.label_printer = printer.clone();
+                                        self.prefs.label_printer.clear();
                                         changed = true;
                                     }
-                                }
-                            });
-                        if compact_icon_button_response(
-                            ui,
-                            palette,
-                            "refresh-cw",
-                            "Обновить список принтеров",
-                        )
-                        .clicked()
-                        {
-                            refresh_printers = true;
-                        }
+                                    for printer in &printers {
+                                        if ui
+                                            .selectable_label(
+                                                self.prefs.label_printer == *printer,
+                                                printer,
+                                            )
+                                            .clicked()
+                                        {
+                                            self.prefs.label_printer = printer.clone();
+                                            changed = true;
+                                        }
+                                    }
+                                });
+                            combo.response.on_hover_text(selected);
+                            if print_refresh_button(ui, palette).clicked() {
+                                refresh_printers = true;
+                            }
+                        });
                     },
                 );
                 settings_row(
@@ -6967,15 +6969,33 @@ impl DctoolsApp {
     }
 
     fn settings_print_footer(&mut self, ui: &mut egui::Ui, palette: &theme::Palette) -> bool {
-        let (line, _) =
-            ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
-        ui.painter().rect_filled(line, 0, palette.border);
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
-            ui.label(hint_text("Изменения применяются сразу", palette));
+        let (rect, _) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 38.0), egui::Sense::hover());
+        ui.painter().rect_filled(rect, 0, palette.card);
+        ui.painter().line_segment(
+            [rect.left_top(), rect.right_top()],
+            egui::Stroke::new(1.0_f32, palette.border),
+        );
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(
+                    rect.shrink2(egui::vec2(10.0, 0.0))
+                        .shrink2(egui::vec2(0.0, 2.0)),
+                )
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        child.horizontal_centered(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            if let Some(icon) = theme::icon("check", palette.success, 12.0) {
+                ui.add(icon);
+            }
+            ui.label(
+                egui::RichText::new("Изменения применяются сразу")
+                    .size(9.5)
+                    .color(palette.muted),
+            );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if style_button(ui, palette, "Сбросить настройки печати", ButtonKind::Ghost)
+                if print_footer_reset_button(ui, palette, "Сбросить настройки печати")
                 {
                     self.show_print_reset_confirm = true;
                 }
@@ -7061,13 +7081,28 @@ impl DctoolsApp {
         ctx: &egui::Context,
     ) -> bool {
         let mut changed = false;
-        let (line, _) =
-            ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
-        ui.painter().rect_filled(line, 0, palette.border);
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
-            ui.label(hint_text("Изменения применяются сразу", palette));
+        let (rect, _) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 38.0), egui::Sense::hover());
+        ui.painter().rect_filled(rect, 0, palette.card);
+        ui.painter().line_segment(
+            [rect.left_top(), rect.right_top()],
+            egui::Stroke::new(1.0_f32, palette.border),
+        );
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(rect.shrink2(egui::vec2(0.0, 2.0)))
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        child.horizontal_centered(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            if let Some(icon) = theme::icon("check", palette.success, 12.0) {
+                ui.add(icon);
+            }
+            ui.label(
+                egui::RichText::new("Изменения применяются сразу")
+                    .size(9.5)
+                    .color(palette.muted),
+            );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 if style_button(ui, palette, "Сбросить до умолчаний", ButtonKind::Ghost)
@@ -12710,10 +12745,16 @@ fn nav_item(
     if active {
         ui.painter()
             .rect_filled(rect, egui::CornerRadius::same(6), palette.accent_soft);
+        let accent_border = egui::Color32::from_rgba_unmultiplied(
+            palette.accent.r(),
+            palette.accent.g(),
+            palette.accent.b(),
+            89,
+        );
         ui.painter().rect_stroke(
             rect,
             egui::CornerRadius::same(6),
-            egui::Stroke::new(1.0_f32, palette.accent),
+            egui::Stroke::new(1.0_f32, accent_border),
             egui::StrokeKind::Inside,
         );
     } else if hovered {
@@ -12722,6 +12763,8 @@ fn nav_item(
     }
     let color = if active {
         palette.accent
+    } else if hovered {
+        palette.text
     } else {
         palette.muted
     };
@@ -12780,7 +12823,7 @@ fn settings_category_item(
             palette.accent.r(),
             palette.accent.g(),
             palette.accent.b(),
-            115,
+            89,
         );
         ui.painter().rect_stroke(
             rect,
@@ -12794,6 +12837,8 @@ fn settings_category_item(
     }
     let color = if active {
         palette.accent
+    } else if hovered {
+        palette.text
     } else {
         palette.muted
     };
@@ -12806,11 +12851,18 @@ fn settings_category_item(
             if let Some(image) = theme::icon(icon, color, 13.0) {
                 ui.add(image);
             }
-            ui.label(egui::RichText::new(label).size(11.0).color(if active {
-                palette.accent
-            } else {
-                palette.muted
-            }));
+            ui.label(
+                egui::RichText::new(label)
+                    .size(11.0)
+                    .strong()
+                    .color(if active {
+                        palette.accent
+                    } else if hovered {
+                        palette.text
+                    } else {
+                        palette.muted
+                    }),
+            );
         },
     );
     ui.interact(
@@ -12820,6 +12872,14 @@ fn settings_category_item(
     )
     .on_hover_cursor(egui::CursorIcon::PointingHand)
     .clicked()
+}
+
+fn card_title_color(palette: &theme::Palette) -> egui::Color32 {
+    if palette.dark {
+        palette.muted
+    } else {
+        egui::Color32::from_rgb(0x47, 0x55, 0x69)
+    }
 }
 
 fn settings_card_with_margin<R>(
@@ -12842,7 +12902,7 @@ fn settings_card_with_margin<R>(
                     egui::RichText::new(title.to_uppercase())
                         .size(10.0)
                         .strong()
-                        .color(palette.muted),
+                        .color(card_title_color(palette)),
                 );
                 if let Some(hint) = hint {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -12900,7 +12960,7 @@ fn settings_card_right<R>(
                     egui::RichText::new(title.to_uppercase())
                         .size(10.0)
                         .strong()
-                        .color(palette.muted),
+                        .color(card_title_color(palette)),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     add_right(ui);
@@ -13104,7 +13164,7 @@ fn settings_row<R>(
 ) -> R {
     ui.push_id(title, |ui| {
         let total_w = ui.available_width();
-        let left_w = (total_w - 236.0).clamp(140.0, (total_w * 0.62).max(140.0));
+        let left_w = (total_w - 360.0).clamp(140.0, (total_w * 0.56).max(140.0));
         let result = ui
             .horizontal(|ui| {
                 ui.allocate_ui_with_layout(
@@ -13272,10 +13332,10 @@ fn settings_status_pill(
         .inner_margin(egui::Margin::symmetric(6, 2))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                let (dot, _) = ui.allocate_exact_size(egui::vec2(5.0, 5.0), egui::Sense::hover());
-                ui.painter().circle_filled(dot.center(), 2.5, color);
-                ui.label(egui::RichText::new(text).size(9.0).color(color));
+                ui.spacing_mut().item_spacing.x = 6.0;
+                let (dot, _) = ui.allocate_exact_size(egui::vec2(6.0, 6.0), egui::Sense::hover());
+                ui.painter().circle_filled(dot.center(), 3.0, color);
+                ui.label(egui::RichText::new(text).size(10.5).color(color));
             });
         });
 }
@@ -13284,34 +13344,37 @@ fn print_mode_segment(ui: &mut egui::Ui, palette: &theme::Palette, value: &mut S
     let before = value.clone();
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
-        for option in ["Системный диалог", "Без диалога"] {
+        for option in ["Без диалога", "Системный диалог"] {
             let active = value == option;
             let text_color = if active {
                 palette.accent
             } else {
                 palette.muted
             };
+            let border = if active {
+                egui::Color32::from_rgba_unmultiplied(
+                    palette.accent.r(),
+                    palette.accent.g(),
+                    palette.accent.b(),
+                    89,
+                )
+            } else {
+                palette.border
+            };
             let button = egui::Button::new(
                 egui::RichText::new(option)
-                    .size(10.0)
+                    .size(10.5)
                     .strong()
                     .color(text_color),
             )
             .fill(if active {
-                palette.accent_soft
+                palette.card
             } else {
-                palette.field
+                palette.card_alt
             })
-            .stroke(egui::Stroke::new(
-                1.0_f32,
-                if active {
-                    palette.accent
-                } else {
-                    palette.border
-                },
-            ))
+            .stroke(egui::Stroke::new(1.0_f32, border))
             .corner_radius(egui::CornerRadius::same(4))
-            .min_size(egui::vec2(0.0, 23.0));
+            .min_size(egui::vec2(0.0, 24.0));
             if ui.add(button).clicked() {
                 *value = option.to_string();
             }
@@ -13326,7 +13389,7 @@ fn print_copies_input(ui: &mut egui::Ui, palette: &theme::Palette, value: &mut u
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             ui.add_sized(
-                egui::vec2(64.0, 25.0),
+                egui::vec2(64.0, 28.0),
                 egui::DragValue::new(value).range(1..=999).speed(1.0),
             );
             ui.label(egui::RichText::new("шт.").size(10.0).color(palette.muted));
@@ -13341,10 +13404,11 @@ fn print_orientation_combo(
     value: &mut String,
 ) -> bool {
     let before = value.clone();
+    let _ = palette;
     ui.push_id("print_orientation", |ui| {
         egui::ComboBox::from_id_salt("print_orientation_combo")
             .selected_text(value.clone())
-            .width(220.0)
+            .width(320.0)
             .show_ui(ui, |ui| {
                 for option in ["Авто по этикетке", "Книжная", "Альбомная"]
                 {
@@ -13352,16 +13416,16 @@ fn print_orientation_combo(
                 }
             });
     });
-    let _ = palette;
     *value != before
 }
 
 fn print_after_combo(ui: &mut egui::Ui, palette: &theme::Palette, value: &mut String) -> bool {
     let before = value.clone();
+    let _ = palette;
     ui.push_id("print_after", |ui| {
         egui::ComboBox::from_id_salt("print_after_combo")
             .selected_text(value.clone())
-            .width(220.0)
+            .width(320.0)
             .show_ui(ui, |ui| {
                 for option in [
                     "Ничего не делать",
@@ -13372,7 +13436,6 @@ fn print_after_combo(ui: &mut egui::Ui, palette: &theme::Palette, value: &mut St
                 }
             });
     });
-    let _ = palette;
     *value != before
 }
 
@@ -13386,17 +13449,16 @@ fn print_offset_input(
     let before = *value;
     ui.push_id(id, |ui| {
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 3.0;
+            ui.spacing_mut().item_spacing.x = 4.0;
             ui.label(egui::RichText::new(axis).size(10.0).color(palette.muted));
             ui.add_sized(
-                egui::vec2(64.0, 25.0),
+                egui::vec2(64.0, 28.0),
                 egui::DragValue::new(value)
                     .range(-10.0..=10.0)
                     .speed(0.5)
                     .max_decimals(1),
             );
             ui.label(egui::RichText::new("мм").size(10.0).color(palette.muted));
-            ui.add_space(4.0);
         });
     });
     (*value - before).abs() > f32::EPSILON
@@ -13404,10 +13466,10 @@ fn print_offset_input(
 
 fn print_checkbox(ui: &mut egui::Ui, palette: &theme::Palette, value: &mut bool) -> bool {
     let before = *value;
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(72.0, 20.0), egui::Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(82.0, 20.0), egui::Sense::hover());
     let box_rect = egui::Rect::from_min_size(
-        egui::pos2(rect.left(), rect.center().y - 7.0),
-        egui::vec2(14.0, 14.0),
+        egui::pos2(rect.left(), rect.center().y - 8.0),
+        egui::vec2(16.0, 16.0),
     );
     let response = ui
         .interact(rect, ui.id().with("print_checkbox"), egui::Sense::click())
@@ -13436,7 +13498,7 @@ fn print_checkbox(ui: &mut egui::Ui, palette: &theme::Palette, value: &mut bool)
     if *value && let Some(icon) = theme::icon("check", egui::Color32::WHITE, 10.0) {
         ui.put(box_rect, icon);
     }
-    let label_pos = egui::pos2(box_rect.right() + 6.0, rect.center().y);
+    let label_pos = egui::pos2(box_rect.right() + 8.0, rect.center().y);
     ui.painter().text(
         label_pos,
         egui::Align2::LEFT_CENTER,
@@ -13511,6 +13573,74 @@ fn square_prepare(app: &mut DctoolsApp) {
 }
 
 /// Маленькая квадратная кнопка с иконкой (25×25) для карточек.
+fn print_footer_reset_button(ui: &mut egui::Ui, palette: &theme::Palette, label: &str) -> bool {
+    let accent_border = egui::Color32::from_rgba_unmultiplied(
+        palette.accent.r(),
+        palette.accent.g(),
+        palette.accent.b(),
+        89,
+    );
+    let response = ui.scope(|ui| {
+        let visuals = ui.visuals_mut();
+        visuals.widgets.inactive.weak_bg_fill = palette.card;
+        visuals.widgets.inactive.bg_fill = palette.card;
+        visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0_f32, palette.border);
+        visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0_f32, palette.muted);
+        visuals.widgets.hovered.weak_bg_fill = palette.accent_soft;
+        visuals.widgets.hovered.bg_fill = palette.accent_soft;
+        visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0_f32, accent_border);
+        visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.0_f32, palette.accent);
+        visuals.widgets.active.weak_bg_fill = palette.accent_soft;
+        visuals.widgets.active.bg_fill = palette.accent_soft;
+        visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0_f32, palette.accent);
+        visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0_f32, palette.accent);
+        ui.add(
+            egui::Button::new(egui::RichText::new(label).size(11.0))
+                .corner_radius(egui::CornerRadius::same(5))
+                .min_size(egui::vec2(0.0, 28.0)),
+        )
+    });
+    response.inner.clicked()
+}
+
+fn print_refresh_button(ui: &mut egui::Ui, palette: &theme::Palette) -> egui::Response {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(28.0, 28.0), egui::Sense::click());
+    let hovered = ui.rect_contains_pointer(rect);
+    let fill = if hovered {
+        palette.accent_soft
+    } else {
+        palette.card
+    };
+    let stroke = if hovered {
+        palette.accent
+    } else {
+        palette.border
+    };
+    ui.painter()
+        .rect_filled(rect, egui::CornerRadius::same(5), fill);
+    ui.painter().rect_stroke(
+        rect,
+        egui::CornerRadius::same(5),
+        egui::Stroke::new(1.0_f32, stroke),
+        egui::StrokeKind::Inside,
+    );
+    let color = if hovered {
+        palette.accent
+    } else {
+        palette.muted
+    };
+    ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+        ui.centered_and_justified(|ui| {
+            if let Some(image) = theme::icon("refresh-cw", color, 13.0) {
+                ui.add(image);
+            }
+        });
+    });
+    ui.interact(rect, ui.id().with("print_refresh"), egui::Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text("Обновить список принтеров")
+}
+
 fn compact_icon_button_response(
     ui: &mut egui::Ui,
     palette: &theme::Palette,
