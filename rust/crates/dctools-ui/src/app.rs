@@ -3493,9 +3493,20 @@ impl eframe::App for DctoolsApp {
                 if nav_item(ui, &palette, "list", "Слияние CSV", false, expanded).0 {
                     merge_csv_clicked = true;
                 }
-                // Нижняя группа: строка перед ней прижата к подвалу, а смена
-                // скина, «Настройки» и «Развернуть меню» стоят друг под другом.
+                // Нижняя группа: строка перед ней прижата к подвалу, а
+                // «Свернуть/Развернуть меню», смена скина и «Настройки»
+                // стоят друг под другом; переключатель меню — первым.
                 ui.add_space((ui.available_height() - 106.0).max(0.0));
+                let toggle_label = if expanded {
+                    "Свернуть меню"
+                } else {
+                    "Развернуть меню"
+                };
+                if nav_item(ui, &palette, "panel-left", toggle_label, false, expanded).0 {
+                    self.sidebar_expanded = !self.sidebar_expanded;
+                    self.prefs.sidebar_expanded = self.sidebar_expanded;
+                    let _ = self.current_settings().save(&settings_path());
+                }
                 let skin_label = format!("Сменить скин: {}", self.skin.title());
                 if nav_item(ui, &palette, self.skin.icon(), &skin_label, false, expanded).0 {
                     self.skin = self.skin.next();
@@ -3517,16 +3528,6 @@ impl eframe::App for DctoolsApp {
                     if self.show_settings {
                         self.printers_loaded = false;
                     }
-                }
-                let toggle_label = if expanded {
-                    "Свернуть меню"
-                } else {
-                    "Развернуть меню"
-                };
-                if nav_item(ui, &palette, "panel-left", toggle_label, false, expanded).0 {
-                    self.sidebar_expanded = !self.sidebar_expanded;
-                    self.prefs.sidebar_expanded = self.sidebar_expanded;
-                    let _ = self.current_settings().save(&settings_path());
                 }
             });
         if merge_csv_clicked {
@@ -5881,9 +5882,17 @@ impl DctoolsApp {
         let mut toggle = false;
         let title_h = 30.0;
         let buttons_w = 114.0;
-        let top_color = egui::Color32::from_rgb(0x16, 0x1b, 0x25);
-        let bottom_color = egui::Color32::from_rgb(0x12, 0x16, 0x1f);
-        let nav_color = egui::Color32::from_rgb(0xa8, 0xb3, 0xc7);
+        let top_color = if palette.dark {
+            egui::Color32::from_rgb(0x16, 0x1b, 0x25)
+        } else {
+            palette.card
+        };
+        let bottom_color = if palette.dark {
+            egui::Color32::from_rgb(0x12, 0x16, 0x1f)
+        } else {
+            palette.panel
+        };
+        let nav_color = palette.text;
         egui::TopBottomPanel::top("title_bar")
             .resizable(false)
             .exact_height(title_h)
@@ -5977,7 +5986,7 @@ impl DctoolsApp {
                     egui::Stroke::new(
                         1.2_f32,
                         if response_min.hovered() {
-                            egui::Color32::from_rgb(0xee, 0xf2, 0xf9)
+                            palette.text
                         } else {
                             nav_color
                         },
@@ -6000,7 +6009,7 @@ impl DctoolsApp {
                 if let Some(image) = theme::icon(
                     "square",
                     if response_toggle.hovered() {
-                        egui::Color32::from_rgb(0xee, 0xf2, 0xf9)
+                        palette.text
                     } else {
                         nav_color
                     },
