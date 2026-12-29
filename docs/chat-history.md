@@ -1341,3 +1341,11 @@ eye, 4 строки этикетки — на месте. `cargo fmt`, `cargo cl
   workspace — зелёные. Собран установщик `output\dctools-rust_setup.exe`
   (36 905 652 байта) с `dctools-jasper.jar` и шаблонами `jasperreports`;
   хеш JAR совпадает с `jasper\target`.
+- **Исправлено зависание при клике по «Встроенный / Jasper».** По жалобе
+  пользователя запущен 3.0.5, зависание воспроизведено и снят стек `cdb`:
+  `engine_segment` → `egui::Context::write` → `RawRwLock::lock_exclusive_slow`.
+  Причина — `response.clicked()` вызывался внутри `ui.input(...)` и повторно
+  захватывал блокировку egui. В `engine_segment` проверка клика вынесена из
+  замыкания `ui.input`. Проверки: `cargo fmt`, `clippy -D warnings` — чисто,
+  тесты `dctools-ui` — 70/70; живой клик по переключателю дважды подряд —
+  приложение остаётся отзывчивым.

@@ -10181,16 +10181,15 @@ fn engine_segment(
         egui::vec2(width, metrics::CONTROLS_HEIGHT),
         egui::Sense::click(),
     );
-    let (hover_pos, click_pos) = ui.input(|input| {
-        (
-            input.pointer.hover_pos(),
-            if response.clicked() {
-                input.pointer.interact_pos()
-            } else {
-                None
-            },
-        )
-    });
+    let hover_pos = ui.input(|input| input.pointer.hover_pos());
+    // Не вызывать response.clicked() внутри ui.input: ui.input удерживает
+    // блокировку контекста egui, а response.clicked() снова обращается к ctx.input,
+    // что приводит к взаимной блокировке (RawRwLock) при клике по переключателю.
+    let click_pos = if response.clicked() {
+        ui.input(|input| input.pointer.interact_pos())
+    } else {
+        None
+    };
     ui.painter()
         .rect_filled(rect, egui::CornerRadius::same(7), palette.field);
     ui.painter().rect_stroke(
