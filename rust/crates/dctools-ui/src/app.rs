@@ -893,7 +893,7 @@ impl DctoolsApp {
             app.apply_auto_theme(&cc.egui_ctx);
         }
         if let Some(hwnd) = native_hwnd {
-            apply_rounded_window(&cc.egui_ctx, hwnd, 10);
+            apply_rounded_window(hwnd, 10);
         }
         app
     }
@@ -1120,17 +1120,14 @@ impl DctoolsApp {
         self.set_status(format!("Масштаб интерфейса: {percent}%"), false);
     }
 
-    fn sync_rounded_region(&mut self, ctx: &egui::Context) {
+    fn sync_rounded_region(&mut self, _ctx: &egui::Context) {
         let Some(hwnd) = self.window_hwnd else {
             return;
         };
-        let Some(inner) = ctx.input(|i| i.viewport().inner_rect) else {
-            return;
-        };
-        let size = (inner.width().round() as i32, inner.height().round() as i32);
+        let size = window_pixel_size(hwnd as *mut std::ffi::c_void);
         if size.0 > 0 && size.1 > 0 && size != self.last_window_region {
             self.last_window_region = size;
-            apply_rounded_window(ctx, hwnd as *mut std::ffi::c_void, 10);
+            apply_rounded_window(hwnd as *mut std::ffi::c_void, 10);
         }
     }
 
@@ -14455,19 +14452,48 @@ fn compact_style_row(
     });
 }
 
+/// Размер окна в физических пикселях: `SetWindowRgn` работает в пикселях,
+/// а `inner_rect` egui — в логических points (с учётом зума и DPI). Раньше
+/// регион строился по points и обрезал окно справа и снизу.
+#[cfg(windows)]
+fn window_pixel_size(hwnd: *mut std::ffi::c_void) -> (i32, i32) {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect;
+
+    let mut rect = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    let ok = unsafe { GetClientRect(hwnd as _, &mut rect) };
+    if ok == 0 {
+        return (0, 0);
+    }
+    (
+        (rect.right - rect.left).max(0),
+        (rect.bottom - rect.top).max(0),
+    )
+}
+
+#[cfg(not(windows))]
+fn window_pixel_size(_hwnd: *mut std::ffi::c_void) -> (i32, i32) {
+    (0, 0)
+}
+
 /// Округлого окна: рендерим закруглённую маску через Win32 API.
 #[cfg(windows)]
-fn apply_rounded_window(ctx: &egui::Context, hwnd: *mut std::ffi::c_void, radius: i32) {
+fn apply_rounded_window(hwnd: *mut std::ffi::c_void, radius: i32) {
     use windows_sys::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
 
-    let inner = ctx.input(|i| i.viewport().inner_rect);
-    let Some(inner) = inner else { return };
-    let (w, h) = (inner.width() as i32, inner.height() as i32);
+    let (w, h) = window_pixel_size(hwnd);
     if w <= 0 || h <= 0 {
         return;
     }
     unsafe {
-        let region = CreateRoundRectRgn(0, 0, w, h, radius * 2, radius * 2);
+        // CreateRoundRectRgn не включает правую и нижнюю границы — +1 px,
+        // чтобы область покрывала окно целиком.
+        let region = CreateRoundRectRgn(0, 0, w + 1, h + 1, radius * 2, radius * 2);
         if region != 0 {
             let _ = SetWindowRgn(hwnd as _, region, 1);
         }
@@ -14475,7 +14501,7 @@ fn apply_rounded_window(ctx: &egui::Context, hwnd: *mut std::ffi::c_void, radius
 }
 
 #[cfg(not(windows))]
-fn apply_rounded_window(_ctx: &egui::Context, _hwnd: *mut std::ffi::c_void, _radius: i32) {}
+fn apply_rounded_window(_hwnd: *mut std::ffi::c_void, _radius: i32) {}
 
 /// Получаем нативный HWND окна.
 #[cfg(windows)]
