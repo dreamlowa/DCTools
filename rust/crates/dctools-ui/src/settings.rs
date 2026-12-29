@@ -23,11 +23,6 @@ pub struct Settings {
     pub skipped_update: Option<String>,
     #[serde(default)]
     pub prefs: AppPrefs,
-    /// Последний выбранный раздел: сохраняется между запусками и обновлениями.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_tab: Option<String>,
-    #[serde(default)]
-    pub show_settings: bool,
     #[serde(default)]
     pub scanner_baud: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -40,9 +35,6 @@ pub struct Settings {
     pub scanner_stop_bits: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scanner_flow: Option<String>,
-    /// Выбранная категория в разделе «Настройки».
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub settings_tab: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub watch_folder: Option<String>,
     /// Пользовательские параметры этикетки, которые должны пережить перезапуск.
@@ -377,15 +369,12 @@ mod tests {
             recent_files: vec![r"C:\Users\me\Downloads\codes.csv".to_string()],
             skipped_update: Some("binary:2.0.7:20261216-161119".to_string()),
             prefs,
-            last_tab: Some("single".to_string()),
-            show_settings: true,
             scanner_baud: 115200,
             scanner_port: Some("COM4".to_string()),
             scanner_data_bits: Some(7),
             scanner_parity: Some("Even".to_string()),
             scanner_stop_bits: Some(2),
             scanner_flow: Some("RTS/CTS".to_string()),
-            settings_tab: Some(3),
             watch_folder: Some(r"C:\Scan".to_string()),
             label_code_pos: Some("left".to_string()),
             label_date_format: Some("ДД.ММ.ГГГГ".to_string()),
@@ -420,8 +409,6 @@ mod tests {
         )
         .expect("старый конфиг читается");
         assert_eq!(settings.output_dir.as_deref(), Some(r"D:\out"));
-        assert!(settings.last_tab.is_none());
-        assert!(!settings.show_settings);
         assert_eq!(settings.scanner_baud, 0);
         assert!(settings.scanner_port.is_none());
         assert!(settings.watch_folder.is_none());

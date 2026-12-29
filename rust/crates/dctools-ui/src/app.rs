@@ -84,49 +84,6 @@ impl Tab {
             Self::Journal => "Журнал",
         }
     }
-
-    /// Стабильный ключ для конфига (переживает переименование вкладки).
-    fn key(self) -> &'static str {
-        match self {
-            Self::Labels => "labels",
-            Self::Single => "single",
-            Self::Quick => "quick",
-            Self::Scanner => "scanner",
-            Self::PdfToCsv => "pdf_to_csv",
-            Self::Merge => "merge",
-            Self::Converter => "converter",
-            Self::Journal => "journal",
-        }
-    }
-
-    fn from_key(key: &str) -> Option<Self> {
-        match key.trim() {
-            "labels" => Some(Self::Labels),
-            "single" => Some(Self::Single),
-            "quick" => Some(Self::Quick),
-            "scanner" => Some(Self::Scanner),
-            "pdf_to_csv" => Some(Self::PdfToCsv),
-            "merge" => Some(Self::Merge),
-            "converter" => Some(Self::Converter),
-            "journal" => Some(Self::Journal),
-            _ => None,
-        }
-    }
-
-    /// Раздел по русскому названию из настройки «Стартовый экран».
-    fn from_title(title: &str) -> Option<Self> {
-        match title.trim() {
-            "Этикетки DataMatrix" => Some(Self::Labels),
-            "Этикетка" => Some(Self::Single),
-            "Быстрый DataMatrix" => Some(Self::Quick),
-            "Сканер" => Some(Self::Scanner),
-            "PDF → CSV" => Some(Self::PdfToCsv),
-            "Объединение PDF" => Some(Self::Merge),
-            "Конвертер" => Some(Self::Converter),
-            "Журнал" => Some(Self::Journal),
-            _ => None,
-        }
-    }
 }
 
 /// Ключи расположения DataMatrix для конфига.
@@ -173,9 +130,6 @@ fn flow_from_key(key: &str) -> Option<dctools_scan::FlowControl> {
 /// изменении (не только при выходе).
 #[derive(Clone, PartialEq, Eq)]
 struct PersistedUiState {
-    tab: Tab,
-    show_settings: bool,
-    settings_tab: usize,
     scanner_port: Option<String>,
     scanner_baud: u32,
     scanner_data_bits: u8,
@@ -1026,37 +980,18 @@ impl DctoolsApp {
         if let Some(flow) = saved.scanner_flow.as_deref().and_then(flow_from_key) {
             self.scanner.flow = flow;
         }
-        if let Some(tab) = saved.settings_tab {
-            self.settings_tab = tab;
-        }
         self.watch.selected_folder = saved
             .watch_folder
             .as_deref()
             .map(str::trim)
             .filter(|p| !p.is_empty())
             .map(PathBuf::from);
-        let start = if self.prefs.restore_last_screen {
-            saved
-                .last_tab
-                .as_deref()
-                .and_then(Tab::from_key)
-                .or_else(|| Tab::from_title(&self.prefs.start_screen))
-        } else {
-            Tab::from_title(&self.prefs.start_screen)
-        }
-        .unwrap_or(Tab::Labels);
-        self.tab = start;
-        self.last_tab = start;
-        self.show_settings = self.prefs.restore_last_screen && saved.show_settings;
         self.persisted_ui = Some(self.ui_state());
     }
 
     /// Текущий снимок сохраняемого состояния интерфейса.
     fn ui_state(&self) -> PersistedUiState {
         PersistedUiState {
-            tab: self.tab,
-            show_settings: self.show_settings,
-            settings_tab: self.settings_tab,
             scanner_port: self.scanner.port.clone(),
             scanner_baud: self.scanner.baud,
             scanner_data_bits: self.scanner.data_bits,
@@ -1147,15 +1082,12 @@ impl DctoolsApp {
             recent_files: self.recent_files.clone(),
             skipped_update: self.skipped_update.clone(),
             prefs,
-            last_tab: Some(self.tab.key().to_string()),
-            show_settings: self.show_settings,
             scanner_baud: self.scanner.baud,
             scanner_port: self.scanner.port.clone(),
             scanner_data_bits: Some(self.scanner.data_bits),
             scanner_parity: Some(self.scanner.parity.label().to_string()),
             scanner_stop_bits: Some(self.scanner.stop_bits),
             scanner_flow: Some(self.scanner.flow.label().to_string()),
-            settings_tab: Some(self.settings_tab),
             watch_folder: self
                 .watch
                 .selected_folder
@@ -14570,20 +14502,7 @@ mod tests {
     }
 
     #[test]
-    fn tab_and_code_pos_keys_round_trip() {
-        for tab in [
-            Tab::Labels,
-            Tab::Single,
-            Tab::Quick,
-            Tab::Scanner,
-            Tab::PdfToCsv,
-            Tab::Merge,
-            Tab::Converter,
-            Tab::Journal,
-        ] {
-            assert_eq!(Tab::from_key(tab.key()), Some(tab));
-            assert_eq!(Tab::from_title(tab.title()), Some(tab));
-        }
+    fn code_pos_scanner_and_flow_keys_round_trip() {
         for pos in [
             CodePos::Center,
             CodePos::Left,
@@ -14592,6 +14511,20 @@ mod tests {
             CodePos::Bottom,
         ] {
             assert_eq!(code_pos_from_key(code_pos_key(pos)), Some(pos));
+        }
+        for parity in [
+            dctools_scan::Parity::None,
+            dctools_scan::Parity::Even,
+            dctools_scan::Parity::Odd,
+        ] {
+            assert_eq!(parity_from_key(parity.label()), Some(parity));
+        }
+        for flow in [
+            dctools_scan::FlowControl::None,
+            dctools_scan::FlowControl::RtsCts,
+            dctools_scan::FlowControl::XonXoff,
+        ] {
+            assert_eq!(flow_from_key(flow.label()), Some(flow));
         }
     }
 
