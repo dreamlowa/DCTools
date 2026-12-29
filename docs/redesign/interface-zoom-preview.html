@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DC Tools — превью масштаба интерфейса 70–130%</title>
+<style>
+  :root {
+    --page-bg:#dfe4ed;
+    --panel:#ffffff;
+    --border:#d7dde8;
+    --text:#0f172a;
+    --secondary:#475569;
+    --muted:#64748b;
+    --accent:#7c3aed;
+    --accent-soft:rgba(124,58,237,0.08);
+    --accent-border:rgba(124,58,237,0.35);
+  }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  html, body { min-height:100%; }
+  body {
+    font-family: Inter, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+    font-size:13px; line-height:1.4; color:var(--text);
+    background:linear-gradient(180deg,#e9edf4 0%,#dfe4ed 100%);
+    padding:20px 24px 32px;
+  }
+  .preview-top {
+    max-width:1380px; margin:0 auto 14px;
+    background:var(--panel); border:1px solid var(--border);
+    border-radius:12px; padding:14px 18px;
+    box-shadow:0 8px 26px rgba(15,23,42,0.08);
+  }
+  .preview-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; margin-bottom:12px; }
+  .preview-title { font-size:15px; font-weight:700; }
+  .preview-sub { color:var(--muted); font-size:11.5px; margin-top:2px; }
+  .preview-badge { background:var(--accent-soft); border:1px solid var(--accent-border); color:var(--accent); border-radius:999px; padding:5px 10px; font-size:11px; font-weight:600; white-space:nowrap; }
+  .controls { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+  .zoom-btn {
+    width:36px; height:34px; border:1px solid var(--border); border-radius:6px;
+    background:#fff; color:var(--text); font-size:19px; line-height:1; cursor:pointer;
+    font-weight:600;
+  }
+  .zoom-btn:hover { border-color:var(--accent-border); background:var(--accent-soft); color:var(--accent); }
+  .slider-box { flex:1 1 320px; min-width:220px; display:flex; align-items:center; gap:10px; }
+  input[type=range] { width:100%; accent-color:var(--accent); cursor:pointer; }
+  .zoom-value { min-width:68px; text-align:center; font-size:18px; font-weight:700; color:var(--accent); font-variant-numeric:tabular-nums; }
+  .presets { display:flex; align-items:center; gap:5px; flex-wrap:wrap; }
+  .preset {
+    border:1px solid var(--border); background:#fff; color:var(--secondary);
+    border-radius:5px; padding:5px 9px; font-size:11px; cursor:pointer;
+  }
+  .preset:hover { border-color:var(--accent-border); color:var(--accent); background:var(--accent-soft); }
+  .preset.active { border-color:var(--accent-border); color:var(--accent); background:var(--accent-soft); font-weight:700; }
+  .preview-note { color:var(--muted); font-size:11px; margin-top:10px; display:flex; flex-wrap:wrap; gap:14px; }
+  .preview-note b { color:var(--secondary); font-weight:600; }
+
+  .stage-shell {
+    max-width:1380px; margin:0 auto;
+    background:rgba(255,255,255,0.62);
+    border:1px dashed #c5cedd; border-radius:12px;
+    padding:22px 18px 26px; overflow:auto;
+  }
+  .stage-meta {
+    display:flex; align-items:center; justify-content:space-between; gap:12px;
+    max-width:920px; margin:0 auto 14px; color:var(--secondary); font-size:11.5px;
+  }
+  .stage-meta strong { color:var(--accent); }
+  .stage {
+    display:flex; justify-content:center; align-items:flex-start;
+    min-width:920px;
+  }
+  .scaled-wrap {
+    position:relative; width:920px; height:740px; flex:0 0 auto;
+    transition:width 0.16s ease, height 0.16s ease;
+  }
+  .app-window {
+    width:920px; height:740px; transform-origin:top left;
+    transition:transform 0.16s ease;
+    background:#eef1f6; border:1px solid #d7dde8; border-radius:10px; overflow:hidden;
+    box-shadow:0 20px 60px rgba(15,23,42,0.16), 0 4px 16px rgba(15,23,42,0.08);
+    display:flex; flex-direction:column; font-size:12px; color:#0f172a;
+  }
+  .mock-titlebar {
+    height:30px; flex:0 0 30px; background:#fff; border-bottom:1px solid #d7dde8;
+    display:flex; align-items:center; justify-content:space-between; padding-left:10px;
+    user-select:none;
+  }
+  .mock-title-left { display:flex; align-items:center; gap:8px; min-width:0; }
+  .mock-logo { width:18px; height:18px; border-radius:5px; background:linear-gradient(135deg,#a78bfa,#7c3aed); display:grid; place-items:center; color:#fff; font-size:8px; font-weight:800; }
+  .mock-title-text { font-size:11.5px; color:#475569; white-space:nowrap; }
+  .mock-title-text strong { color:#0f172a; font-weight:650; }
+  .mock-win { display:flex; height:30px; }
+  .mock-win span { width:40px; display:grid; place-items:center; color:#475569; font-size:12px; }
+  .mock-win span:last-child:hover { background:#dc2626; color:#fff; }
+
+  .mock-body { flex:1; min-height:0; display:grid; grid-template-columns:48px minmax(0,1fr); }
+  .mock-nav {
+    background:#f7f9fc; border-right:1px solid #d7dde8;
+    display:flex; flex-direction:column; align-items:center; padding:10px 0; gap:4px;
+  }
+  .mock-nav-icon { width:34px; height:34px; border-radius:6px; display:grid; place-items:center; color:#64748b; font-size:15px; }
+  .mock-nav-icon.active { background:rgba(124,58,237,0.08); border:1px solid rgba(124,58,237,0.35); color:#7c3aed; }
+  .mock-nav-sep { width:22px; height:1px; background:#d7dde8; margin:5px 0; }
+  .mock-nav-spacer { flex:1; }
+
+  .mock-settings { display:grid; grid-template-columns:180px minmax(0,1fr); min-height:0; }
+  .mock-cats {
+    background:#f7f9fc; border-right:1px solid #d7dde8; padding:10px 8px;
+    display:flex; flex-direction:column; gap:2px; overflow:hidden;
+  }
+  .mock-cat-label { font-size:9px; text-transform:uppercase; letter-spacing:0.08em; color:#64748b; font-weight:700; padding:4px 8px 8px; }
+  .mock-cat { height:28px; display:flex; align-items:center; gap:8px; padding:0 9px; border-radius:5px; border:1px solid transparent; color:#475569; font-size:11px; font-weight:500; }
+  .mock-cat.active { background:rgba(124,58,237,0.08); border-color:rgba(124,58,237,0.35); color:#7c3aed; font-weight:600; }
+
+  .mock-panel { display:grid; grid-template-rows:minmax(0,1fr) auto; min-height:0; }
+  .mock-scroll { padding:12px 14px 10px; display:flex; flex-direction:column; gap:10px; min-height:0; overflow:hidden; }
+  .mock-card { background:#fff; border:1px solid #d7dde8; border-radius:7px; padding:10px 12px 8px; }
+  .mock-card-head { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:4px; }
+  .mock-card-title { font-size:10.5px; font-weight:700; text-transform:uppercase; letter-spacing:0.06em; color:#475569; }
+  .mock-card-hint { font-size:9.5px; color:#64748b; }
+  .mock-row { display:flex; align-items:center; justify-content:space-between; gap:14px; padding:8px 0; border-bottom:1px solid #eef1f6; min-height:52px; }
+  .mock-row:last-child { border-bottom:none; padding-bottom:4px; }
+  .mock-info { flex:1 1 auto; min-width:0; }
+  .mock-label { font-size:11.5px; color:#0f172a; font-weight:550; }
+  .mock-desc { font-size:10px; color:#64748b; margin-top:2px; line-height:1.35; }
+  .mock-control { flex:0 0 auto; display:flex; align-items:center; gap:6px; }
+  .mock-select, .mock-input { height:28px; background:#fff; border:1px solid #d7dde8; border-radius:5px; padding:0 9px; color:#0f172a; font:inherit; font-size:11px; }
+  .mock-select { width:320px; max-width:100%; }
+  .mock-input.num { width:64px; text-align:right; }
+  .mock-unit { font-size:10px; color:#64748b; }
+  .mock-icon-btn { width:28px; height:28px; border:1px solid #d7dde8; border-radius:5px; background:#fff; color:#64748b; display:grid; place-items:center; font-size:15px; }
+  .mock-icon-btn:hover { color:#7c3aed; border-color:rgba(124,58,237,0.35); background:rgba(124,58,237,0.08); }
+  .mock-seg { display:inline-flex; background:#eef1f6; border:1px solid #d7dde8; border-radius:5px; padding:2px; gap:2px; height:28px; }
+  .mock-seg span { display:flex; align-items:center; padding:0 10px; border:1px solid transparent; border-radius:4px; font-size:10.5px; color:#475569; }
+  .mock-seg span.active { background:#fff; border-color:rgba(124,58,237,0.35); color:#7c3aed; font-weight:600; }
+  .mock-pill { display:inline-flex; align-items:center; gap:6px; padding:4px 10px; border-radius:999px; border:1px solid rgba(22,163,74,0.35); background:rgba(22,163,74,0.1); color:#16a34a; font-size:10.5px; font-weight:550; }
+  .mock-pill i { width:6px; height:6px; border-radius:50%; background:currentColor; display:block; }
+  .mock-check { display:flex; align-items:center; gap:8px; font-size:11px; color:#0f172a; }
+  .mock-check i { width:16px; height:16px; border-radius:4px; border:1.5px solid #7c3aed; background:#7c3aed; display:grid; place-items:center; color:#fff; font-size:10px; font-style:normal; }
+  .mock-btn { height:28px; padding:0 12px; border-radius:5px; border:1px solid #c1c9d6; background:#fff; color:#0f172a; font-size:11px; display:inline-flex; align-items:center; gap:6px; white-space:nowrap; }
+  .mock-btn.ghost { border-color:#d7dde8; color:#475569; }
+  .mock-footer { height:38px; background:#fff; border-top:1px solid #d7dde8; display:flex; align-items:center; justify-content:space-between; padding:0 14px; gap:10px; }
+  .mock-footer-hint { display:flex; align-items:center; gap:6px; color:#64748b; font-size:10px; }
+  .mock-footer-hint b { color:#16a34a; }
+  .mock-status { height:24px; background:#fff; border-top:1px solid #d7dde8; display:flex; align-items:center; justify-content:space-between; padding:0 12px; font-size:10px; color:#64748b; }
+  .mock-status-left { display:flex; align-items:center; gap:6px; }
+  .mock-status-left i { width:6px; height:6px; border-radius:50%; background:#16a34a; display:block; }
+
+  .preview-foot { max-width:1380px; margin:14px auto 0; color:var(--muted); font-size:11px; line-height:1.55; }
+  .preview-foot b { color:var(--secondary); }
+</style>
+</head>
+<body>
+
+<section class="preview-top">
+  <div class="preview-head">
+    <div>
+      <h1 class="preview-title">Превью: масштаб интерфейса DC Tools</h1>
+      <div class="preview-sub">Текущий макет 3.0.13 принят за 110%. Новый базовый масштаб — 100%; диапазон — 70–130% с шагом 10%.</div>
+    </div>
+    <div class="preview-badge">Пропорциональное масштабирование всего окна</div>
+  </div>
+  <div class="controls">
+    <button class="zoom-btn" id="minus" type="button" aria-label="Уменьшить">−</button>
+    <div class="slider-box">
+      <input id="zoom" type="range" min="70" max="130" step="10" value="100" aria-label="Масштаб интерфейса">
+      <div class="zoom-value" id="zoomValue">100%</div>
+    </div>
+    <button class="zoom-btn" id="plus" type="button" aria-label="Увеличить">+</button>
+    <div class="presets" id="presets">
+      <button class="preset" type="button" data-zoom="70">70%</button>
+      <button class="preset" type="button" data-zoom="80">80%</button>
+      <button class="preset" type="button" data-zoom="90">90%</button>
+      <button class="preset active" type="button" data-zoom="100">100%</button>
+      <button class="preset" type="button" data-zoom="110">110% · сейчас</button>
+      <button class="preset" type="button" data-zoom="120">120%</button>
+      <button class="preset" type="button" data-zoom="130">130%</button>
+    </div>
+  </div>
+  <div class="preview-note">
+    <span><b>100%</b> — новый базовый размер: текущий вид × 100/110 = 90.9%</span>
+    <span><b>110%</b> — текущий вид (макет из ТЗ)</span>
+    <span><b>Диапазон</b> — от 70% до 130%</span>
+  </div>
+</section>
+
+<section class="stage-shell">
+  <div class="stage-meta" id="stageMeta">
+    <span>Предпросмотр окна: <strong id="stageZoom">100%</strong></span>
+    <span id="stageRelative">Относительно текущего 110%: 90.9%</span>
+  </div>
+  <div class="stage">
+    <div class="scaled-wrap" id="scaledWrap">
+      <div class="app-window" id="appWindow">
+
+        <div class="mock-titlebar">
+          <div class="mock-title-left">
+            <div class="mock-logo">DC</div>
+            <div class="mock-title-text"><strong>DC Tools</strong> — Настройки</div>
+          </div>
+          <div class="mock-win"><span>—</span><span>□</span><span>×</span></div>
+        </div>
+
+        <div class="mock-body">
+          <aside class="mock-nav">
+            <div class="mock-nav-icon">▦</div>
+            <div class="mock-nav-icon">▤</div>
+            <div class="mock-nav-icon">▥</div>
+            <div class="mock-nav-icon">⌗</div>
+            <div class="mock-nav-icon">▣</div>
+            <div class="mock-nav-sep"></div>
+            <div class="mock-nav-icon">⌗</div>
+            <div class="mock-nav-icon">▤</div>
+            <div class="mock-nav-icon">▥</div>
+            <div class="mock-nav-icon">⌗</div>
+            <div class="mock-nav-icon">▤</div>
+            <div class="mock-nav-spacer"></div>
+            <div class="mock-nav-icon">☀</div>
+            <div class="mock-nav-icon active">⚙</div>
+          </aside>
+
+          <div class="mock-settings">
+            <aside class="mock-cats">
+              <div class="mock-cat-label">Настройки</div>
+              <div class="mock-cat">Общие</div>
+              <div class="mock-cat active">Печать</div>
+              <div class="mock-cat">Этикетка</div>
+              <div class="mock-cat">Экспорт PDF</div>
+              <div class="mock-cat">Проверка</div>
+              <div class="mock-cat">Сканер</div>
+              <div class="mock-cat">Пути и папки</div>
+              <div class="mock-cat">Журнал</div>
+              <div class="mock-cat">Обновления</div>
+              <div class="mock-cat">О программе</div>
+              <div class="mock-cat">Автоматизация</div>
+            </aside>
+
+            <div class="mock-panel">
+              <div class="mock-scroll">
+                <section class="mock-card">
+                  <div class="mock-card-head">
+                    <span class="mock-card-title">Принтер</span>
+                    <span class="mock-card-hint">Куда печатать по кнопке «Печать»</span>
+                  </div>
+                  <div class="mock-row">
+                    <div class="mock-info">
+                      <div class="mock-label">Принтер для этикеток</div>
+                      <div class="mock-desc">Пусто — принтер Windows по умолчанию</div>
+                    </div>
+                    <div class="mock-control">
+                      <div class="mock-select">Как в Windows — Microsoft Print to PDF ▾</div>
+                      <div class="mock-icon-btn">⟳</div>
+                    </div>
+                  </div>
+                  <div class="mock-row">
+                    <div class="mock-info">
+                      <div class="mock-label">Способ печати</div>
+                      <div class="mock-desc">Диалог Windows или сразу на принтер без подтверждения</div>
+                    </div>
+                    <div class="mock-control">
+                      <div class="mock-seg"><span>Без диалога</span><span class="active">Системный диалог</span></div>
+                    </div>
+                  </div>
+                  <div class="mock-row">
+                    <div class="mock-info">
+                      <div class="mock-label">Статус принтера</div>
+                      <div class="mock-desc">Текущее состояние выбранного устройства</div>
+                    </div>
+                    <div class="mock-control"><span class="mock-pill"><i></i>Онлайн · по умолчанию</span></div>
+                  </div>
+                </section>
+
+                <section class="mock-card">
+                  <div class="mock-card-head">
+                    <span class="mock-card-title">Параметры задания</span>
+                    <span class="mock-card-hint">Копии, ориентация, калибровка</span>
+                  </div>
+                  <div class="mock-row">
+                    <div class="mock-info">
+                      <div class="mock-label">Количество копий</div>
+                      <div class="mock-desc">Сколько экземпляров печатать по умолчанию</div>
+                    </div>
+                    <div class="mock-control"><span class="mock-unit">шт.</span><input class="mock-input num" value="1" readonly></div>
+                  </div>
+                  <div class="mock-row">
+                    <div class="mock-info">
+                      <div class="mock-label">Ориентация</div>
+                      <div class="mock-desc">Авто — по ориентации этикетки (30×20 — альбомная)</div>
+                    </div>
+                    <div class="mock-control"><div class="mock-select">Авто по этикетке ▾</div></div>
+                  </div>
+                  <div class="mock-row">
+                    <div class="mock-info">
+                      <div class="mock-label">Смещение печати</div>
+                      <div class="mock-desc">Калибровка термопринтера: сдвиг по X и Y, мм</div>
+                    </div>
+                    <div class="mock-control"><span class="mock-unit">X</span><input class="mock-input num" value="0" readonly><span class="mock-unit">мм</span><span class="mock-unit">Y</span><input class="mock-input num" value="0" readonly><span class="mock-unit">мм</span></div>
+                  </div>
+                  <div class="mock-row">
+                    <div class="mock-info">
+                      <div class="mock-label">Вписать в размер этикетки</div>
+                      <div class="mock-desc">Масштабировать PDF под рулон, если размеры не совпали</div>
+                    </div>
+                    <div class="mock-control"><span class="mock-check"><i>✓</i>Включено</span></div>
+                  </div>
+                </section>
+
+                <section class="mock-card">
+                  <div class="mock-card-head">
+                    <span class="mock-card-title">Проверка и поведение</span>
+                    <span class="mock-card-hint">Тестовая печать</span>
+                  </div>
+                  <div class="mock-row">
+                    <div class="mock-info">
+                      <div class="mock-label">Пробная печать</div>
+                      <div class="mock-desc">Отправить тестовую этикетку 30×20 с EAN-13 на выбранный принтер</div>
+                    </div>
+                    <div class="mock-control"><span class="mock-btn">🖨 Пробная печать</span></div>
+                  </div>
+                  <div class="mock-row">
+                    <div class="mock-info">
+                      <div class="mock-label">После печати</div>
+                      <div class="mock-desc">Что делать после успешной отправки задания</div>
+                    </div>
+                    <div class="mock-control"><div class="mock-select">Ничего не делать ▾</div></div>
+                  </div>
+                  <div class="mock-row">
+                    <div class="mock-info">
+                      <div class="mock-label">Показывать прогресс печати</div>
+                      <div class="mock-desc">Окно со статусом отправки задания на принтер</div>
+                    </div>
+                    <div class="mock-control"><span class="mock-check"><i>✓</i>Включено</span></div>
+                  </div>
+                </section>
+              </div>
+
+              <div class="mock-footer">
+                <div class="mock-footer-hint"><b>✓</b>Изменения применяются сразу</div>
+                <span class="mock-btn ghost">Сбросить настройки печати</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="mock-status">
+          <div class="mock-status-left"><i></i>Готово · Настройки печати · Принтер: как в Windows</div>
+          <div>масштаб интерфейса — предпросмотр</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<div class="preview-foot">
+  <b>Как это работает:</b> масштаб меняет всё окно целиком — размеры текста, отступы, иконки, поля, карточки и панели.
+  Пропорции и сетка остаются неизменными. 100% — новый базовый режим; 110% соответствует текущему макету;
+  70% и 130% — границы диапазона, шаг изменения — 10%. Настройка пользователя сохраняется в конфиге.
+</div>
+
+<script>
+  (function () {
+    const range = document.getElementById('zoom');
+    const value = document.getElementById('zoomValue');
+    const stageZoom = document.getElementById('stageZoom');
+    const stageRelative = document.getElementById('stageRelative');
+    const wrap = document.getElementById('scaledWrap');
+    const appWindow = document.getElementById('appWindow');
+    const presets = Array.from(document.querySelectorAll('.preset'));
+    const BASE_W = 920;
+    const BASE_H = 740;
+    const REFERENCE = 110;
+
+    function apply(zoom) {
+      const n = Number(zoom);
+      const k = n / REFERENCE;
+      value.textContent = n + '%';
+      stageZoom.textContent = n + '%';
+      const relative = (k * 100).toFixed(1).replace('.', ',');
+      stageRelative.textContent = 'Относительно текущего 110%: ' + relative + '%';
+      wrap.style.width = (BASE_W * k) + 'px';
+      wrap.style.height = (BASE_H * k) + 'px';
+      appWindow.style.transform = 'scale(' + k + ')';
+      presets.forEach(function (btn) {
+        btn.classList.toggle('active', Number(btn.dataset.zoom) === n);
+      });
+    }
+
+    range.addEventListener('input', function () { apply(range.value); });
+    document.getElementById('minus').addEventListener('click', function () {
+      range.value = Math.max(Number(range.min), Number(range.value) - 10);
+      apply(range.value);
+    });
+    document.getElementById('plus').addEventListener('click', function () {
+      range.value = Math.min(Number(range.max), Number(range.value) + 10);
+      apply(range.value);
+    });
+    presets.forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        range.value = btn.dataset.zoom;
+        apply(range.value);
+      });
+    });
+    apply(range.value);
+  })();
+</script>
+</body>
+</html>

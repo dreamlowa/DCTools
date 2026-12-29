@@ -38,12 +38,19 @@ fn icon() -> Option<eframe::egui::IconData> {
 
 fn main() -> eframe::Result<()> {
     let title = format!("DC Tools {} — Этикетки DataMatrix", display_version());
+    let saved = settings::Settings::load_merged(
+        &settings::settings_path(),
+        settings::shared_config_path().as_deref(),
+    );
+    let ui_scale = metrics::normalize_scale(saved.prefs.interface_scale);
+    let window_size = metrics::window_size_for_scale(ui_scale);
     let mut viewport = eframe::egui::ViewportBuilder::default()
-        .with_inner_size([metrics::WINDOW_WIDTH, metrics::WINDOW_HEIGHT])
-        .with_min_inner_size([metrics::WINDOW_WIDTH, metrics::WINDOW_HEIGHT])
-        .with_max_inner_size([metrics::WINDOW_WIDTH, metrics::WINDOW_HEIGHT])
+        .with_inner_size(window_size)
+        .with_min_inner_size(window_size)
+        .with_max_inner_size(window_size)
         .with_title(title.clone())
-        .with_decorations(false);
+        .with_decorations(false)
+        .with_transparent(true);
     if let Some(icon) = icon() {
         viewport = viewport.with_icon(icon);
     }

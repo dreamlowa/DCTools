@@ -23,6 +23,70 @@ pub struct Settings {
     pub skipped_update: Option<String>,
     #[serde(default)]
     pub prefs: AppPrefs,
+    /// Последний выбранный раздел: сохраняется между запусками и обновлениями.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_tab: Option<String>,
+    #[serde(default)]
+    pub show_settings: bool,
+    #[serde(default)]
+    pub scanner_baud: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scanner_port: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scanner_data_bits: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scanner_parity: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scanner_stop_bits: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scanner_flow: Option<String>,
+    /// Выбранная категория в разделе «Настройки».
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings_tab: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watch_folder: Option<String>,
+    /// Пользовательские параметры этикетки, которые должны пережить перезапуск.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label_code_pos: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label_date_format: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label_exp_date_format: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label_bold_date: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label_bold_expiry: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label_bold_batch: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label_bold_code: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label_font_pt: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label_font_date: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label_font_expiry: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label_font_batch: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub single_size: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub single_code_pos: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub single_show_code: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quick_show_code: Option<bool>,
+    /// Пути сохранения по вкладкам (если отличаются от общего output_dir).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub single_output_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quick_output_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pdf_output_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merge_output_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub converter_output_dir: Option<String>,
 }
 
 /// Расширенные настройки разделов «Настройки» (предложения из HTML-макета).
@@ -66,6 +130,8 @@ pub struct AppPrefs {
     pub log_max_mb: u32,
     pub log_auto_cleanup: bool,
     pub sidebar_expanded: bool,
+    /// Масштаб интерфейса, проценты: 70–130, шаг 10, по умолчанию 100.
+    pub interface_scale: u16,
     /// Принтер для этикеток (пусто — принтер Windows по умолчанию).
     pub label_printer: String,
     /// Способ печати: «Системный диалог» или «Без диалога».
@@ -134,6 +200,7 @@ impl Default for AppPrefs {
             log_max_mb: 10,
             log_auto_cleanup: true,
             sidebar_expanded: false,
+            interface_scale: crate::metrics::INTERFACE_SCALE_DEFAULT,
             label_printer: String::new(),
             print_mode: "Системный диалог".to_string(),
             print_copies: 1,
@@ -252,13 +319,25 @@ impl Settings {
     }
 
     /// Сохраняет настройки, создавая папку при необходимости.
+    /// Запись атомарная: сначала во временный файл, затем замена.
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
         let text = serde_json::to_string_pretty(self)
             .map_err(|err| std::io::Error::other(err.to_string()))?;
-        std::fs::write(path, text)
+        let temp = path.with_extension("json.tmp");
+        std::fs::write(&temp, text)?;
+        match std::fs::rename(&temp, path) {
+            Ok(()) => Ok(()),
+            Err(first_err) => {
+                // Windows: rename может не заменить существующий файл, если
+                // его держит антивирус или другой процесс. Удаляем старый и
+                // повторяем; при провале возвращаем первую ошибку.
+                let _ = std::fs::remove_file(path);
+                std::fs::rename(&temp, path).map_err(|_| first_err)
+            }
+        }
     }
 }
 
@@ -283,6 +362,12 @@ mod tests {
     fn round_trip() {
         let dir = temp_dir("roundtrip");
         let path = dir.join("rust-settings.json");
+        let prefs = AppPrefs {
+            interface_scale: 120,
+            label_printer: "Zebra ZD230".to_string(),
+            print_copies: 3,
+            ..Default::default()
+        };
         let settings = Settings {
             output_dir: Some(r"C:\Users\me\Downloads".to_string()),
             label_size: Some("15 × 15".to_string()),
@@ -291,11 +376,60 @@ mod tests {
             auto_theme: true,
             recent_files: vec![r"C:\Users\me\Downloads\codes.csv".to_string()],
             skipped_update: Some("binary:2.0.7:20261216-161119".to_string()),
-            prefs: AppPrefs::default(),
+            prefs,
+            last_tab: Some("single".to_string()),
+            show_settings: true,
+            scanner_baud: 115200,
+            scanner_port: Some("COM4".to_string()),
+            scanner_data_bits: Some(7),
+            scanner_parity: Some("Even".to_string()),
+            scanner_stop_bits: Some(2),
+            scanner_flow: Some("RTS/CTS".to_string()),
+            settings_tab: Some(3),
+            watch_folder: Some(r"C:\Scan".to_string()),
+            label_code_pos: Some("left".to_string()),
+            label_date_format: Some("ДД.ММ.ГГГГ".to_string()),
+            label_exp_date_format: Some("ММ.ГГГГ".to_string()),
+            label_bold_date: Some(true),
+            label_bold_expiry: Some(false),
+            label_bold_batch: Some(true),
+            label_bold_code: Some(false),
+            label_font_pt: Some(7.5),
+            label_font_date: Some(6.0),
+            label_font_expiry: Some(6.5),
+            label_font_batch: Some(5.5),
+            single_size: Some("30 × 20".to_string()),
+            single_code_pos: Some("bottom".to_string()),
+            single_show_code: Some(false),
+            quick_show_code: Some(false),
+            single_output_dir: Some(r"C:\Out\Single".to_string()),
+            quick_output_dir: Some(r"C:\Out\Quick".to_string()),
+            pdf_output_dir: Some(r"C:\Out\Pdf".to_string()),
+            merge_output_dir: Some(r"C:\Out\Merge".to_string()),
+            converter_output_dir: Some(r"C:\Out\Convert".to_string()),
         };
         settings.save(&path).expect("сохранение");
         assert_eq!(Settings::load(&path), settings);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn old_config_without_ui_state_gets_defaults() {
+        let settings: Settings = serde_json::from_str(
+            r#"{"output_dir":"D:\\out","prefs":{"language":"Русский","interface_scale":110}}"#,
+        )
+        .expect("старый конфиг читается");
+        assert_eq!(settings.output_dir.as_deref(), Some(r"D:\out"));
+        assert!(settings.last_tab.is_none());
+        assert!(!settings.show_settings);
+        assert_eq!(settings.scanner_baud, 0);
+        assert!(settings.scanner_port.is_none());
+        assert!(settings.watch_folder.is_none());
+        assert!(settings.label_code_pos.is_none());
+        assert!(settings.label_date_format.is_none());
+        assert!(settings.single_size.is_none());
+        assert!(settings.single_code_pos.is_none());
+        assert_eq!(settings.prefs.interface_scale, 110);
     }
 
     #[test]
@@ -360,6 +494,7 @@ mod tests {
             recent_files: Vec::new(),
             skipped_update: None,
             prefs: AppPrefs::default(),
+            ..Settings::default()
         }
         .save(&rust)
         .expect("файл");
@@ -426,5 +561,23 @@ mod tests {
         assert_eq!(prefs.print_show_progress, defaults.print_show_progress);
         assert_eq!(prefs.language, "English");
         assert!(prefs.strict_gtin_check);
+    }
+
+    #[test]
+    fn old_config_without_interface_scale_gets_default_100() {
+        let settings: Settings = serde_json::from_str(r#"{"prefs":{"language":"Русский"}}"#)
+            .expect("старый конфиг читается");
+        assert_eq!(settings.prefs.interface_scale, 100);
+    }
+
+    #[test]
+    fn interface_scale_round_trips() {
+        let prefs = AppPrefs {
+            interface_scale: 120,
+            ..Default::default()
+        };
+        let json = serde_json::to_string(&prefs).expect("сериализация");
+        let restored: AppPrefs = serde_json::from_str(&json).expect("десериализация");
+        assert_eq!(restored.interface_scale, 120);
     }
 }

@@ -84,6 +84,131 @@ impl Tab {
             Self::Journal => "Журнал",
         }
     }
+
+    /// Стабильный ключ для конфига (переживает переименование вкладки).
+    fn key(self) -> &'static str {
+        match self {
+            Self::Labels => "labels",
+            Self::Single => "single",
+            Self::Quick => "quick",
+            Self::Scanner => "scanner",
+            Self::PdfToCsv => "pdf_to_csv",
+            Self::Merge => "merge",
+            Self::Converter => "converter",
+            Self::Journal => "journal",
+        }
+    }
+
+    fn from_key(key: &str) -> Option<Self> {
+        match key.trim() {
+            "labels" => Some(Self::Labels),
+            "single" => Some(Self::Single),
+            "quick" => Some(Self::Quick),
+            "scanner" => Some(Self::Scanner),
+            "pdf_to_csv" => Some(Self::PdfToCsv),
+            "merge" => Some(Self::Merge),
+            "converter" => Some(Self::Converter),
+            "journal" => Some(Self::Journal),
+            _ => None,
+        }
+    }
+
+    /// Раздел по русскому названию из настройки «Стартовый экран».
+    fn from_title(title: &str) -> Option<Self> {
+        match title.trim() {
+            "Этикетки DataMatrix" => Some(Self::Labels),
+            "Этикетка" => Some(Self::Single),
+            "Быстрый DataMatrix" => Some(Self::Quick),
+            "Сканер" => Some(Self::Scanner),
+            "PDF → CSV" => Some(Self::PdfToCsv),
+            "Объединение PDF" => Some(Self::Merge),
+            "Конвертер" => Some(Self::Converter),
+            "Журнал" => Some(Self::Journal),
+            _ => None,
+        }
+    }
+}
+
+/// Ключи расположения DataMatrix для конфига.
+fn code_pos_key(pos: CodePos) -> &'static str {
+    match pos {
+        CodePos::Center => "center",
+        CodePos::Left => "left",
+        CodePos::Right => "right",
+        CodePos::Top => "top",
+        CodePos::Bottom => "bottom",
+    }
+}
+
+fn code_pos_from_key(key: &str) -> Option<CodePos> {
+    match key.trim() {
+        "center" => Some(CodePos::Center),
+        "left" => Some(CodePos::Left),
+        "right" => Some(CodePos::Right),
+        "top" => Some(CodePos::Top),
+        "bottom" => Some(CodePos::Bottom),
+        _ => None,
+    }
+}
+
+fn parity_from_key(key: &str) -> Option<dctools_scan::Parity> {
+    match key.trim() {
+        "None" => Some(dctools_scan::Parity::None),
+        "Even" => Some(dctools_scan::Parity::Even),
+        "Odd" => Some(dctools_scan::Parity::Odd),
+        _ => None,
+    }
+}
+
+fn flow_from_key(key: &str) -> Option<dctools_scan::FlowControl> {
+    match key.trim() {
+        "None" => Some(dctools_scan::FlowControl::None),
+        "RTS/CTS" => Some(dctools_scan::FlowControl::RtsCts),
+        "XON/XOFF" => Some(dctools_scan::FlowControl::XonXoff),
+        _ => None,
+    }
+}
+
+/// Состояние интерфейса, которое сохраняется в личный конфиг при любом
+/// изменении (не только при выходе).
+#[derive(Clone, PartialEq, Eq)]
+struct PersistedUiState {
+    tab: Tab,
+    show_settings: bool,
+    settings_tab: usize,
+    scanner_port: Option<String>,
+    scanner_baud: u32,
+    scanner_data_bits: u8,
+    scanner_parity: dctools_scan::Parity,
+    scanner_stop_bits: u8,
+    scanner_flow: dctools_scan::FlowControl,
+    watch_folder: Option<String>,
+    output_dir: String,
+    single_output_dir: String,
+    quick_output_dir: String,
+    pdf_output_dir: String,
+    merge_output_dir: String,
+    converter_output_dir: String,
+    label_code_pos: CodePos,
+    label_date_format: DateFormat,
+    label_exp_date_format: DateFormat,
+    labels_size: String,
+    labels_show_code: bool,
+    labels_show_date: bool,
+    labels_show_expiry: bool,
+    labels_show_batch: bool,
+    labels_bold_date: bool,
+    labels_bold_expiry: bool,
+    labels_bold_batch: bool,
+    labels_bold_code: bool,
+    label_font_pt_milli: i32,
+    label_font_date_milli: i32,
+    label_font_expiry_milli: i32,
+    label_font_batch_milli: i32,
+    single_size: String,
+    single_code_pos: CodePos,
+    single_show_code: bool,
+    quick_show_code: bool,
 }
 
 /// Действие из верхнего меню — применяется после отрисовки панелей.
@@ -653,6 +778,10 @@ pub struct DctoolsApp {
     /// Кэш предпросмотра 1:1: ключ входных данных и отрисованная страница
     /// реального PDF. По одному слоту на окно с превью.
     preview_pdf_cache: HashMap<&'static str, (String, Option<egui::TextureHandle>)>,
+    /// Нативный HWND для обновления скруглённой области при смене масштаба.
+    window_hwnd: Option<usize>,
+    /// Последний размер окна, для которого применена скруглённая область.
+    last_window_region: (i32, i32),
     /// Найденный при старте Java-мост JasperReports (Java + jar + шаблоны).
     jasper_engine: Option<JasperEngine>,
     progress: Option<ProgressModal>,
@@ -673,6 +802,8 @@ pub struct DctoolsApp {
     prefs: AppPrefs,
     sidebar_expanded: bool,
     labels_style_details: bool,
+    /// Снимок сохраняемого состояния интерфейса: при изменении пишем конфиг.
+    persisted_ui: Option<PersistedUiState>,
 }
 
 impl DctoolsApp {
@@ -684,39 +815,16 @@ impl DctoolsApp {
             .map(Skin::from_key)
             .unwrap_or_default();
         theme::apply(&cc.egui_ctx, skin);
-        cc.egui_ctx.set_zoom_factor(metrics::UI_SCALE);
+        let ui_scale = metrics::normalize_scale(saved.prefs.interface_scale);
+        cc.egui_ctx.set_zoom_factor(metrics::scale_factor(ui_scale));
+        let native_hwnd = window_hwnd(cc);
         let jasper_engine = JasperEngine::detect();
         let mut labels = LabelsState::default();
-        let mut single = SingleState::default();
-        let mut quick = QuickState::default();
-        let mut converter = ConverterState::default();
-        let mut pdf = PdfState::default();
-        let mut merge = MergeState::default();
-        if let Some(dir) = saved.output_dir.as_ref() {
-            let dir = PathBuf::from(dir);
-            labels.output_dir = dir.clone();
-            single.output_dir = dir.clone();
-            quick.output_dir = dir.clone();
-            converter.output_dir = dir.clone();
-            pdf.output_dir = dir.clone();
-            merge.output_dir = dir;
-        }
-        if let Some(size) = saved.label_size {
-            labels.size = size.clone();
-            single.size = size.clone();
-            merge.size = size.clone();
-        }
-        if let Some(dpi) = saved.dpi {
-            pdf.dpi = dpi;
-        }
-        labels.show_date = saved.prefs.show_prod_date_default;
-        labels.show_expiry = saved.prefs.show_expiry_default;
-        labels.show_batch = saved.prefs.show_batch_default;
-        labels.show_code = saved.prefs.show_code_default;
-        labels.bold_date = saved.prefs.default_bold;
-        labels.bold_expiry = saved.prefs.default_bold;
-        labels.bold_batch = saved.prefs.default_bold;
-        labels.bold_code = saved.prefs.default_bold;
+        let single = SingleState::default();
+        let quick = QuickState::default();
+        let converter = ConverterState::default();
+        let pdf = PdfState::default();
+        let merge = MergeState::default();
         labels.use_jasper = saved.prefs.labels_jasper && jasper_engine.is_some();
         let mut app = Self {
             tab: Tab::Labels,
@@ -748,13 +856,15 @@ impl DctoolsApp {
             show_scanner_diag: false,
             scanner_diag_text: None,
             watch: WatchState::default(),
-            recent_files: saved.recent_files,
-            skipped_update: saved.skipped_update,
+            recent_files: saved.recent_files.clone(),
+            skipped_update: saved.skipped_update.clone(),
             show_source_files: false,
             show_recent_confirm: false,
             show_code_journal: false,
             code_journal: None,
             preview_pdf_cache: HashMap::new(),
+            window_hwnd: native_hwnd.map(|hwnd| hwnd as usize),
+            last_window_region: (0, 0),
             jasper_engine,
             progress: None,
             load_job: None,
@@ -770,17 +880,267 @@ impl DctoolsApp {
             sidebar_expanded: saved.prefs.sidebar_expanded,
             prefs: saved.prefs.clone(),
             labels_style_details: false,
+            persisted_ui: None,
         };
+        app.apply_saved_settings(&saved);
+        // При первом запуске сразу создаём личный конфиг со всеми настройками,
+        // чтобы он существовал и переживал обновления.
+        let saved_path = settings_path();
+        if !saved_path.exists() {
+            let _ = app.current_settings().save(&saved_path);
+        }
         if app.auto_theme {
             app.apply_auto_theme(&cc.egui_ctx);
         }
-        if let Some(hwnd) = window_hwnd(cc) {
+        if let Some(hwnd) = native_hwnd {
             apply_rounded_window(&cc.egui_ctx, hwnd, 10);
         }
         app
     }
 
+    /// Применяет сохранённые выборы пользователя к экранам и вкладкам.
+    fn apply_saved_settings(&mut self, saved: &Settings) {
+        if let Some(dir) = saved.output_dir.as_deref().filter(|p| !p.trim().is_empty()) {
+            let dir = PathBuf::from(dir);
+            self.labels.output_dir = dir.clone();
+            self.single.output_dir = dir.clone();
+            self.quick.output_dir = dir.clone();
+            self.converter.output_dir = dir.clone();
+            self.pdf.output_dir = dir.clone();
+            self.merge.output_dir = dir;
+        }
+        for (saved_dir, target) in [
+            (&saved.single_output_dir, &mut self.single.output_dir),
+            (&saved.quick_output_dir, &mut self.quick.output_dir),
+            (&saved.pdf_output_dir, &mut self.pdf.output_dir),
+            (&saved.merge_output_dir, &mut self.merge.output_dir),
+            (&saved.converter_output_dir, &mut self.converter.output_dir),
+        ] {
+            if let Some(dir) = saved_dir
+                .as_deref()
+                .map(str::trim)
+                .filter(|p| !p.is_empty())
+            {
+                *target = PathBuf::from(dir);
+            }
+        }
+        if let Some(size) = saved.label_size.as_deref().filter(|s| !s.trim().is_empty()) {
+            self.labels.size = size.to_string();
+            self.merge.size = size.to_string();
+            if saved.single_size.is_none() {
+                self.single.size = size.to_string();
+            }
+        }
+        if let Some(size) = saved
+            .single_size
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+        {
+            self.single.size = size.to_string();
+        }
+        if let Some(dpi) = saved.dpi {
+            self.pdf.dpi = dpi;
+        }
+        self.labels.show_date = self.prefs.show_prod_date_default;
+        self.labels.show_expiry = self.prefs.show_expiry_default;
+        self.labels.show_batch = self.prefs.show_batch_default;
+        self.labels.show_code = self.prefs.show_code_default;
+        self.labels.bold_date = self.prefs.default_bold;
+        self.labels.bold_expiry = self.prefs.default_bold;
+        self.labels.bold_batch = self.prefs.default_bold;
+        self.labels.bold_code = self.prefs.default_bold;
+        self.labels.use_jasper = self.prefs.labels_jasper && self.jasper_engine.is_some();
+        if let Some(pos) = saved.label_code_pos.as_deref().and_then(code_pos_from_key) {
+            self.labels.code_pos = pos;
+        }
+        if let Some(fmt) = saved
+            .label_date_format
+            .as_deref()
+            .and_then(DateFormat::from_label)
+        {
+            self.labels.prod_format = fmt;
+            if saved.label_exp_date_format.is_none() {
+                self.labels.exp_format = fmt;
+            }
+        }
+        if let Some(fmt) = saved
+            .label_exp_date_format
+            .as_deref()
+            .and_then(DateFormat::from_label)
+        {
+            self.labels.exp_format = fmt;
+        }
+        if let Some(v) = saved.label_bold_date {
+            self.labels.bold_date = v;
+        }
+        if let Some(v) = saved.label_bold_expiry {
+            self.labels.bold_expiry = v;
+        }
+        if let Some(v) = saved.label_bold_batch {
+            self.labels.bold_batch = v;
+        }
+        if let Some(v) = saved.label_bold_code {
+            self.labels.bold_code = v;
+        }
+        if let Some(v) = saved.label_font_pt {
+            self.labels.font_pt = v;
+        }
+        if let Some(v) = saved.label_font_date {
+            self.labels.font_date = v;
+        }
+        if let Some(v) = saved.label_font_expiry {
+            self.labels.font_expiry = v;
+        }
+        if let Some(v) = saved.label_font_batch {
+            self.labels.font_batch = v;
+        }
+        if let Some(pos) = saved.single_code_pos.as_deref().and_then(code_pos_from_key) {
+            self.single.code_pos = pos;
+        }
+        if let Some(v) = saved.single_show_code {
+            self.single.show_code = v;
+        }
+        if let Some(v) = saved.quick_show_code {
+            self.quick.show_code = v;
+        }
+        if saved.scanner_baud > 0 {
+            self.scanner.baud = saved.scanner_baud;
+        }
+        if let Some(port) = saved
+            .scanner_port
+            .as_deref()
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+        {
+            self.scanner.port = Some(port.to_string());
+        }
+        if let Some(bits) = saved.scanner_data_bits.filter(|b| matches!(b, 7 | 8)) {
+            self.scanner.data_bits = bits;
+        }
+        if let Some(parity) = saved.scanner_parity.as_deref().and_then(parity_from_key) {
+            self.scanner.parity = parity;
+        }
+        if let Some(bits) = saved.scanner_stop_bits.filter(|b| matches!(b, 1 | 2)) {
+            self.scanner.stop_bits = bits;
+        }
+        if let Some(flow) = saved.scanner_flow.as_deref().and_then(flow_from_key) {
+            self.scanner.flow = flow;
+        }
+        if let Some(tab) = saved.settings_tab {
+            self.settings_tab = tab;
+        }
+        self.watch.selected_folder = saved
+            .watch_folder
+            .as_deref()
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+            .map(PathBuf::from);
+        let start = if self.prefs.restore_last_screen {
+            saved
+                .last_tab
+                .as_deref()
+                .and_then(Tab::from_key)
+                .or_else(|| Tab::from_title(&self.prefs.start_screen))
+        } else {
+            Tab::from_title(&self.prefs.start_screen)
+        }
+        .unwrap_or(Tab::Labels);
+        self.tab = start;
+        self.last_tab = start;
+        self.show_settings = self.prefs.restore_last_screen && saved.show_settings;
+        self.persisted_ui = Some(self.ui_state());
+    }
+
+    /// Текущий снимок сохраняемого состояния интерфейса.
+    fn ui_state(&self) -> PersistedUiState {
+        PersistedUiState {
+            tab: self.tab,
+            show_settings: self.show_settings,
+            settings_tab: self.settings_tab,
+            scanner_port: self.scanner.port.clone(),
+            scanner_baud: self.scanner.baud,
+            scanner_data_bits: self.scanner.data_bits,
+            scanner_parity: self.scanner.parity,
+            scanner_stop_bits: self.scanner.stop_bits,
+            scanner_flow: self.scanner.flow,
+            watch_folder: self
+                .watch
+                .selected_folder
+                .as_ref()
+                .map(|path| path.display().to_string()),
+            output_dir: self.labels.output_dir.display().to_string(),
+            single_output_dir: self.single.output_dir.display().to_string(),
+            quick_output_dir: self.quick.output_dir.display().to_string(),
+            pdf_output_dir: self.pdf.output_dir.display().to_string(),
+            merge_output_dir: self.merge.output_dir.display().to_string(),
+            converter_output_dir: self.converter.output_dir.display().to_string(),
+            label_code_pos: self.labels.code_pos,
+            label_date_format: self.labels.prod_format,
+            label_exp_date_format: self.labels.exp_format,
+            labels_size: self.labels.size.clone(),
+            labels_show_code: self.labels.show_code,
+            labels_show_date: self.labels.show_date,
+            labels_show_expiry: self.labels.show_expiry,
+            labels_show_batch: self.labels.show_batch,
+            labels_bold_date: self.labels.bold_date,
+            labels_bold_expiry: self.labels.bold_expiry,
+            labels_bold_batch: self.labels.bold_batch,
+            labels_bold_code: self.labels.bold_code,
+            label_font_pt_milli: (self.labels.font_pt * 1000.0).round() as i32,
+            label_font_date_milli: (self.labels.font_date * 1000.0).round() as i32,
+            label_font_expiry_milli: (self.labels.font_expiry * 1000.0).round() as i32,
+            label_font_batch_milli: (self.labels.font_batch * 1000.0).round() as i32,
+            single_size: self.single.size.clone(),
+            single_code_pos: self.single.code_pos,
+            single_show_code: self.single.show_code,
+            quick_show_code: self.quick.show_code,
+        }
+    }
+
+    /// Применяет масштаб без проверки изменений и записи конфига.
+    fn apply_interface_scale_now(&mut self, ctx: &egui::Context, percent: u16) {
+        let percent = metrics::normalize_scale(percent);
+        self.prefs.interface_scale = percent;
+        ctx.set_zoom_factor(metrics::scale_factor(percent));
+        let size = metrics::window_size_for_scale(percent);
+        let size = egui::vec2(size[0], size[1]);
+        ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(size));
+        ctx.send_viewport_cmd(egui::ViewportCommand::MaxInnerSize(size));
+        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
+    }
+
+    /// Применяет выбранный пользователем масштаб ко всему интерфейсу и окну.
+    fn set_interface_scale(&mut self, ctx: &egui::Context, percent: u16) {
+        let percent = metrics::normalize_scale(percent);
+        if self.prefs.interface_scale == percent {
+            return;
+        }
+        self.apply_interface_scale_now(ctx, percent);
+        let _ = self.current_settings().save(&settings_path());
+        self.set_status(format!("Масштаб интерфейса: {percent}%"), false);
+    }
+
+    fn sync_rounded_region(&mut self, ctx: &egui::Context) {
+        let Some(hwnd) = self.window_hwnd else {
+            return;
+        };
+        let Some(inner) = ctx.input(|i| i.viewport().inner_rect) else {
+            return;
+        };
+        let size = (inner.width().round() as i32, inner.height().round() as i32);
+        if size.0 > 0 && size.1 > 0 && size != self.last_window_region {
+            self.last_window_region = size;
+            apply_rounded_window(ctx, hwnd as *mut std::ffi::c_void, 10);
+        }
+    }
+
     fn current_settings(&self) -> Settings {
+        let mut prefs = self.prefs.clone();
+        prefs.show_prod_date_default = self.labels.show_date;
+        prefs.show_expiry_default = self.labels.show_expiry;
+        prefs.show_batch_default = self.labels.show_batch;
+        prefs.show_code_default = self.labels.show_code;
+        prefs.sidebar_expanded = self.sidebar_expanded;
         Settings {
             output_dir: Some(self.labels.output_dir.display().to_string()),
             label_size: Some(self.labels.size.clone()),
@@ -789,7 +1149,41 @@ impl DctoolsApp {
             auto_theme: self.auto_theme,
             recent_files: self.recent_files.clone(),
             skipped_update: self.skipped_update.clone(),
-            prefs: self.prefs.clone(),
+            prefs,
+            last_tab: Some(self.tab.key().to_string()),
+            show_settings: self.show_settings,
+            scanner_baud: self.scanner.baud,
+            scanner_port: self.scanner.port.clone(),
+            scanner_data_bits: Some(self.scanner.data_bits),
+            scanner_parity: Some(self.scanner.parity.label().to_string()),
+            scanner_stop_bits: Some(self.scanner.stop_bits),
+            scanner_flow: Some(self.scanner.flow.label().to_string()),
+            settings_tab: Some(self.settings_tab),
+            watch_folder: self
+                .watch
+                .selected_folder
+                .as_ref()
+                .map(|path| path.display().to_string()),
+            label_code_pos: Some(code_pos_key(self.labels.code_pos).to_string()),
+            label_date_format: Some(self.labels.prod_format.label().to_string()),
+            label_exp_date_format: Some(self.labels.exp_format.label().to_string()),
+            label_bold_date: Some(self.labels.bold_date),
+            label_bold_expiry: Some(self.labels.bold_expiry),
+            label_bold_batch: Some(self.labels.bold_batch),
+            label_bold_code: Some(self.labels.bold_code),
+            label_font_pt: Some(self.labels.font_pt),
+            label_font_date: Some(self.labels.font_date),
+            label_font_expiry: Some(self.labels.font_expiry),
+            label_font_batch: Some(self.labels.font_batch),
+            single_size: Some(self.single.size.clone()),
+            single_code_pos: Some(code_pos_key(self.single.code_pos).to_string()),
+            single_show_code: Some(self.single.show_code),
+            quick_show_code: Some(self.quick.show_code),
+            single_output_dir: Some(self.single.output_dir.display().to_string()),
+            quick_output_dir: Some(self.quick.output_dir.display().to_string()),
+            pdf_output_dir: Some(self.pdf.output_dir.display().to_string()),
+            merge_output_dir: Some(self.merge.output_dir.display().to_string()),
+            converter_output_dir: Some(self.converter.output_dir.display().to_string()),
         }
     }
 
@@ -900,27 +1294,21 @@ impl DctoolsApp {
             return;
         };
         let settings = Settings::load(&path);
-        // Применяем импортированные значения к интерфейсу, где возможно.
-        if let Some(dir) = settings.output_dir.as_ref() {
-            let dir = PathBuf::from(dir);
-            self.labels.output_dir = dir.clone();
-            self.single.output_dir = dir.clone();
-            self.quick.output_dir = dir.clone();
-            self.converter.output_dir = dir.clone();
-            self.pdf.output_dir = dir.clone();
-            self.merge.output_dir = dir;
-        }
-        if let Some(size) = settings.label_size.as_ref() {
-            self.labels.size = size.clone();
-            self.single.size = size.clone();
-        }
-        if let Some(dpi) = settings.dpi {
-            self.pdf.dpi = dpi;
-        }
+        self.prefs = settings.prefs.clone();
+        self.auto_theme = settings.auto_theme;
         if let Some(skin) = settings.skin.as_deref().map(Skin::from_key) {
             self.skin = skin;
             theme::apply(ctx, skin);
         }
+        if !settings.recent_files.is_empty() {
+            self.recent_files = settings.recent_files.clone();
+        }
+        if settings.skipped_update.is_some() {
+            self.skipped_update = settings.skipped_update.clone();
+        }
+        self.apply_saved_settings(&settings);
+        let scale = metrics::normalize_scale(self.prefs.interface_scale);
+        self.apply_interface_scale_now(ctx, scale);
         let _ = self.current_settings().save(&settings_path());
         self.set_status(
             format!("Настройки импортированы: {}", path.display()),
@@ -3289,6 +3677,10 @@ impl eframe::App for DctoolsApp {
         let _ = self.current_settings().save(&settings_path());
     }
 
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        [0.0, 0.0, 0.0, 0.0]
+    }
+
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_scanner(ctx);
         self.poll_watch();
@@ -3296,6 +3688,7 @@ impl eframe::App for DctoolsApp {
         self.poll_load(ctx);
         self.poll_merge(ctx);
         self.poll_print(ctx);
+        self.sync_rounded_region(ctx);
         if self.auto_theme && self.last_auto_theme_check.elapsed().as_secs() >= 15 * 60 {
             self.apply_auto_theme(ctx);
             self.last_auto_theme_check = std::time::Instant::now();
@@ -3317,15 +3710,37 @@ impl eframe::App for DctoolsApp {
 
         // Нижний подвал рисуется первым и на всю ширину окна: тогда полоса
         // идёт и под сайдбаром, и под рабочей областью до самого края.
+        let status_fill = if palette.dark {
+            palette.panel
+        } else {
+            palette.card
+        };
+        let mut requested_scale: Option<u16> = None;
         egui::TopBottomPanel::bottom("status")
             .exact_height(metrics::STATUS_BAR_HEIGHT)
             .frame(
                 egui::Frame::new()
-                    .fill(palette.panel)
-                    .inner_margin(egui::Margin::symmetric(8, 0)),
+                    .fill(egui::Color32::TRANSPARENT)
+                    .inner_margin(egui::Margin::ZERO),
             )
             .show(ctx, |ui| {
-                ui.horizontal_centered(|ui| {
+                let panel_rect = ui.max_rect();
+                ui.painter().rect_filled(
+                    panel_rect,
+                    egui::CornerRadius {
+                        nw: 0,
+                        ne: 0,
+                        sw: 10,
+                        se: 10,
+                    },
+                    status_fill,
+                );
+                let mut status_ui = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(panel_rect.shrink2(egui::vec2(8.0, 0.0)))
+                        .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                );
+                status_ui.horizontal_centered(|ui| {
                     ui.spacing_mut().item_spacing.x = 5.0;
                     let print_settings_active =
                         self.show_settings && self.settings_tab == SETTINGS_TAB_PRINT;
@@ -3397,9 +3812,34 @@ impl eframe::App for DctoolsApp {
                                 .size(9.5)
                                 .color(palette.muted),
                         );
+                        ui.add_space(8.0);
+                        let current_scale = metrics::normalize_scale(self.prefs.interface_scale);
+                        if zoom_button(ui, &palette, "+", 18.0)
+                            && current_scale < metrics::INTERFACE_SCALE_MAX
+                        {
+                            requested_scale = Some(metrics::normalize_scale(
+                                current_scale + metrics::INTERFACE_SCALE_STEP,
+                            ));
+                        }
+                        ui.label(
+                            egui::RichText::new(format!("{current_scale}%"))
+                                .size(9.5)
+                                .color(palette.muted),
+                        )
+                        .on_hover_text("Масштаб интерфейса");
+                        if zoom_button(ui, &palette, "−", 18.0)
+                            && current_scale > metrics::INTERFACE_SCALE_MIN
+                        {
+                            requested_scale = Some(metrics::normalize_scale(
+                                current_scale.saturating_sub(metrics::INTERFACE_SCALE_STEP),
+                            ));
+                        }
                     });
                 });
             });
+        if let Some(percent) = requested_scale {
+            self.set_interface_scale(ctx, percent);
+        }
 
         let action: Option<MenuAction> = None;
 
@@ -3560,7 +4000,7 @@ impl eframe::App for DctoolsApp {
         outline_painter.rect_stroke(
             ctx.screen_rect(),
             egui::CornerRadius::same(10),
-            egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(0x2a, 0x32, 0x44)),
+            egui::Stroke::new(1.0_f32, palette.border),
             egui::StrokeKind::Inside,
         );
 
@@ -3894,6 +4334,14 @@ impl eframe::App for DctoolsApp {
         }
         if close_modal {
             self.progress = None;
+        }
+
+        // Любое изменение запоминаемого состояния интерфейса сразу пишем в
+        // личный конфиг: после перезапуска и обновления всё останется как было.
+        let snapshot = self.ui_state();
+        if self.persisted_ui.as_ref() != Some(&snapshot) {
+            self.persisted_ui = Some(snapshot);
+            let _ = self.current_settings().save(&settings_path());
         }
     }
 }
@@ -5887,22 +6335,33 @@ impl DctoolsApp {
             .exact_height(title_h)
             .frame(
                 egui::Frame::new()
-                    .fill(bottom_color)
-                    .inner_margin(egui::Margin::symmetric(0, 0)),
+                    .fill(egui::Color32::TRANSPARENT)
+                    .inner_margin(egui::Margin::ZERO),
             )
             .show(ctx, |ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 let total_w = ui.available_width();
                 // Лёгкий вертикальный градиент: верх 1/3 чуть светлее.
+                // Скруглённые верхние углы клипуют шапку по периметру окна.
                 let max_rect = ui.max_rect();
                 let separator_y = max_rect.top() + title_h * 0.33;
                 ui.painter().rect_filled(
-                    egui::Rect::from_min_max(
-                        egui::pos2(max_rect.left(), max_rect.top()),
-                        egui::pos2(max_rect.right(), separator_y),
-                    ),
-                    0.0,
+                    max_rect,
+                    egui::CornerRadius {
+                        nw: 10,
+                        ne: 10,
+                        sw: 0,
+                        se: 0,
+                    },
                     top_color,
+                );
+                ui.painter().rect_filled(
+                    egui::Rect::from_min_max(
+                        egui::pos2(max_rect.left(), separator_y),
+                        max_rect.max,
+                    ),
+                    egui::CornerRadius::ZERO,
+                    bottom_color,
                 );
                 let drag_w = (total_w - buttons_w).max(120.0);
                 let (drag_rect, response) = ui.allocate_exact_size(
@@ -6620,6 +7079,7 @@ impl DctoolsApp {
     ) -> bool {
         let mut changed = false;
         ui.spacing_mut().item_spacing.y = 4.0;
+        let mut scale_picked = metrics::normalize_scale(self.prefs.interface_scale);
         settings_card_tight(
             ui,
             palette,
@@ -6669,6 +7129,15 @@ impl DctoolsApp {
                 settings_row(
                     ui,
                     palette,
+                    "Масштаб интерфейса",
+                    Some("70–130% · шаг 10% · 100% — базовый, 110% — как было"),
+                    |ui| {
+                        changed |= interface_scale_control(ui, palette, &mut scale_picked);
+                    },
+                );
+                settings_row(
+                    ui,
+                    palette,
                     "Язык",
                     Some("Язык интерфейса"),
                     |ui| {
@@ -6705,6 +7174,10 @@ impl DctoolsApp {
                 );
             },
         );
+        if scale_picked != metrics::normalize_scale(self.prefs.interface_scale) {
+            self.set_interface_scale(ctx, scale_picked);
+            changed = true;
+        }
         settings_card_tight(ui, palette, "Поведение", None, |ui| {
             settings_row(
                 ui,
@@ -7945,11 +8418,13 @@ impl DctoolsApp {
         ] {
             *target = dir.clone();
         }
-        let size = "15 × 15".to_string();
-        self.labels.size = size.clone();
-        self.single.size = size.clone();
-        self.merge.size = size;
+        self.labels.size = "15 × 15".to_string();
+        self.single.size = "20 × 20".to_string();
+        self.merge.size = "15 × 15".to_string();
         self.labels.code_pos = CodePos::Center;
+        self.single.code_pos = CodePos::Center;
+        self.single.show_code = true;
+        self.quick.show_code = true;
         self.labels.show_date = true;
         self.labels.show_expiry = true;
         self.labels.show_batch = true;
@@ -7962,9 +8437,19 @@ impl DctoolsApp {
         self.labels.font_date = 0.0;
         self.labels.font_expiry = 0.0;
         self.labels.font_batch = 0.0;
-        self.labels.prod_format = DateFormat::DayMonthYear;
-        self.labels.exp_format = DateFormat::DayMonthYear;
+        self.labels.prod_format = DateFormat::MonthYear;
+        self.labels.exp_format = DateFormat::MonthYear;
         self.pdf.dpi = 300;
+        self.scanner.baud = dctools_scan::DEFAULT_BAUD;
+        self.scanner.port = self.scanner.ports.first().cloned();
+        self.scanner.data_bits = 8;
+        self.scanner.parity = dctools_scan::Parity::None;
+        self.scanner.stop_bits = 1;
+        self.scanner.flow = dctools_scan::FlowControl::None;
+        self.watch.selected_folder = None;
+        self.settings_tab = 0;
+        self.apply_interface_scale_now(ctx, metrics::INTERFACE_SCALE_DEFAULT);
+        self.persisted_ui = Some(self.ui_state());
         let _ = self.current_settings().save(&settings_path());
         self.set_status("Настройки сброшены к значениям по умолчанию", false);
     }
@@ -13573,6 +14058,83 @@ fn square_prepare(app: &mut DctoolsApp) {
 }
 
 /// Маленькая квадратная кнопка с иконкой (25×25) для карточек.
+fn zoom_button(ui: &mut egui::Ui, palette: &theme::Palette, symbol: &str, size: f32) -> bool {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+    let hovered = ui.rect_contains_pointer(rect);
+    let fill = if hovered {
+        palette.accent_soft
+    } else {
+        palette.card_alt
+    };
+    let stroke = if hovered {
+        palette.accent
+    } else {
+        palette.border
+    };
+    ui.painter()
+        .rect_filled(rect, egui::CornerRadius::same(4), fill);
+    ui.painter().rect_stroke(
+        rect,
+        egui::CornerRadius::same(4),
+        egui::Stroke::new(1.0_f32, stroke),
+        egui::StrokeKind::Inside,
+    );
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        symbol,
+        egui::FontId::proportional(12.0),
+        if hovered {
+            palette.accent
+        } else {
+            palette.muted
+        },
+    );
+    ui.interact(
+        rect,
+        ui.id().with(("zoom_btn", symbol)),
+        egui::Sense::click(),
+    )
+    .on_hover_cursor(egui::CursorIcon::PointingHand)
+    .on_hover_text(if symbol == "+" {
+        "Увеличить масштаб"
+    } else {
+        "Уменьшить масштаб"
+    })
+    .clicked()
+}
+
+fn interface_scale_control(ui: &mut egui::Ui, palette: &theme::Palette, value: &mut u16) -> bool {
+    let before = *value;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        if zoom_button(ui, palette, "−", 26.0) && *value > metrics::INTERFACE_SCALE_MIN {
+            *value = metrics::normalize_scale(*value - metrics::INTERFACE_SCALE_STEP);
+        }
+        ui.allocate_ui_with_layout(
+            egui::vec2(48.0, 26.0),
+            egui::Layout::centered_and_justified(egui::Direction::TopDown),
+            |ui| {
+                ui.label(
+                    egui::RichText::new(format!("{}%", metrics::normalize_scale(*value)))
+                        .size(11.0)
+                        .strong()
+                        .color(palette.text),
+                );
+            },
+        );
+        if zoom_button(ui, palette, "+", 26.0) && *value < metrics::INTERFACE_SCALE_MAX {
+            *value = metrics::normalize_scale(*value + metrics::INTERFACE_SCALE_STEP);
+        }
+        if *value != metrics::INTERFACE_SCALE_DEFAULT
+            && style_button(ui, palette, "100%", ButtonKind::Ghost)
+        {
+            *value = metrics::INTERFACE_SCALE_DEFAULT;
+        }
+    });
+    *value != before
+}
+
 fn print_footer_reset_button(ui: &mut egui::Ui, palette: &theme::Palette, label: &str) -> bool {
     let accent_border = egui::Color32::from_rgba_unmultiplied(
         palette.accent.r(),
@@ -13965,6 +14527,46 @@ mod tests {
             printer_status("", &printers, None),
             (PrinterStatusKind::Idle, "Не выбран")
         ));
+    }
+
+    #[test]
+    fn interface_scale_percent_uses_ten_percent_steps_and_110_is_legacy() {
+        assert_eq!(metrics::normalize_scale(70), 70);
+        assert_eq!(metrics::normalize_scale(75), 80);
+        assert_eq!(metrics::normalize_scale(100), 100);
+        assert_eq!(metrics::normalize_scale(130), 130);
+        assert_eq!(metrics::normalize_scale(10), 70);
+        assert_eq!(metrics::normalize_scale(999), 130);
+        assert!((metrics::scale_factor(110) - 1.4).abs() < 1e-5);
+        assert!((metrics::scale_factor(100) - 1.4 / 1.1).abs() < 1e-5);
+        assert!((metrics::scale_factor(70) - 1.4 / 1.1 * 0.7).abs() < 1e-5);
+        assert!((metrics::scale_factor(130) - 1.4 / 1.1 * 1.3).abs() < 1e-5);
+    }
+
+    #[test]
+    fn tab_and_code_pos_keys_round_trip() {
+        for tab in [
+            Tab::Labels,
+            Tab::Single,
+            Tab::Quick,
+            Tab::Scanner,
+            Tab::PdfToCsv,
+            Tab::Merge,
+            Tab::Converter,
+            Tab::Journal,
+        ] {
+            assert_eq!(Tab::from_key(tab.key()), Some(tab));
+            assert_eq!(Tab::from_title(tab.title()), Some(tab));
+        }
+        for pos in [
+            CodePos::Center,
+            CodePos::Left,
+            CodePos::Right,
+            CodePos::Top,
+            CodePos::Bottom,
+        ] {
+            assert_eq!(code_pos_from_key(code_pos_key(pos)), Some(pos));
+        }
     }
 
     #[test]

@@ -10,19 +10,42 @@
 
 //! Не ссылается на типы egui — только числа.
 
-/// Глобальный масштаб всего интерфейса: 1.4× (окно 800×560 → 1120×784).
-/// Применяется к окну и через `egui::Context::set_zoom_factor`, поэтому все
-/// модули (шрифты, поля, отступы, сайдбар, панели, модалки) увеличиваются
-/// пропорционально.
-pub const UI_SCALE: f32 = 1.4;
+/// Масштаб, который в 3.0.12 был текущим (110% в пользовательской шкале).
+pub const UI_SCALE_LEGACY: f32 = 1.4;
+
+/// Базовый глобальный масштаб интерфейса при 100%. Текущий вид 3.0.12
+/// (110%) равен 1.4×, поэтому 100% — это 1.4 / 1.1.
+pub const UI_SCALE: f32 = UI_SCALE_LEGACY / 1.1;
+
+pub const INTERFACE_SCALE_MIN: u16 = 70;
+pub const INTERFACE_SCALE_MAX: u16 = 130;
+pub const INTERFACE_SCALE_DEFAULT: u16 = 100;
+pub const INTERFACE_SCALE_STEP: u16 = 10;
+
+/// Приводит процент масштаба к допустимому диапазону и шагу 10%.
+#[must_use]
+pub fn normalize_scale(percent: u16) -> u16 {
+    let clamped = percent.clamp(INTERFACE_SCALE_MIN, INTERFACE_SCALE_MAX);
+    ((clamped + INTERFACE_SCALE_STEP / 2) / INTERFACE_SCALE_STEP * INTERFACE_SCALE_STEP)
+        .clamp(INTERFACE_SCALE_MIN, INTERFACE_SCALE_MAX)
+}
+
+/// Итоговый коэффициент зума для egui и размера окна.
+#[must_use]
+pub fn scale_factor(percent: u16) -> f32 {
+    UI_SCALE * normalize_scale(percent) as f32 / 100.0
+}
 
 /// Базовый (логический) размер окна до масштабирования, в points.
 pub const BASE_WINDOW_WIDTH: f32 = 800.0;
 pub const BASE_WINDOW_HEIGHT: f32 = 560.0;
 
-/// Размер окна, запрашиваемый у ОС, с учётом [`UI_SCALE`] (в points).
-pub const WINDOW_WIDTH: f32 = BASE_WINDOW_WIDTH * UI_SCALE;
-pub const WINDOW_HEIGHT: f32 = BASE_WINDOW_HEIGHT * UI_SCALE;
+/// Размер окна, запрашиваемый у ОС, с учётом [`scale_factor`] (в points).
+#[must_use]
+pub fn window_size_for_scale(percent: u16) -> [f32; 2] {
+    let factor = scale_factor(percent);
+    [BASE_WINDOW_WIDTH * factor, BASE_WINDOW_HEIGHT * factor]
+}
 
 /// Базовая высота интерактивных элементов: кнопки, комбо-поля, поля выбора.
 ///
