@@ -1334,3 +1334,10 @@ eye, 4 строки этикетки — на месте. `cargo fmt`, `cargo cl
   `clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`
   зелёные (`dctools-ui` 70); живой запуск проверен, настройки сайдбара
   возвращены после теста.
+- **Релиз Rust 3.0.5.** По запросу «надо сделать релиз»: релиз 3.0.4 уже был
+  опубликован от тега `v3.0.4-rust` до коммита с редизайном вкладки, поэтому
+  версия поднята до 3.0.5, манифест `update-rust.json` обновлён на
+  `v3.0.5-rust`. `cargo fmt --check`, `clippy -D warnings`, `cargo test`
+  workspace — зелёные. Собран установщик `output\dctools-rust_setup.exe`
+  (36 905 652 байта) с `dctools-jasper.jar` и шаблонами `jasperreports`;
+  хеш JAR совпадает с `jasper\target`.
