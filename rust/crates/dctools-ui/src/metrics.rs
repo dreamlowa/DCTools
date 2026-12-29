@@ -56,6 +56,12 @@ pub const SIDEBAR_WIDTH: f32 = 44.0;
 /// Правая панель предпросмотра и действий (по HTML-эталону).
 pub const RIGHT_PANEL_WIDTH: f32 = 232.0;
 
+/// Единая область предпросмотра на вкладках «Этикетка», «Быстрый DataMatrix»
+/// и «Этикетки DataMatrix»: одинаковая ширина и высота, чтобы содержимое
+/// не прыгало при переключении вкладок.
+pub const PREVIEW_VIEWPORT_WIDTH: f32 = 180.0;
+pub const PREVIEW_VIEWPORT_HEIGHT: f32 = 172.0;
+
 /// Статус-бар: высота полосы.
 pub const STATUS_BAR_HEIGHT: f32 = 20.0;
 

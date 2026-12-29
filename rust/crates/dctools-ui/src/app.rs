@@ -3276,6 +3276,77 @@ impl eframe::App for DctoolsApp {
         let header_alert = self.header_alert(ctx, &palette);
         self.render_title_bar(ctx, &palette);
 
+        // Нижний подвал рисуется первым и на всю ширину окна: тогда полоса
+        // идёт и под сайдбаром, и под рабочей областью до самого края.
+        egui::TopBottomPanel::bottom("status")
+            .exact_height(metrics::STATUS_BAR_HEIGHT)
+            .frame(
+                egui::Frame::new()
+                    .fill(palette.panel)
+                    .inner_margin(egui::Margin::symmetric(8, 0)),
+            )
+            .show(ctx, |ui| {
+                ui.horizontal_centered(|ui| {
+                    ui.spacing_mut().item_spacing.x = 5.0;
+                    let color = if self.is_error {
+                        palette.danger
+                    } else {
+                        palette.success
+                    };
+                    let (dot, _) =
+                        ui.allocate_exact_size(egui::vec2(5.0, 5.0), egui::Sense::hover());
+                    ui.painter().circle_filled(dot.center(), 2.5, color);
+                    let single_summary = self.single_status_summary();
+                    let quick_summary = self.quick_status_summary();
+                    let scanner_summary = self.scanner_status_summary();
+                    let labels_engine = if self.labels.use_jasper && self.jasper_engine.is_some() {
+                        format!("Jasper · {}", template_file(&self.labels.size))
+                    } else {
+                        "Встроенный движок".to_string()
+                    };
+                    let labels_status = if !self.labels.compact_status.is_empty() {
+                        format!("{} · {labels_engine}", self.labels.compact_status)
+                    } else if self.labels.use_jasper && self.jasper_engine.is_some() {
+                        format!("Jasper · {}", template_file(&self.labels.size))
+                    } else {
+                        format!("Готово к работе · {labels_engine}")
+                    };
+                    let status_text =
+                        if self.tab == Tab::Labels && !self.is_error && !labels_status.is_empty() {
+                            labels_status.as_str()
+                        } else if self.tab == Tab::Single
+                            && !self.is_error
+                            && self.status == "Готово к работе"
+                        {
+                            single_summary.as_str()
+                        } else if self.tab == Tab::Quick
+                            && !self.is_error
+                            && self.status == "Готово к работе"
+                        {
+                            quick_summary.as_str()
+                        } else if self.tab == Tab::Scanner
+                            && !self.is_error
+                            && self.status == "Готово к работе"
+                        {
+                            scanner_summary.as_str()
+                        } else {
+                            self.status.as_str()
+                        };
+                    ui.label(
+                        egui::RichText::new(status_text)
+                            .size(9.5)
+                            .color(palette.muted),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            egui::RichText::new(format!("v{} · rust", crate::display_version()))
+                                .size(9.5)
+                                .color(palette.muted),
+                        );
+                    });
+                });
+            });
+
         let action: Option<MenuAction> = None;
 
         let sidebar_width = if self.sidebar_expanded {
@@ -3300,23 +3371,6 @@ impl eframe::App for DctoolsApp {
             )
             .show(ctx, |ui| {
                 ui.spacing_mut().item_spacing.y = 3.0;
-                let toggle_label = if expanded {
-                    "Свернуть меню"
-                } else {
-                    "Развернуть меню"
-                };
-                if nav_item(ui, &palette, "panel-left", toggle_label, false, expanded).0 {
-                    self.sidebar_expanded = !self.sidebar_expanded;
-                    self.prefs.sidebar_expanded = self.sidebar_expanded;
-                    let _ = self.current_settings().save(&settings_path());
-                }
-                ui.add_space(2.0);
-                let (sep_toggle, _) = ui.allocate_exact_size(
-                    egui::vec2(ui.available_width(), 1.0),
-                    egui::Sense::hover(),
-                );
-                ui.painter().rect_filled(sep_toggle, 0, palette.border);
-                ui.add_space(2.0);
                 let top = [
                     (Tab::Labels, "qr-code", "Этикетки DataMatrix"),
                     (Tab::Single, "barcode", "Этикетка"),
@@ -3385,7 +3439,9 @@ impl eframe::App for DctoolsApp {
                 if nav_item(ui, &palette, "list", "Слияние CSV", false, expanded).0 {
                     merge_csv_clicked = true;
                 }
-                ui.add_space((ui.available_height() - 68.0).max(0.0));
+                // Нижняя группа: строка перед ней прижата к подвалу, а смена
+                // скина, «Настройки» и «Развернуть меню» стоят друг под другом.
+                ui.add_space((ui.available_height() - 106.0).max(0.0));
                 let skin_label = format!("Сменить скин: {}", self.skin.title());
                 if nav_item(ui, &palette, self.skin.icon(), &skin_label, false, expanded).0 {
                     self.skin = self.skin.next();
@@ -3408,79 +3464,20 @@ impl eframe::App for DctoolsApp {
                         self.printers_loaded = false;
                     }
                 }
+                let toggle_label = if expanded {
+                    "Свернуть меню"
+                } else {
+                    "Развернуть меню"
+                };
+                if nav_item(ui, &palette, "panel-left", toggle_label, false, expanded).0 {
+                    self.sidebar_expanded = !self.sidebar_expanded;
+                    self.prefs.sidebar_expanded = self.sidebar_expanded;
+                    let _ = self.current_settings().save(&settings_path());
+                }
             });
         if merge_csv_clicked {
             self.merge_csv_dialog();
         }
-
-        egui::TopBottomPanel::bottom("status")
-            .exact_height(metrics::STATUS_BAR_HEIGHT)
-            .frame(
-                egui::Frame::new()
-                    .fill(palette.panel)
-                    .inner_margin(egui::Margin::symmetric(8, 0)),
-            )
-            .show(ctx, |ui| {
-                ui.horizontal_centered(|ui| {
-                    ui.spacing_mut().item_spacing.x = 5.0;
-                    let color = if self.is_error {
-                        palette.danger
-                    } else {
-                        palette.success
-                    };
-                    let (dot, _) =
-                        ui.allocate_exact_size(egui::vec2(5.0, 5.0), egui::Sense::hover());
-                    ui.painter().circle_filled(dot.center(), 2.5, color);
-                    let single_summary = self.single_status_summary();
-                    let quick_summary = self.quick_status_summary();
-                    let scanner_summary = self.scanner_status_summary();
-                    let labels_engine = if self.labels.use_jasper && self.jasper_engine.is_some() {
-                        format!("Jasper · {}", template_file(&self.labels.size))
-                    } else {
-                        "Встроенный движок".to_string()
-                    };
-                    let labels_status = if !self.labels.compact_status.is_empty() {
-                        format!("{} · {labels_engine}", self.labels.compact_status)
-                    } else if self.status == "Готово к работе" {
-                        format!("Готово к работе · {labels_engine}")
-                    } else {
-                        String::new()
-                    };
-                    let status_text =
-                        if self.tab == Tab::Labels && !self.is_error && !labels_status.is_empty() {
-                            labels_status.as_str()
-                        } else if self.tab == Tab::Single
-                            && !self.is_error
-                            && self.status == "Готово к работе"
-                        {
-                            single_summary.as_str()
-                        } else if self.tab == Tab::Quick
-                            && !self.is_error
-                            && self.status == "Готово к работе"
-                        {
-                            quick_summary.as_str()
-                        } else if self.tab == Tab::Scanner
-                            && !self.is_error
-                            && self.status == "Готово к работе"
-                        {
-                            scanner_summary.as_str()
-                        } else {
-                            self.status.as_str()
-                        };
-                    ui.label(
-                        egui::RichText::new(status_text)
-                            .size(9.5)
-                            .color(palette.muted),
-                    );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(
-                            egui::RichText::new(format!("v{} · rust", crate::display_version()))
-                                .size(9.5)
-                                .color(palette.muted),
-                        );
-                    });
-                });
-            });
 
         egui::CentralPanel::default()
             .frame(
@@ -6361,31 +6358,37 @@ impl DctoolsApp {
                                 );
                             });
                             ui.add_space(2.0);
-                            ui.vertical_centered(|ui| {
-                                let preview_w = if is_square_size(&size) { 112.0 } else { 130.0 };
-                                let key = self.single_preview_key();
-                                let texture =
-                                    self.preview_pdf_texture(ui.ctx(), "single", key, |app| {
-                                        app.single_preview_pdf()
-                                    });
-                                if let Some(texture) = texture {
-                                    pdf_preview_image(ui, &texture, preview_w);
-                                } else {
-                                    let preview_data = self.single.preview();
-                                    let code = preview_data.code.clone();
-                                    let dm = code
-                                        .as_deref()
-                                        .and_then(|code| self.preview_dm(ui.ctx(), code, &size));
-                                    label_preview(
-                                        ui,
-                                        palette,
-                                        &preview_data,
-                                        preview_w,
-                                        dm.as_ref(),
-                                    );
-                                }
-                                ui.add_space(4.0);
-                            });
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(
+                                    metrics::PREVIEW_VIEWPORT_WIDTH,
+                                    metrics::PREVIEW_VIEWPORT_HEIGHT,
+                                ),
+                                egui::Layout::centered_and_justified(egui::Direction::TopDown),
+                                |ui| {
+                                    let preview_w = preview_fit_width(w_mm, h_mm);
+                                    let key = self.single_preview_key();
+                                    let texture =
+                                        self.preview_pdf_texture(ui.ctx(), "single", key, |app| {
+                                            app.single_preview_pdf()
+                                        });
+                                    if let Some(texture) = texture {
+                                        pdf_preview_image(ui, palette, &texture, preview_w);
+                                    } else {
+                                        let preview_data = self.single.preview();
+                                        let code = preview_data.code.clone();
+                                        let dm = code.as_deref().and_then(|code| {
+                                            self.preview_dm(ui.ctx(), code, &size)
+                                        });
+                                        label_preview(
+                                            ui,
+                                            palette,
+                                            &preview_data,
+                                            preview_w,
+                                            dm.as_ref(),
+                                        );
+                                    }
+                                },
+                            );
                         });
                     ui.add_space(2.0);
                     ui.horizontal(|ui| {
@@ -8290,43 +8293,51 @@ impl DctoolsApp {
                                     );
                                 });
                                 ui.add_space(2.0);
-                                ui.vertical_centered(|ui| {
-                                    let size = self.labels.size.clone();
-                                    let key = self.labels_preview_key();
-                                    let texture = self.labels_preview_texture(
-                                        ui.ctx(),
-                                        &size,
-                                        key.clone(),
-                                    );
-                                    real_jasper_preview = self.labels.use_jasper
-                                        && self.jasper_engine.is_some()
-                                        && self
-                                            .preview_pdf_cache
-                                            .get("labels")
-                                            .is_some_and(|(cached_key, texture)| {
-                                                *cached_key == key && texture.is_some()
-                                            });
-                                    if let Some(texture) = texture {
-                                        pdf_preview_image(ui, &texture, 150.0);
-                                    } else {
-                                        let mut preview_data = self.labels.preview();
-                                        let preview_code = self.labels_preview_code();
-                                        if preview_code.is_some() {
-                                            preview_data.code = preview_code.clone();
-                                        }
-                                        let dm = preview_code.as_deref().and_then(|code| {
-                                            self.preview_dm(ui.ctx(), code, &size)
-                                        });
-                                        label_preview(
-                                            ui,
-                                            palette,
-                                            &preview_data,
-                                            150.0,
-                                            dm.as_ref(),
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(
+                                        metrics::PREVIEW_VIEWPORT_WIDTH,
+                                        metrics::PREVIEW_VIEWPORT_HEIGHT,
+                                    ),
+                                    egui::Layout::centered_and_justified(egui::Direction::TopDown),
+                                    |ui| {
+                                        let size = self.labels.size.clone();
+                                        let (w_mm, h_mm) = parse_label_size(&size);
+                                        let preview_w = preview_fit_width(w_mm, h_mm);
+                                        let key = self.labels_preview_key();
+                                        let texture = self.labels_preview_texture(
+                                            ui.ctx(),
+                                            &size,
+                                            key.clone(),
                                         );
-                                    }
-                                    ui.add_space(4.0);
-                                });
+                                        real_jasper_preview = self.labels.use_jasper
+                                            && self.jasper_engine.is_some()
+                                            && self
+                                                .preview_pdf_cache
+                                                .get("labels")
+                                                .is_some_and(|(cached_key, texture)| {
+                                                    *cached_key == key && texture.is_some()
+                                                });
+                                        if let Some(texture) = texture {
+                                            pdf_preview_image(ui, palette, &texture, preview_w);
+                                        } else {
+                                            let mut preview_data = self.labels.preview();
+                                            let preview_code = self.labels_preview_code();
+                                            if preview_code.is_some() {
+                                                preview_data.code = preview_code.clone();
+                                            }
+                                            let dm = preview_code.as_deref().and_then(|code| {
+                                                self.preview_dm(ui.ctx(), code, &size)
+                                            });
+                                            label_preview(
+                                                ui,
+                                                palette,
+                                                &preview_data,
+                                                preview_w,
+                                                dm.as_ref(),
+                                            );
+                                        }
+                                    },
+                                );
                             });
                         ui.add_space(2.0);
                         ui.horizontal(|ui| {
@@ -8710,30 +8721,37 @@ impl DctoolsApp {
                                 );
                             });
                             ui.add_space(2.0);
-                            ui.vertical_centered(|ui| {
-                                let key = self.quick_preview_key();
-                                let texture =
-                                    self.preview_pdf_texture(ui.ctx(), "quick", key, |app| {
-                                        app.quick_preview_pdf()
-                                    });
-                                if let Some(texture) = texture {
-                                    pdf_preview_image(ui, &texture, 118.0);
-                                } else {
-                                    let preview_data = self.quick.preview();
-                                    let code = preview_data.code.clone();
-                                    let dm = code.as_deref().and_then(|code| {
-                                        self.preview_dm(ui.ctx(), code, "210 × 297")
-                                    });
-                                    quick_page_preview(
-                                        ui,
-                                        palette,
-                                        &preview_data,
-                                        118.0,
-                                        dm.as_ref(),
-                                    );
-                                }
-                                ui.add_space(4.0);
-                            });
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(
+                                    metrics::PREVIEW_VIEWPORT_WIDTH,
+                                    metrics::PREVIEW_VIEWPORT_HEIGHT,
+                                ),
+                                egui::Layout::centered_and_justified(egui::Direction::TopDown),
+                                |ui| {
+                                    let preview_w = preview_fit_width(210.0, 297.0);
+                                    let key = self.quick_preview_key();
+                                    let texture =
+                                        self.preview_pdf_texture(ui.ctx(), "quick", key, |app| {
+                                            app.quick_preview_pdf()
+                                        });
+                                    if let Some(texture) = texture {
+                                        pdf_preview_image(ui, palette, &texture, preview_w);
+                                    } else {
+                                        let preview_data = self.quick.preview();
+                                        let code = preview_data.code.clone();
+                                        let dm = code.as_deref().and_then(|code| {
+                                            self.preview_dm(ui.ctx(), code, "210 × 297")
+                                        });
+                                        quick_page_preview(
+                                            ui,
+                                            palette,
+                                            &preview_data,
+                                            preview_w,
+                                            dm.as_ref(),
+                                        );
+                                    }
+                                },
+                            );
                         });
                     ui.add_space(2.0);
                     ui.horizontal(|ui| {
@@ -8974,7 +8992,7 @@ impl DctoolsApp {
                 let texture =
                     self.preview_pdf_texture(ui.ctx(), "merge", key, |app| app.merge_preview_pdf());
                 if let Some(texture) = texture {
-                    pdf_preview_image(ui, &texture, 130.0);
+                    pdf_preview_image(ui, &palette, &texture, 130.0);
                 } else {
                     merge_label_preview(ui, &palette, &self.merge.size);
                 }
@@ -11616,6 +11634,17 @@ fn non_empty(text: &str) -> Option<String> {
 const PREVIEW_PDF_WIDTH: i32 = 520;
 
 /// Временный PDF предпросмотра — свой для каждого окна с превью.
+/// Ширина превью, с которой страница заданных пропорций целиком помещается
+/// в фиксированную область предпросмотра.
+fn preview_fit_width(width_mm: f32, height_mm: f32) -> f32 {
+    let max_w = metrics::PREVIEW_VIEWPORT_WIDTH;
+    let max_h = metrics::PREVIEW_VIEWPORT_HEIGHT;
+    if width_mm <= 0.0 || height_mm <= 0.0 {
+        return max_w;
+    }
+    max_w.min(max_h * width_mm / height_mm)
+}
+
 fn preview_pdf_path(slot: &str) -> PathBuf {
     std::env::temp_dir().join(format!("dctools-preview-{slot}-{}.pdf", std::process::id()))
 }
@@ -11633,15 +11662,27 @@ fn render_pdf_preview_texture(ctx: &egui::Context, path: &Path) -> Option<egui::
 }
 
 /// Показывает отрендеренную страницу PDF заданной ширины (пропорции — из PDF).
-fn pdf_preview_image(ui: &mut egui::Ui, texture: &egui::TextureHandle, width: f32) {
+/// В тёмных скинах белые поля страницы тонируются под карточку, чтобы превью
+/// не выглядело белым пятном.
+fn pdf_preview_image(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    texture: &egui::TextureHandle,
+    width: f32,
+) {
     let size = texture.size_vec2();
     let height = (width * size.y / size.x.max(1.0)).clamp(60.0, 420.0);
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
+    let tint = if palette.dark {
+        palette.card_alt
+    } else {
+        egui::Color32::WHITE
+    };
     ui.painter().with_clip_rect(rect).image(
         texture.id(),
         rect,
         egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-        egui::Color32::WHITE,
+        tint,
     );
 }
 
@@ -11870,7 +11911,7 @@ fn preview_small_lines(data: &PreviewData) -> Vec<String> {
 
 fn label_preview(
     ui: &mut egui::Ui,
-    _palette: &theme::Palette,
+    palette: &theme::Palette,
     data: &PreviewData,
     width: f32,
     dm: Option<&egui::TextureHandle>,
@@ -11880,14 +11921,23 @@ fn label_preview(
     let height = (width * h_mm / w_mm).clamp(90.0, 420.0);
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
     let painter = ui.painter().with_clip_rect(rect);
-    let paper = egui::Color32::WHITE;
-    let ink = egui::Color32::from_rgb(0x11, 0x11, 0x11);
+    // В тёмных скинах «бумага» светлее фона, но не белая: как в прежнем
+    // тёмном превью — карточка вместо лампового белого пятна.
+    let (paper, ink, edge) = if palette.dark {
+        (palette.card_alt, palette.text, palette.border)
+    } else {
+        (
+            egui::Color32::WHITE,
+            egui::Color32::from_rgb(0x11, 0x11, 0x11),
+            egui::Color32::from_rgb(0xbf, 0xc5, 0xcf),
+        )
+    };
     ui.painter()
         .rect_filled(rect, egui::CornerRadius::same(10), paper);
     painter.rect_stroke(
         rect,
         egui::CornerRadius::same(10),
-        egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(0xbf, 0xc5, 0xcf)),
+        egui::Stroke::new(1.0_f32, edge),
         egui::StrokeKind::Inside,
     );
 
@@ -11947,7 +11997,11 @@ fn label_preview(
             texture.id(),
             dm_rect,
             egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-            egui::Color32::WHITE,
+            if palette.dark {
+                paper
+            } else {
+                egui::Color32::WHITE
+            },
         );
     } else if let Some(icon) = theme::icon("data-matrix-edit", ink, dm_size) {
         // Заглушка вместо DataMatrix: та же квадратная область dm_rect,
@@ -12148,7 +12202,7 @@ fn quick_page_lines(data: &PreviewData) -> Vec<String> {
 /// подписи под ним — та же раскладка, что в `generate_codes_pdf`.
 fn quick_page_preview(
     ui: &mut egui::Ui,
-    _palette: &theme::Palette,
+    palette: &theme::Palette,
     data: &PreviewData,
     width: f32,
     dm: Option<&egui::TextureHandle>,
@@ -12156,14 +12210,21 @@ fn quick_page_preview(
     let height = width * 297.0 / 210.0;
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
     let painter = ui.painter().with_clip_rect(rect);
-    let paper = egui::Color32::WHITE;
-    let ink = egui::Color32::from_rgb(0x11, 0x11, 0x11);
+    let (paper, ink, edge) = if palette.dark {
+        (palette.card_alt, palette.text, palette.border)
+    } else {
+        (
+            egui::Color32::WHITE,
+            egui::Color32::from_rgb(0x11, 0x11, 0x11),
+            egui::Color32::from_rgb(0xbf, 0xc5, 0xcf),
+        )
+    };
     ui.painter()
         .rect_filled(rect, egui::CornerRadius::same(4), paper);
     painter.rect_stroke(
         rect,
         egui::CornerRadius::same(4),
-        egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(0xbf, 0xc5, 0xcf)),
+        egui::Stroke::new(1.0_f32, edge),
         egui::StrokeKind::Inside,
     );
 
@@ -12187,7 +12248,11 @@ fn quick_page_preview(
             texture.id(),
             dm_rect,
             egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-            egui::Color32::WHITE,
+            if palette.dark {
+                paper
+            } else {
+                egui::Color32::WHITE
+            },
         );
     } else if let Some(icon) = theme::icon("data-matrix-edit", ink, side) {
         ui.allocate_new_ui(egui::UiBuilder::new().max_rect(dm_rect), |ui| {
