@@ -66,8 +66,24 @@ pub struct AppPrefs {
     pub log_max_mb: u32,
     pub log_auto_cleanup: bool,
     pub sidebar_expanded: bool,
-    /// Принтер для этикеток (пусто — спрашивать при печати).
+    /// Принтер для этикеток (пусто — принтер Windows по умолчанию).
     pub label_printer: String,
+    /// Способ печати: «Системный диалог» или «Без диалога».
+    pub print_mode: String,
+    /// Количество копий задания печати.
+    pub print_copies: u32,
+    /// Ориентация печати: «Авто по этикетке», «Книжная», «Альбомная».
+    pub print_orientation: String,
+    /// Смещение печати по X, мм (калибровка термопринтера).
+    pub print_offset_x_mm: f32,
+    /// Смещение печати по Y, мм.
+    pub print_offset_y_mm: f32,
+    /// Вписывать PDF в область печати принтера.
+    pub print_fit_to_label: bool,
+    /// Что делать после успешной отправки задания.
+    pub print_after: String,
+    /// Показывать прогресс печати.
+    pub print_show_progress: bool,
 }
 
 impl Default for AppPrefs {
@@ -119,7 +135,31 @@ impl Default for AppPrefs {
             log_auto_cleanup: true,
             sidebar_expanded: false,
             label_printer: String::new(),
+            print_mode: "Системный диалог".to_string(),
+            print_copies: 1,
+            print_orientation: "Авто по этикетке".to_string(),
+            print_offset_x_mm: 0.0,
+            print_offset_y_mm: 0.0,
+            print_fit_to_label: true,
+            print_after: "Ничего не делать".to_string(),
+            print_show_progress: true,
         }
+    }
+}
+
+impl AppPrefs {
+    /// Сбрасывает только настройки экрана «Печать», остальные поля не трогает.
+    pub fn reset_print_prefs(&mut self) {
+        let defaults = Self::default();
+        self.label_printer = defaults.label_printer;
+        self.print_mode = defaults.print_mode;
+        self.print_copies = defaults.print_copies;
+        self.print_orientation = defaults.print_orientation;
+        self.print_offset_x_mm = defaults.print_offset_x_mm;
+        self.print_offset_y_mm = defaults.print_offset_y_mm;
+        self.print_fit_to_label = defaults.print_fit_to_label;
+        self.print_after = defaults.print_after;
+        self.print_show_progress = defaults.print_show_progress;
     }
 }
 
@@ -338,5 +378,53 @@ mod tests {
         std::fs::write(&path, r#"{"last_output_dir":"","dm_label_size":"  "}"#).expect("файл");
         assert_eq!(read_shared_config(&path), SharedConfig::default());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn old_config_without_print_keys_gets_print_defaults() {
+        let settings: Settings = serde_json::from_str(r#"{"prefs":{"language":"Русский"}}"#)
+            .expect("старый конфиг читается");
+        let defaults = AppPrefs::default();
+        assert_eq!(settings.prefs.print_mode, defaults.print_mode);
+        assert_eq!(settings.prefs.print_copies, defaults.print_copies);
+        assert_eq!(settings.prefs.print_orientation, defaults.print_orientation);
+        assert_eq!(settings.prefs.print_offset_x_mm, 0.0);
+        assert_eq!(settings.prefs.print_offset_y_mm, 0.0);
+        assert!(settings.prefs.print_fit_to_label);
+        assert_eq!(settings.prefs.print_after, defaults.print_after);
+        assert!(settings.prefs.print_show_progress);
+    }
+
+    #[test]
+    fn reset_print_prefs_changes_only_print_screen_fields() {
+        let mut prefs = AppPrefs {
+            language: "English".to_string(),
+            label_printer: "Zebra ZD230".to_string(),
+            print_mode: "Без диалога".to_string(),
+            print_copies: 7,
+            print_orientation: "Альбомная".to_string(),
+            print_offset_x_mm: 1.5,
+            print_offset_y_mm: -2.0,
+            print_fit_to_label: false,
+            print_after: "Открыть папку с PDF".to_string(),
+            print_show_progress: false,
+            strict_gtin_check: true,
+            ..Default::default()
+        };
+
+        prefs.reset_print_prefs();
+
+        let defaults = AppPrefs::default();
+        assert_eq!(prefs.label_printer, defaults.label_printer);
+        assert_eq!(prefs.print_mode, defaults.print_mode);
+        assert_eq!(prefs.print_copies, defaults.print_copies);
+        assert_eq!(prefs.print_orientation, defaults.print_orientation);
+        assert_eq!(prefs.print_offset_x_mm, defaults.print_offset_x_mm);
+        assert_eq!(prefs.print_offset_y_mm, defaults.print_offset_y_mm);
+        assert_eq!(prefs.print_fit_to_label, defaults.print_fit_to_label);
+        assert_eq!(prefs.print_after, defaults.print_after);
+        assert_eq!(prefs.print_show_progress, defaults.print_show_progress);
+        assert_eq!(prefs.language, "English");
+        assert!(prefs.strict_gtin_check);
     }
 }

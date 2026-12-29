@@ -51,7 +51,7 @@ const SETTINGS_TAB_PRINT: usize = 1;
 const SINGLE_SIZES: &[&str] = &["20 × 20", "15 × 15", "20 × 15", "30 × 20"];
 const FONT_SIZE_FIELD_WIDTH: f32 = 116.0;
 /// Правая панель вкладки «Сканер» по макету 3.0.0.
-const SCANNER_RIGHT_PANEL_WIDTH: f32 = 240.0;
+const SCANNER_RIGHT_PANEL_WIDTH: f32 = metrics::RIGHT_PANEL_WIDTH;
 /// Предел длины записи журнала сканера (старые вытесняются).
 const SCANNER_LOG_LIMIT: usize = 500;
 
@@ -660,6 +660,10 @@ pub struct DctoolsApp {
     merge_job: Option<Receiver<MergeMessage>>,
     /// Задание печати PDF, выполняемое в фоне: принтер и число страниц.
     print_job: Option<Receiver<Result<(String, usize), printing::PrintError>>>,
+    /// Последний PDF, отправленный на печать (для действия «Открыть папку с PDF»).
+    last_print_path: Option<PathBuf>,
+    /// Подтверждение сброса настроек экрана «Печать».
+    show_print_reset_confirm: bool,
     /// Кэш списка принтеров для настроек (обновляется при открытии настроек).
     printers: Vec<String>,
     printers_loaded: bool,
@@ -756,6 +760,8 @@ impl DctoolsApp {
             load_job: None,
             merge_job: None,
             print_job: None,
+            last_print_path: None,
+            show_print_reset_confirm: false,
             printers: Vec::new(),
             printers_loaded: false,
             last_tab: Tab::Labels,
@@ -2229,6 +2235,7 @@ impl DctoolsApp {
         let (sender, receiver) = channel();
         let thread_printer = printer.clone();
         let thread_path = path.clone();
+        self.last_print_path = Some(path);
         std::thread::spawn(move || {
             let result = printing::print_pdf(&thread_printer, &thread_path, &doc_name)
                 .map(|pages| (thread_printer, pages));
@@ -2236,6 +2243,37 @@ impl DctoolsApp {
         });
         self.print_job = Some(receiver);
         self.set_status(format!("Печать на «{printer}»…"), false);
+    }
+
+    /// Действие после успешной отправки задания на печать («После печати»).
+    fn run_after_print_action(&mut self, printer: &str) {
+        match self.prefs.print_after.as_str() {
+            "Открыть папку с PDF" => {
+                let folder = self
+                    .last_print_path
+                    .as_ref()
+                    .and_then(|path| path.parent().map(Path::to_path_buf));
+                if let Some(folder) = folder {
+                    if let Err(err) = std::process::Command::new("explorer").arg(&folder).spawn() {
+                        self.set_status(format!("Не удалось открыть папку: {err}"), true);
+                    }
+                } else {
+                    self.open_output_dir();
+                }
+            }
+            "Открыть очередь печати Windows" => {
+                #[cfg(windows)]
+                {
+                    let result = std::process::Command::new("rundll32")
+                        .args(["printui.dll,PrintUIEntry", "/o", "/n", printer])
+                        .spawn();
+                    if let Err(err) = result {
+                        self.set_status(format!("Не удалось открыть очередь печати: {err}"), true);
+                    }
+                }
+            }
+            _ => {}
+        }
     }
 
     fn poll_print(&mut self, ctx: &egui::Context) {
@@ -2248,6 +2286,7 @@ impl DctoolsApp {
                     format!("Напечатано страниц: {pages} · принтер «{printer}»"),
                     false,
                 );
+                self.run_after_print_action(&printer);
             }
             Ok(Err(err)) => {
                 self.set_status(format!("Не удалось напечатать: {err}"), true);
@@ -3288,7 +3327,10 @@ impl eframe::App for DctoolsApp {
             .show(ctx, |ui| {
                 ui.horizontal_centered(|ui| {
                     ui.spacing_mut().item_spacing.x = 5.0;
-                    let color = if self.is_error {
+                    let print_settings_active =
+                        self.show_settings && self.settings_tab == SETTINGS_TAB_PRINT;
+                    let status_is_error = self.is_error && !print_settings_active;
+                    let color = if status_is_error {
                         palette.danger
                     } else {
                         palette.success
@@ -3296,6 +3338,14 @@ impl eframe::App for DctoolsApp {
                     let (dot, _) =
                         ui.allocate_exact_size(egui::vec2(5.0, 5.0), egui::Sense::hover());
                     ui.painter().circle_filled(dot.center(), 2.5, color);
+                    let print_status = format!(
+                        "Готово · Настройки печати · Принтер: {}",
+                        if self.prefs.label_printer.trim().is_empty() {
+                            "как в Windows".to_string()
+                        } else {
+                            self.prefs.label_printer.trim().to_string()
+                        }
+                    );
                     let single_summary = self.single_status_summary();
                     let quick_summary = self.quick_status_summary();
                     let scanner_summary = self.scanner_status_summary();
@@ -3311,27 +3361,31 @@ impl eframe::App for DctoolsApp {
                     } else {
                         format!("Готово к работе · {labels_engine}")
                     };
-                    let status_text =
-                        if self.tab == Tab::Labels && !self.is_error && !labels_status.is_empty() {
-                            labels_status.as_str()
-                        } else if self.tab == Tab::Single
-                            && !self.is_error
-                            && self.status == "Готово к работе"
-                        {
-                            single_summary.as_str()
-                        } else if self.tab == Tab::Quick
-                            && !self.is_error
-                            && self.status == "Готово к работе"
-                        {
-                            quick_summary.as_str()
-                        } else if self.tab == Tab::Scanner
-                            && !self.is_error
-                            && self.status == "Готово к работе"
-                        {
-                            scanner_summary.as_str()
-                        } else {
-                            self.status.as_str()
-                        };
+                    let status_text = if print_settings_active {
+                        print_status.as_str()
+                    } else if self.tab == Tab::Labels
+                        && !status_is_error
+                        && !labels_status.is_empty()
+                    {
+                        labels_status.as_str()
+                    } else if self.tab == Tab::Single
+                        && !status_is_error
+                        && self.status == "Готово к работе"
+                    {
+                        single_summary.as_str()
+                    } else if self.tab == Tab::Quick
+                        && !status_is_error
+                        && self.status == "Готово к работе"
+                    {
+                        quick_summary.as_str()
+                    } else if self.tab == Tab::Scanner
+                        && !status_is_error
+                        && self.status == "Готово к работе"
+                    {
+                        scanner_summary.as_str()
+                    } else {
+                        self.status.as_str()
+                    };
                     ui.label(
                         egui::RichText::new(status_text)
                             .size(9.5)
@@ -3599,6 +3653,9 @@ impl eframe::App for DctoolsApp {
         }
         if self.show_recent_confirm {
             self.recent_clear_confirm_window(ctx, &palette);
+        }
+        if self.show_print_reset_confirm {
+            self.print_reset_confirm_window(ctx, &palette);
         }
 
         if self.show_about {
@@ -5811,6 +5868,7 @@ impl DctoolsApp {
             || self.show_scanner_diag
             || self.show_source_files
             || self.show_recent_confirm
+            || self.show_print_reset_confirm
             || self.progress.is_some()
     }
 
@@ -6480,7 +6538,7 @@ impl DctoolsApp {
         let mut changed = false;
         ui.horizontal_top(|ui| {
             ui.vertical(|ui| {
-                ui.set_width(138.0);
+                ui.set_width(172.0);
                 ui.label(field_label_text("НАСТРОЙКИ", &palette));
                 ui.add_space(6.0);
                 ui.spacing_mut().item_spacing.y = 3.0;
@@ -6495,7 +6553,12 @@ impl DctoolsApp {
             ui.add_space(8.0);
             ui.vertical(|ui| {
                 ui.set_min_width(ui.available_width());
-                let footer_h = if self.settings_tab == 0 { 32.0 } else { 0.0 };
+                let footer_h = if self.settings_tab == 0 || self.settings_tab == SETTINGS_TAB_PRINT
+                {
+                    34.0
+                } else {
+                    0.0
+                };
                 let scroll_h = (ui.available_height() - footer_h).max(120.0);
                 egui::ScrollArea::vertical()
                     .id_salt("settings_scroll")
@@ -6517,13 +6580,15 @@ impl DctoolsApp {
                             9 => self.settings_about_ui(ui, p, &ctx),
                             _ => self.settings_automation_ui(ui, p),
                         };
-                        if self.settings_tab != 0 {
+                        if self.settings_tab != 0 && self.settings_tab != SETTINGS_TAB_PRINT {
                             ui.add_space(4.0);
                             ui.label(hint_text("Изменения применяются сразу", p));
                         }
                     });
                 if self.settings_tab == 0 {
                     changed |= self.settings_general_footer(ui, &palette, &ctx);
+                } else if self.settings_tab == SETTINGS_TAB_PRINT {
+                    changed |= self.settings_print_footer(ui, &palette);
                 }
             });
         });
@@ -6669,7 +6734,7 @@ impl DctoolsApp {
 
     fn settings_print_ui(&mut self, ui: &mut egui::Ui, palette: &theme::Palette) -> bool {
         let mut changed = false;
-        ui.spacing_mut().item_spacing.y = 4.0;
+        ui.spacing_mut().item_spacing.y = 8.0;
         if !self.printers_loaded {
             self.printers = printing::available_printers();
             self.printers_loaded = true;
@@ -6678,21 +6743,23 @@ impl DctoolsApp {
         let default_printer = printing::default_printer();
         let default_label = match default_printer.as_deref() {
             Some(name) => format!("Как в Windows (по умолчанию: {name})"),
-            None => "Спрашивать при печати".to_string(),
+            None => "Как в Windows (по умолчанию)".to_string(),
         };
+        let mut refresh_printers = false;
+        let mut test_print = false;
+
+        // Карточка 1: принтер, способ печати и его статус.
         settings_card_tight(
             ui,
             palette,
-            "Печать этикеток",
+            "Принтер",
             Some("Куда печатать по кнопке «Печать»"),
             |ui| {
                 settings_row(
                     ui,
                     palette,
                     "Принтер для этикеток",
-                    Some(
-                        "Пусто — принтер Windows по умолчанию; кнопка «Печать» спросит, если принтера нет",
-                    ),
+                    Some("Пусто — принтер Windows по умолчанию"),
                     |ui| {
                         let selected = if self.prefs.label_printer.trim().is_empty() {
                             default_label.clone()
@@ -6726,22 +6793,256 @@ impl DctoolsApp {
                                     }
                                 }
                             });
+                        if compact_icon_button_response(
+                            ui,
+                            palette,
+                            "refresh-cw",
+                            "Обновить список принтеров",
+                        )
+                        .clicked()
+                        {
+                            refresh_printers = true;
+                        }
                     },
                 );
-                if printers.is_empty() {
-                    ui.label(hint_text(
-                        "В системе не найдено принтеров — подключите принтер и откройте настройки снова",
-                        palette,
-                    ));
-                } else {
-                    ui.label(hint_text(
-                        "Если принтер не выбран, используется принтер Windows по умолчанию",
-                        palette,
-                    ));
-                }
+                settings_row(
+                    ui,
+                    palette,
+                    "Способ печати",
+                    Some("Диалог Windows или сразу на принтер без подтверждения"),
+                    |ui| {
+                        changed |= print_mode_segment(ui, palette, &mut self.prefs.print_mode);
+                    },
+                );
+                settings_row(
+                    ui,
+                    palette,
+                    "Статус принтера",
+                    Some("Текущее состояние выбранного устройства"),
+                    |ui| {
+                        let (kind, text) = printer_status(
+                            &self.prefs.label_printer,
+                            &printers,
+                            default_printer.as_deref(),
+                        );
+                        settings_status_pill(ui, palette, kind, text);
+                    },
+                );
             },
         );
+
+        // Карточка 2: параметры задания.
+        settings_card_tight(
+            ui,
+            palette,
+            "Параметры задания",
+            Some("Копии, ориентация, калибровка"),
+            |ui| {
+                settings_row(
+                    ui,
+                    palette,
+                    "Количество копий",
+                    Some("Сколько экземпляров печатать по умолчанию"),
+                    |ui| {
+                        changed |= print_copies_input(ui, palette, &mut self.prefs.print_copies);
+                    },
+                );
+                settings_row(
+                    ui,
+                    palette,
+                    "Ориентация",
+                    Some("Авто — по ориентации этикетки (30×20 — альбомная)"),
+                    |ui| {
+                        changed |=
+                            print_orientation_combo(ui, palette, &mut self.prefs.print_orientation);
+                    },
+                );
+                settings_row(
+                    ui,
+                    palette,
+                    "Смещение печати",
+                    Some("Калибровка термопринтера: сдвиг по X и Y, мм"),
+                    |ui| {
+                        changed |= print_offset_input(
+                            ui,
+                            palette,
+                            "X",
+                            "print_offset_x",
+                            &mut self.prefs.print_offset_x_mm,
+                        );
+                        changed |= print_offset_input(
+                            ui,
+                            palette,
+                            "Y",
+                            "print_offset_y",
+                            &mut self.prefs.print_offset_y_mm,
+                        );
+                    },
+                );
+                settings_row(
+                    ui,
+                    palette,
+                    "Вписать в размер этикетки",
+                    Some("Масштабировать PDF под рулон, если размеры не совпали"),
+                    |ui| {
+                        changed |= print_checkbox(ui, palette, &mut self.prefs.print_fit_to_label);
+                    },
+                );
+            },
+        );
+
+        // Карточка 3: проверка печати и поведение после неё.
+        settings_card_tight(
+            ui,
+            palette,
+            "Проверка и поведение",
+            Some("Тестовая печать"),
+            |ui| {
+                settings_row(
+                    ui,
+                    palette,
+                    "Пробная печать",
+                    Some("Отправить тестовую этикетку 30×20 с EAN-13 на выбранный принтер"),
+                    |ui| {
+                        if style_button_with_icon(
+                            ui,
+                            palette,
+                            "Пробная печать",
+                            ButtonKind::Secondary,
+                            Some("printer"),
+                            true,
+                        )
+                        .clicked()
+                        {
+                            test_print = true;
+                        }
+                    },
+                );
+                settings_row(
+                    ui,
+                    palette,
+                    "После печати",
+                    Some("Что делать после успешной отправки задания"),
+                    |ui| {
+                        changed |= print_after_combo(ui, palette, &mut self.prefs.print_after);
+                    },
+                );
+                settings_row(
+                    ui,
+                    palette,
+                    "Показывать прогресс печати",
+                    Some("Окно со статусом отправки задания на принтер"),
+                    |ui| {
+                        changed |= print_checkbox(ui, palette, &mut self.prefs.print_show_progress);
+                    },
+                );
+            },
+        );
+
+        if refresh_printers {
+            self.printers = printing::available_printers();
+            self.printers_loaded = true;
+            self.set_status("Список принтеров обновлён", false);
+        }
+        if test_print {
+            self.print_test_label();
+        }
         changed
+    }
+
+    fn reset_print_settings(&mut self) {
+        self.prefs.reset_print_prefs();
+        self.printers_loaded = false;
+        let _ = self.current_settings().save(&settings_path());
+        self.set_status("Настройки печати сброшены", false);
+    }
+
+    fn settings_print_footer(&mut self, ui: &mut egui::Ui, palette: &theme::Palette) -> bool {
+        let (line, _) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
+        ui.painter().rect_filled(line, 0, palette.border);
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.label(hint_text("Изменения применяются сразу", palette));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if style_button(ui, palette, "Сбросить настройки печати", ButtonKind::Ghost)
+                {
+                    self.show_print_reset_confirm = true;
+                }
+            });
+        });
+        false
+    }
+
+    fn print_reset_confirm_window(&mut self, ctx: &egui::Context, palette: &theme::Palette) {
+        let mut open = self.show_print_reset_confirm;
+        let mut confirm = false;
+        let mut cancel = false;
+        crate::progress::show_modal(
+            ctx,
+            "modal_print_reset",
+            "Сбросить настройки печати",
+            Some(&mut open),
+            |ui| {
+                ui.label(value_text("Сбросить настройки экрана «Печать»?"));
+                ui.add_space(4.0);
+                ui.label(hint_text(
+                    "Будут восстановлены принтер, способ печати, копии, ориентация, смещение и поведение после печати. Остальные настройки не изменятся.",
+                    palette,
+                ));
+                modal_footer(ui, palette, |ui| {
+                    if style_button(ui, palette, "Сбросить", ButtonKind::Primary) {
+                        confirm = true;
+                    }
+                    if style_button(ui, palette, "Отмена", ButtonKind::Ghost) {
+                        cancel = true;
+                    }
+                });
+            },
+        );
+        if confirm || cancel {
+            open = false;
+        }
+        if confirm {
+            self.reset_print_settings();
+        }
+        self.show_print_reset_confirm = open;
+    }
+
+    fn print_test_label(&mut self) {
+        let Some(zint_path) = zint_exe() else {
+            self.set_status("Не найден zint.exe — положите его рядом с программой", true);
+            return;
+        };
+        let zint = Zint::new(zint_path);
+        let options = SheetOptions {
+            label_w_mm: 30.0,
+            label_h_mm: 20.0,
+            scale: dctools_labels::dm_scale_for(30.0),
+            show_code: false,
+            ..Default::default()
+        };
+        let item = LabelItem {
+            code: "4620753720244".to_string(),
+            heading: Some("Тестовая этикетка".to_string()),
+            price: None,
+            production_date: None,
+            expiry: None,
+            batch: None,
+        };
+        let target = unique_path(&std::env::temp_dir().join("dctools-test-label.pdf"));
+        if let Err(err) = generate_sheet_pdf(&zint, &[item], &target, &options) {
+            self.set_status(
+                format!("Не удалось подготовить пробную печать: {err}"),
+                true,
+            );
+            return;
+        }
+        let Some(printer) = self.resolve_label_printer() else {
+            return;
+        };
+        self.start_print_job(printer, target);
     }
 
     fn settings_general_footer(
@@ -12466,6 +12767,18 @@ fn settings_category_item(
     if active {
         ui.painter()
             .rect_filled(rect, egui::CornerRadius::same(5), palette.accent_soft);
+        let accent_border = egui::Color32::from_rgba_unmultiplied(
+            palette.accent.r(),
+            palette.accent.g(),
+            palette.accent.b(),
+            115,
+        );
+        ui.painter().rect_stroke(
+            rect,
+            egui::CornerRadius::same(5),
+            egui::Stroke::new(1.0_f32, accent_border),
+            egui::StrokeKind::Inside,
+        );
     } else if hovered {
         ui.painter()
             .rect_filled(rect, egui::CornerRadius::same(5), palette.card_alt);
@@ -12485,7 +12798,7 @@ fn settings_category_item(
                 ui.add(image);
             }
             ui.label(egui::RichText::new(label).size(11.0).color(if active {
-                palette.text
+                palette.accent
             } else {
                 palette.muted
             }));
@@ -12781,14 +13094,26 @@ fn settings_row<R>(
     add_control: impl FnOnce(&mut egui::Ui) -> R,
 ) -> R {
     ui.push_id(title, |ui| {
+        let total_w = ui.available_width();
+        let left_w = (total_w - 236.0).clamp(140.0, (total_w * 0.62).max(140.0));
         let result = ui
             .horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.label(egui::RichText::new(title).size(11.0).color(palette.text));
-                    if let Some(desc) = desc {
-                        ui.label(egui::RichText::new(desc).size(9.5).color(palette.muted));
-                    }
-                });
+                ui.allocate_ui_with_layout(
+                    egui::vec2(left_w, 0.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        ui.set_max_width(left_w);
+                        ui.label(egui::RichText::new(title).size(11.0).color(palette.text));
+                        if let Some(desc) = desc {
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(desc).size(9.5).color(palette.muted),
+                                )
+                                .wrap(),
+                            );
+                        }
+                    },
+                );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     add_control(ui)
                 })
@@ -12868,6 +13193,251 @@ fn settings_segmented(ui: &mut egui::Ui, value: &mut bool, off: &str, on: &str) 
         ui.selectable_value(value, false, off);
         ui.selectable_value(value, true, on);
     });
+    *value != before
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PrinterStatusKind {
+    Ok,
+    Warn,
+    Idle,
+}
+
+fn printer_status(
+    saved: &str,
+    printers: &[String],
+    default: Option<&str>,
+) -> (PrinterStatusKind, &'static str) {
+    let contains = |name: &str| {
+        printers
+            .iter()
+            .any(|item| item.to_lowercase() == name.trim().to_lowercase())
+    };
+    let saved = saved.trim();
+    if !saved.is_empty() {
+        if contains(saved) {
+            (PrinterStatusKind::Ok, "Онлайн")
+        } else {
+            (PrinterStatusKind::Warn, "Не найден")
+        }
+    } else if let Some(name) = default.filter(|name| !name.trim().is_empty()) {
+        if contains(name) {
+            (PrinterStatusKind::Ok, "Онлайн · по умолчанию")
+        } else {
+            (PrinterStatusKind::Warn, "Не найден")
+        }
+    } else {
+        (PrinterStatusKind::Idle, "Не выбран")
+    }
+}
+
+fn settings_status_pill(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    kind: PrinterStatusKind,
+    text: &str,
+) {
+    let ok = palette.success;
+    let warn = if palette.dark {
+        egui::Color32::from_rgb(0xfc, 0xd3, 0x4d)
+    } else {
+        egui::Color32::from_rgb(0xb4, 0x53, 0x09)
+    };
+    let (bg, border, color) = match kind {
+        PrinterStatusKind::Ok => (
+            egui::Color32::from_rgba_unmultiplied(ok.r(), ok.g(), ok.b(), 31),
+            egui::Color32::from_rgba_unmultiplied(ok.r(), ok.g(), ok.b(), 89),
+            ok,
+        ),
+        PrinterStatusKind::Warn => (
+            egui::Color32::from_rgba_unmultiplied(warn.r(), warn.g(), warn.b(), 20),
+            egui::Color32::from_rgba_unmultiplied(warn.r(), warn.g(), warn.b(), 97),
+            warn,
+        ),
+        PrinterStatusKind::Idle => (palette.field, palette.border, palette.muted),
+    };
+    egui::Frame::new()
+        .fill(bg)
+        .stroke(egui::Stroke::new(1.0_f32, border))
+        .corner_radius(egui::CornerRadius::same(10))
+        .inner_margin(egui::Margin::symmetric(6, 2))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                let (dot, _) = ui.allocate_exact_size(egui::vec2(5.0, 5.0), egui::Sense::hover());
+                ui.painter().circle_filled(dot.center(), 2.5, color);
+                ui.label(egui::RichText::new(text).size(9.0).color(color));
+            });
+        });
+}
+
+fn print_mode_segment(ui: &mut egui::Ui, palette: &theme::Palette, value: &mut String) -> bool {
+    let before = value.clone();
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        for option in ["Системный диалог", "Без диалога"] {
+            let active = value == option;
+            let text_color = if active {
+                palette.accent
+            } else {
+                palette.muted
+            };
+            let button = egui::Button::new(
+                egui::RichText::new(option)
+                    .size(10.0)
+                    .strong()
+                    .color(text_color),
+            )
+            .fill(if active {
+                palette.accent_soft
+            } else {
+                palette.field
+            })
+            .stroke(egui::Stroke::new(
+                1.0_f32,
+                if active {
+                    palette.accent
+                } else {
+                    palette.border
+                },
+            ))
+            .corner_radius(egui::CornerRadius::same(4))
+            .min_size(egui::vec2(0.0, 23.0));
+            if ui.add(button).clicked() {
+                *value = option.to_string();
+            }
+        }
+    });
+    *value != before
+}
+
+fn print_copies_input(ui: &mut egui::Ui, palette: &theme::Palette, value: &mut u32) -> bool {
+    let before = *value;
+    ui.push_id("print_copies", |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.add_sized(
+                egui::vec2(64.0, 25.0),
+                egui::DragValue::new(value).range(1..=999).speed(1.0),
+            );
+            ui.label(egui::RichText::new("шт.").size(10.0).color(palette.muted));
+        });
+    });
+    *value != before
+}
+
+fn print_orientation_combo(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    value: &mut String,
+) -> bool {
+    let before = value.clone();
+    ui.push_id("print_orientation", |ui| {
+        egui::ComboBox::from_id_salt("print_orientation_combo")
+            .selected_text(value.clone())
+            .width(220.0)
+            .show_ui(ui, |ui| {
+                for option in ["Авто по этикетке", "Книжная", "Альбомная"]
+                {
+                    ui.selectable_value(value, option.to_string(), option);
+                }
+            });
+    });
+    let _ = palette;
+    *value != before
+}
+
+fn print_after_combo(ui: &mut egui::Ui, palette: &theme::Palette, value: &mut String) -> bool {
+    let before = value.clone();
+    ui.push_id("print_after", |ui| {
+        egui::ComboBox::from_id_salt("print_after_combo")
+            .selected_text(value.clone())
+            .width(220.0)
+            .show_ui(ui, |ui| {
+                for option in [
+                    "Ничего не делать",
+                    "Открыть папку с PDF",
+                    "Открыть очередь печати Windows",
+                ] {
+                    ui.selectable_value(value, option.to_string(), option);
+                }
+            });
+    });
+    let _ = palette;
+    *value != before
+}
+
+fn print_offset_input(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    axis: &str,
+    id: &str,
+    value: &mut f32,
+) -> bool {
+    let before = *value;
+    ui.push_id(id, |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 3.0;
+            ui.label(egui::RichText::new(axis).size(10.0).color(palette.muted));
+            ui.add_sized(
+                egui::vec2(64.0, 25.0),
+                egui::DragValue::new(value)
+                    .range(-10.0..=10.0)
+                    .speed(0.5)
+                    .max_decimals(1),
+            );
+            ui.label(egui::RichText::new("мм").size(10.0).color(palette.muted));
+            ui.add_space(4.0);
+        });
+    });
+    (*value - before).abs() > f32::EPSILON
+}
+
+fn print_checkbox(ui: &mut egui::Ui, palette: &theme::Palette, value: &mut bool) -> bool {
+    let before = *value;
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(72.0, 20.0), egui::Sense::hover());
+    let box_rect = egui::Rect::from_min_size(
+        egui::pos2(rect.left(), rect.center().y - 7.0),
+        egui::vec2(14.0, 14.0),
+    );
+    let response = ui
+        .interact(rect, ui.id().with("print_checkbox"), egui::Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    let hovered = response.hovered();
+    let bg = if *value {
+        palette.accent
+    } else if hovered {
+        palette.card_alt
+    } else {
+        palette.field
+    };
+    let border = if *value || hovered {
+        palette.accent
+    } else {
+        palette.border
+    };
+    ui.painter()
+        .rect_filled(box_rect, egui::CornerRadius::same(3), bg);
+    ui.painter().rect_stroke(
+        box_rect,
+        egui::CornerRadius::same(3),
+        egui::Stroke::new(1.0_f32, border),
+        egui::StrokeKind::Inside,
+    );
+    if *value && let Some(icon) = theme::icon("check", egui::Color32::WHITE, 10.0) {
+        ui.put(box_rect, icon);
+    }
+    let label_pos = egui::pos2(box_rect.right() + 6.0, rect.center().y);
+    ui.painter().text(
+        label_pos,
+        egui::Align2::LEFT_CENTER,
+        "Включено",
+        egui::FontId::proportional(11.0),
+        palette.text,
+    );
+    if response.clicked() {
+        *value = !*value;
+    }
     *value != before
 }
 
@@ -13225,6 +13795,50 @@ fn window_hwnd(_cc: &eframe::CreationContext<'_>) -> Option<*mut std::ffi::c_voi
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn printer_status_reports_online_missing_idle_and_default() {
+        let printers = vec![
+            "Zebra ZD230".to_string(),
+            "Microsoft Print to PDF".to_string(),
+        ];
+        assert!(matches!(
+            printer_status("Zebra ZD230", &printers, None),
+            (PrinterStatusKind::Ok, "Онлайн")
+        ));
+        assert!(matches!(
+            printer_status("zebra zd230", &printers, None),
+            (PrinterStatusKind::Ok, "Онлайн")
+        ));
+        assert!(matches!(
+            printer_status("Нет такого", &printers, None),
+            (PrinterStatusKind::Warn, "Не найден")
+        ));
+        assert!(matches!(
+            printer_status("", &printers, Some("Microsoft Print to PDF")),
+            (PrinterStatusKind::Ok, "Онлайн · по умолчанию")
+        ));
+        assert!(matches!(
+            printer_status("", &printers, Some("Пропал")),
+            (PrinterStatusKind::Warn, "Не найден")
+        ));
+        assert!(matches!(
+            printer_status("", &printers, None),
+            (PrinterStatusKind::Idle, "Не выбран")
+        ));
+    }
+
+    #[test]
+    fn preview_metrics_match_print_screen_spec() {
+        assert_eq!(metrics::RIGHT_PANEL_WIDTH, 260.0);
+        assert_eq!(metrics::PREVIEW_VIEWPORT_HEIGHT, 168.0);
+        assert_eq!(metrics::STATUS_BAR_HEIGHT, 22.0);
+        assert_eq!(
+            preview_fit_width(30.0, 20.0),
+            metrics::PREVIEW_VIEWPORT_WIDTH
+        );
+        assert!(preview_fit_width(15.0, 25.0) <= metrics::PREVIEW_VIEWPORT_HEIGHT * 15.0 / 25.0);
+    }
 
     #[test]
     fn nav_item_switches_on_click() {

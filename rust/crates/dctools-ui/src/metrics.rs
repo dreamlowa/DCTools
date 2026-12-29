@@ -54,16 +54,16 @@ pub const FIELD_LABEL_GAP: f32 = 2.0;
 pub const SIDEBAR_WIDTH: f32 = 44.0;
 
 /// Правая панель предпросмотра и действий (по HTML-эталону).
-pub const RIGHT_PANEL_WIDTH: f32 = 232.0;
+pub const RIGHT_PANEL_WIDTH: f32 = 260.0;
 
 /// Единая область предпросмотра на вкладках «Этикетка», «Быстрый DataMatrix»
 /// и «Этикетки DataMatrix»: одинаковая ширина и высота, чтобы содержимое
 /// не прыгало при переключении вкладок.
 pub const PREVIEW_VIEWPORT_WIDTH: f32 = 180.0;
-pub const PREVIEW_VIEWPORT_HEIGHT: f32 = 172.0;
+pub const PREVIEW_VIEWPORT_HEIGHT: f32 = 168.0;
 
 /// Статус-бар: высота полосы.
-pub const STATUS_BAR_HEIGHT: f32 = 20.0;
+pub const STATUS_BAR_HEIGHT: f32 = 22.0;
 
 /// Сайдбар: высота пункта навигации (`nav_item`).
 #[allow(dead_code)]
