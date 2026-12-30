@@ -444,6 +444,14 @@ mod tests {
     }
 
     #[test]
+    fn new_logo_ico_has_all_sizes() {
+        let ico = include_bytes!("../../../../icons/dc-tools-3.ico");
+        assert!(ico.len() > 6);
+        assert_eq!(&ico[..4], &[0, 0, 1, 0], "это не ICO-файл");
+        assert_eq!(u16::from_le_bytes([ico[4], ico[5]]), 7);
+    }
+
+    #[test]
     fn sapphire_accents_are_blue_and_light_accent_is_brand_violet() {
         assert_eq!(
             Skin::Sapphire.palette().accent,

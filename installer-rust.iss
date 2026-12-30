@@ -3,7 +3,7 @@
 ; Компиляция: ISCC.exe installer-rust.iss
 
 #define AppName "DC Tools Rust"
-#define AppVersion "3.0.24"
+#define AppVersion "3.0.25"
 #define AppExe "DCTools-rust.exe"
 
 [Setup]
@@ -18,8 +18,8 @@ DisableProgramGroupPage=yes
 DefaultGroupName=DC Tools Rust
 OutputDir=output
 OutputBaseFilename=dctools-rust_setup
-SetupIconFile=icons\dc-tools-2.ico
-UninstallDisplayIcon={app}\{#AppExe}
+SetupIconFile=icons\dc-tools-3.ico
+UninstallDisplayIcon={app}\dc-tools-3.ico
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
@@ -40,10 +40,11 @@ Name: "desktopicon"; Description: "Создать ярлык на рабочем
 ; pack.ps1 кладёт сюда exe, pdfium.dll, zint.exe, dctools-jasper.jar
 ; и шаблоны jasperreports\*.jrxml.
 Source: "output\rust-dctools\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "icons\dc-tools-3.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"
-Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
+Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"; IconFilename: "{app}\dc-tools-3.ico"
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; IconFilename: "{app}\dc-tools-3.ico"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "Запустить {#AppName}"; Flags: nowait postinstall
