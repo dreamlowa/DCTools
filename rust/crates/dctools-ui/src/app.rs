@@ -4178,6 +4178,19 @@ impl eframe::App for DctoolsApp {
             .show(ctx, |ui| {
                 if self.show_settings {
                     self.settings_ui(ui);
+                } else if matches!(
+                    self.tab,
+                    Tab::Labels | Tab::Single | Tab::Quick | Tab::Scanner
+                ) {
+                    // Экраны с правой колонкой прокручивают колонки раздельно:
+                    // правая не «уезжает» вместе с длинной левой.
+                    match self.tab {
+                        Tab::Labels => self.labels_ui(ui),
+                        Tab::Single => self.single_ui(ui),
+                        Tab::Quick => self.quick_ui(ui),
+                        Tab::Scanner => self.scanner_ui(ui),
+                        _ => {}
+                    }
                 } else {
                     egui::ScrollArea::vertical()
                         .id_salt("main_scroll")
@@ -4186,14 +4199,11 @@ impl eframe::App for DctoolsApp {
                             egui::scroll_area::ScrollBarVisibility::AlwaysVisible,
                         )
                         .show(ui, |ui| match self.tab {
-                            Tab::Labels => self.labels_ui(ui),
-                            Tab::Single => self.single_ui(ui),
-                            Tab::Quick => self.quick_ui(ui),
-                            Tab::Scanner => self.scanner_ui(ui),
                             Tab::PdfToCsv => self.pdf_ui(ui),
                             Tab::Merge => self.merge_ui(ui),
                             Tab::Converter => self.converter_ui(ui),
                             Tab::Journal => self.journal_ui(ui),
+                            _ => {}
                         });
                 }
             });
@@ -6829,16 +6839,26 @@ impl DctoolsApp {
             available
         };
         let before = self.single_fields_snapshot();
+        let body_h = ui.available_height();
         if two_col {
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
-                self.single_left_column(ui, &palette, left_w);
-                self.single_right_column(ui, &palette, right_w);
+                scroll_column(ui, "single_left_scroll", left_w, body_h, |ui| {
+                    self.single_left_column(ui, &palette, left_w);
+                });
+                scroll_column(ui, "single_right_scroll", right_w, body_h, |ui| {
+                    self.single_right_column(ui, &palette, right_w);
+                });
             });
         } else {
-            self.single_left_column(ui, &palette, left_w);
-            ui.add_space(10.0);
-            self.single_right_column(ui, &palette, available);
+            egui::ScrollArea::vertical()
+                .id_salt("single_scroll")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    self.single_left_column(ui, &palette, left_w);
+                    ui.add_space(10.0);
+                    self.single_right_column(ui, &palette, available);
+                });
         }
         if before != self.single_fields_snapshot() {
             self.status = "Готово к работе".to_string();
@@ -9481,16 +9501,38 @@ impl DctoolsApp {
             },
         );
 
+        let body_h = ui.available_height();
         if two_col {
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
-                self.labels_left_column(ui, &palette, left_w, &mut pick_source, &mut clear_source);
-                self.labels_right_column(ui, &palette, right_w);
+                scroll_column(ui, "labels_left_scroll", left_w, body_h, |ui| {
+                    self.labels_left_column(
+                        ui,
+                        &palette,
+                        left_w,
+                        &mut pick_source,
+                        &mut clear_source,
+                    );
+                });
+                scroll_column(ui, "labels_right_scroll", right_w, body_h, |ui| {
+                    self.labels_right_column(ui, &palette, right_w);
+                });
             });
         } else {
-            self.labels_left_column(ui, &palette, left_w, &mut pick_source, &mut clear_source);
-            ui.add_space(10.0);
-            self.labels_right_column(ui, &palette, available);
+            egui::ScrollArea::vertical()
+                .id_salt("labels_scroll")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    self.labels_left_column(
+                        ui,
+                        &palette,
+                        left_w,
+                        &mut pick_source,
+                        &mut clear_source,
+                    );
+                    ui.add_space(10.0);
+                    self.labels_right_column(ui, &palette, available);
+                });
         }
 
         if date_snapshot
@@ -9528,16 +9570,26 @@ impl DctoolsApp {
             available
         };
         let before = self.quick_fields_snapshot();
+        let body_h = ui.available_height();
         if two_col {
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
-                self.quick_left_column(ui, &palette, left_w);
-                self.quick_right_column(ui, &palette, right_w);
+                scroll_column(ui, "quick_left_scroll", left_w, body_h, |ui| {
+                    self.quick_left_column(ui, &palette, left_w);
+                });
+                scroll_column(ui, "quick_right_scroll", right_w, body_h, |ui| {
+                    self.quick_right_column(ui, &palette, right_w);
+                });
             });
         } else {
-            self.quick_left_column(ui, &palette, left_w);
-            ui.add_space(10.0);
-            self.quick_right_column(ui, &palette, available);
+            egui::ScrollArea::vertical()
+                .id_salt("quick_scroll")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    self.quick_left_column(ui, &palette, left_w);
+                    ui.add_space(10.0);
+                    self.quick_right_column(ui, &palette, available);
+                });
         }
         if before != self.quick_fields_snapshot() {
             self.status = "Готово к работе".to_string();
@@ -10054,16 +10106,26 @@ impl DctoolsApp {
         } else {
             available
         };
+        let body_h = ui.available_height();
         if two_col {
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
-                self.scanner_left_column(ui, &palette, left_w);
-                self.scanner_right_column(ui, &palette, right_w);
+                scroll_column(ui, "scanner_left_scroll", left_w, body_h, |ui| {
+                    self.scanner_left_column(ui, &palette, left_w);
+                });
+                scroll_column(ui, "scanner_right_scroll", right_w, body_h, |ui| {
+                    self.scanner_right_column(ui, &palette, right_w);
+                });
             });
         } else {
-            self.scanner_left_column(ui, &palette, left_w);
-            ui.add_space(10.0);
-            self.scanner_right_column(ui, &palette, available);
+            egui::ScrollArea::vertical()
+                .id_salt("scanner_scroll")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    self.scanner_left_column(ui, &palette, left_w);
+                    ui.add_space(10.0);
+                    self.scanner_right_column(ui, &palette, available);
+                });
         }
     }
 
@@ -11181,6 +11243,28 @@ fn size_badge(ui: &mut egui::Ui, palette: &theme::Palette, size: &str, warn: boo
                 palette.muted
             }));
         });
+}
+
+/// Прокручиваемая колонка с собственным вертикальным скроллом: прокручивается
+/// только сама и только когда её содержимое не помещается по высоте.
+fn scroll_column<R>(
+    ui: &mut egui::Ui,
+    id_salt: &str,
+    width: f32,
+    height: f32,
+    add_contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    ui.vertical(|ui| {
+        ui.set_width(width);
+        ui.set_max_height(height);
+        egui::ScrollArea::vertical()
+            .id_salt(id_salt)
+            .max_height(height)
+            .auto_shrink([false, false])
+            .show(ui, add_contents)
+            .inner
+    })
+    .inner
 }
 
 /// Центрированная область превью: фиксированный вьюпорт ставится ровно
@@ -14835,6 +14919,77 @@ mod tests {
         );
         assert!((content.width() - metrics::PREVIEW_VIEWPORT_WIDTH).abs() < 0.6);
         assert!((content.height() - metrics::PREVIEW_VIEWPORT_HEIGHT).abs() < 0.6);
+    }
+
+    #[test]
+    fn scroll_column_scrolls_only_itself() {
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 400.0));
+        let mut left_marker = egui::Rect::NOTHING;
+        let mut right_marker = egui::Rect::NOTHING;
+
+        let draw =
+            |input: egui::RawInput, left_marker: &mut egui::Rect, right_marker: &mut egui::Rect| {
+                let _ = ctx.run(input, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let h = ui.available_height();
+                        ui.horizontal_top(|ui| {
+                            scroll_column(ui, "test_left_scroll", 200.0, h, |ui| {
+                                let (_, rect) = ui.allocate_space(egui::vec2(200.0, 900.0));
+                                *left_marker = rect;
+                            });
+                            scroll_column(ui, "test_right_scroll", 200.0, h, |ui| {
+                                let (_, rect) = ui.allocate_space(egui::vec2(200.0, 80.0));
+                                *right_marker = rect;
+                            });
+                        });
+                    });
+                });
+            };
+
+        draw(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            &mut left_marker,
+            &mut right_marker,
+        );
+        let left_top_before = left_marker.top();
+        let right_top_before = right_marker.top();
+
+        let pointer = egui::pos2(100.0, 200.0);
+        for _ in 0..4 {
+            draw(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    events: vec![
+                        egui::Event::PointerMoved(pointer),
+                        egui::Event::MouseWheel {
+                            unit: egui::MouseWheelUnit::Point,
+                            delta: egui::vec2(0.0, -120.0),
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ],
+                    ..Default::default()
+                },
+                &mut left_marker,
+                &mut right_marker,
+            );
+        }
+
+        assert!(
+            left_marker.top() < left_top_before - 1.0,
+            "левая колонка должна прокрутиться: было {:?}, стало {:?}",
+            left_top_before,
+            left_marker.top()
+        );
+        assert!(
+            (right_marker.top() - right_top_before).abs() < 0.1,
+            "правая колонка должна остаться на месте: было {:?}, стало {:?}",
+            right_top_before,
+            right_marker.top()
+        );
     }
 
     #[test]
