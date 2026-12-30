@@ -7074,15 +7074,6 @@ impl DctoolsApp {
                         .inner_margin(egui::Margin::same(8))
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
-                            ui.horizontal(|ui| {
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        size_badge(ui, palette, &size, warn);
-                                    },
-                                );
-                            });
-                            ui.add_space(2.0);
                             ui.allocate_ui_with_layout(
                                 egui::vec2(
                                     metrics::PREVIEW_VIEWPORT_WIDTH,
@@ -7116,17 +7107,12 @@ impl DctoolsApp {
                             );
                         });
                     ui.add_space(2.0);
-                    ui.horizontal(|ui| {
-                        ui.label(hint_text("1 этикетка / стр.", palette));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let orientation = if self.prefs.pdf_orientation.is_empty() {
-                                "Книжная"
-                            } else {
-                                self.prefs.pdf_orientation.as_str()
-                            };
-                            ui.add(egui::Label::new(hint_text(orientation, palette)).truncate());
-                        });
-                    });
+                    let orientation = if self.prefs.pdf_orientation.is_empty() {
+                        "Книжная"
+                    } else {
+                        self.prefs.pdf_orientation.as_str()
+                    };
+                    preview_footer(ui, palette, "1 этикетка / стр.", orientation, &size, warn);
                 });
                 settings_card(ui, palette, "Действия", None, |ui| {
                     let full_w = ui.available_width();
@@ -9319,20 +9305,6 @@ impl DctoolsApp {
                             .inner_margin(egui::Margin::same(8))
                             .show(ui, |ui| {
                                 ui.set_width(ui.available_width());
-                                ui.horizontal(|ui| {
-                                    ui.with_layout(
-                                        egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
-                                            size_badge(
-                                                ui,
-                                                palette,
-                                                &self.labels.size,
-                                                warning_active,
-                                            );
-                                        },
-                                    );
-                                });
-                                ui.add_space(2.0);
                                 ui.allocate_ui_with_layout(
                                     egui::vec2(
                                         metrics::PREVIEW_VIEWPORT_WIDTH,
@@ -9380,23 +9352,19 @@ impl DctoolsApp {
                                 );
                             });
                         ui.add_space(2.0);
-                        ui.horizontal(|ui| {
-                            ui.label(hint_text("1 этикетка / стр.", palette));
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    let orientation = if self.prefs.pdf_orientation.is_empty() {
-                                        "Книжная"
-                                    } else {
-                                        self.prefs.pdf_orientation.as_str()
-                                    };
-                                    ui.add(
-                                        egui::Label::new(hint_text(orientation, palette))
-                                            .truncate(),
-                                    );
-                                },
-                            );
-                        });
+                        let orientation = if self.prefs.pdf_orientation.is_empty() {
+                            "Книжная"
+                        } else {
+                            self.prefs.pdf_orientation.as_str()
+                        };
+                        preview_footer(
+                            ui,
+                            palette,
+                            "1 этикетка / стр.",
+                            orientation,
+                            &self.labels.size,
+                            warning_active,
+                        );
                         ui.add_space(4.0);
                         let note = if self.labels.use_jasper
                             && self.jasper_engine.is_some()
@@ -9752,15 +9720,6 @@ impl DctoolsApp {
                         .inner_margin(egui::Margin::same(8))
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
-                            ui.horizontal(|ui| {
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        simple_badge(ui, palette, "A4 · 210 × 297 мм");
-                                    },
-                                );
-                            });
-                            ui.add_space(2.0);
                             ui.allocate_ui_with_layout(
                                 egui::vec2(
                                     metrics::PREVIEW_VIEWPORT_WIDTH,
@@ -9794,12 +9753,14 @@ impl DctoolsApp {
                             );
                         });
                     ui.add_space(2.0);
-                    ui.horizontal(|ui| {
-                        ui.label(hint_text("1 код / стр.", palette));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.add(egui::Label::new(hint_text("A4 · Книжная", palette)).truncate());
-                        });
-                    });
+                    preview_footer(
+                        ui,
+                        palette,
+                        "1 код / стр.",
+                        "Книжная",
+                        "A4 · 210 × 297",
+                        false,
+                    );
                 });
                 settings_card(ui, palette, "Действия", None, |ui| {
                     let full_w = ui.available_width();
@@ -10028,14 +9989,21 @@ impl DctoolsApp {
             ui.add_space(12.0);
             ui.vertical(|ui| {
                 ui.label(field_label_text("Предпросмотр", &palette));
-                let key = self.merge.size.clone();
-                let texture =
-                    self.preview_pdf_texture(ui.ctx(), "merge", key, |app| app.merge_preview_pdf());
+                let size = self.merge.size.clone();
+                let texture = self.preview_pdf_texture(ui.ctx(), "merge", size.clone(), |app| {
+                    app.merge_preview_pdf()
+                });
                 if let Some(texture) = texture {
                     pdf_preview_image(ui, &palette, &texture, 130.0);
                 } else {
-                    merge_label_preview(ui, &palette, &self.merge.size);
+                    merge_label_preview(ui, &palette, &size);
                 }
+                ui.add_space(2.0);
+                ui.horizontal(|ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        size_badge(ui, &palette, &size, false);
+                    });
+                });
             });
         });
 
@@ -11219,16 +11187,25 @@ fn size_badge(ui: &mut egui::Ui, palette: &theme::Palette, size: &str, warn: boo
         });
 }
 
-/// Нейтральная плашка-бейдж (например, «A4 · 210 × 297 мм»).
-fn simple_badge(ui: &mut egui::Ui, palette: &theme::Palette, text: &str) {
-    egui::Frame::new()
-        .fill(palette.card_alt)
-        .stroke(egui::Stroke::new(1.0_f32, palette.border))
-        .corner_radius(egui::CornerRadius::same(4))
-        .inner_margin(egui::Margin::symmetric(5, 1))
-        .show(ui, |ui| {
-            ui.label(egui::RichText::new(text).size(9.0).color(palette.muted));
+/// Нижняя строка под превью: слева подпись («1 этикетка / стр.»),
+/// справа — ориентация и плашка размера. Плашка размера никогда не
+/// накладывается поверх области предпросмотра — только в этой строке.
+fn preview_footer(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    left: &str,
+    orientation: &str,
+    size: &str,
+    warn: bool,
+) {
+    ui.horizontal(|ui| {
+        ui.label(hint_text(left, palette));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            size_badge(ui, palette, size, warn);
+            ui.add_space(4.0);
+            ui.add(egui::Label::new(hint_text(orientation, palette)).truncate());
         });
+    });
 }
 
 fn label_warning_banner(ui: &mut egui::Ui, palette: &theme::Palette, message: &str, opacity: f32) {

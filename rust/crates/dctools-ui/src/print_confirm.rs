@@ -454,7 +454,16 @@ fn summary_section(ui: &mut egui::Ui, palette: &Palette, c: &Colors, state: &Pri
     let info_w = (total_w - thumb_w - gap).max(120.0);
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = gap;
-        thumbnail(ui, palette, &state.data, state.thumbnail.as_ref(), thumb_w);
+        ui.vertical(|ui| {
+            ui.set_width(thumb_w);
+            thumbnail(ui, palette, &state.data, state.thumbnail.as_ref(), thumb_w);
+            ui.add_space(3.0);
+            ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    preview_size_caption(ui, palette, &state.data.size_badge);
+                });
+            });
+        });
         ui.vertical(|ui| {
             ui.set_width(info_w);
             ui.spacing_mut().item_spacing.y = 6.0;
@@ -557,10 +566,22 @@ fn summary_row(
         });
 }
 
+/// Плашка размера в нижней строке под превью (не поверх миниатюры).
+fn preview_size_caption(ui: &mut egui::Ui, palette: &Palette, text: &str) {
+    egui::Frame::new()
+        .fill(palette.card_alt)
+        .stroke(egui::Stroke::new(1.0_f32, palette.border))
+        .corner_radius(egui::CornerRadius::same(4))
+        .inner_margin(egui::Margin::symmetric(5, 1))
+        .show(ui, |ui| {
+            ui.label(egui::RichText::new(text).size(9.0).color(palette.muted));
+        });
+}
+
 fn thumbnail(
     ui: &mut egui::Ui,
     palette: &Palette,
-    data: &PrintConfirmData,
+    _data: &PrintConfirmData,
     texture: Option<&egui::TextureHandle>,
     size: f32,
 ) {
@@ -623,37 +644,6 @@ fn thumbnail(
             palette.muted,
         );
     }
-    // Бейдж размера в правом верхнем углу.
-    let font = egui::FontId::proportional(9.0);
-    let galley = painter.layout_no_wrap(data.size_badge.clone(), font, palette.muted);
-    let badge_size = egui::vec2(galley.size().x + 12.0, galley.size().y + 4.0);
-    let badge_rect = egui::Rect::from_min_size(
-        egui::pos2(rect.right() - 6.0 - badge_size.x, rect.top() + 6.0),
-        badge_size,
-    );
-    painter.rect_filled(
-        badge_rect,
-        egui::CornerRadius::same(4),
-        if palette.dark {
-            palette.card
-        } else {
-            egui::Color32::WHITE
-        },
-    );
-    painter.rect_stroke(
-        badge_rect,
-        egui::CornerRadius::same(4),
-        egui::Stroke::new(1.0_f32, palette.border),
-        egui::StrokeKind::Inside,
-    );
-    painter.galley(
-        egui::pos2(
-            badge_rect.left() + 6.0,
-            badge_rect.center().y - galley.size().y / 2.0,
-        ),
-        galley,
-        palette.muted,
-    );
 }
 
 fn settings_section(

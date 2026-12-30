@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DC Tools — варианты плашки размера в предпросмотре (25 × 25 мм)</title>
+<style>
+  :root {
+    --page-bg: #e9edf4;
+    --panel: #ffffff;
+    --border: #d7dde8;
+    --text: #0f172a;
+    --secondary: #475569;
+    --muted: #64748b;
+    --accent: #7c3aed;
+    --accent-soft: rgba(124, 58, 237, 0.08);
+    --accent-border: rgba(124, 58, 237, 0.35);
+    --dark-card: #1b212a;
+    --dark-border: #2c3542;
+    --dark-stage: #0f1319;
+    --dark-stage-border: #2a3340;
+    --dark-label: #26303d;
+    --dark-badge-bg: #2a3340;
+    --dark-badge-border: #3d4959;
+    --dark-title: #9aa6b8;
+    --dark-hint: #8792a4;
+    --dark-text: #cbd5e1;
+    --dark-muted: #7f8b9d;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { min-height: 100%; }
+  body {
+    font-family: Inter, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+    font-size: 13px; line-height: 1.45; color: var(--text);
+    background: linear-gradient(180deg, #eef1f7 0%, #dfe4ed 100%);
+    padding: 20px 24px 36px;
+  }
+
+  .preview-top {
+    max-width: 1380px; margin: 0 auto 16px;
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 16px 20px;
+    box-shadow: 0 8px 26px rgba(15, 23, 42, 0.08);
+  }
+  .preview-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; }
+  .preview-title { font-size: 16px; font-weight: 700; letter-spacing: -0.01em; }
+  .preview-sub { color: var(--muted); font-size: 12px; margin-top: 4px; max-width: 820px; }
+  .preview-badge {
+    background: var(--accent-soft); border: 1px solid var(--accent-border); color: var(--accent);
+    border-radius: 999px; padding: 5px 11px; font-size: 11px; font-weight: 600; white-space: nowrap;
+  }
+  .preview-note { color: var(--muted); font-size: 11.5px; margin-top: 10px; display: flex; flex-wrap: wrap; gap: 14px; }
+  .preview-note b { color: var(--secondary); font-weight: 600; }
+
+  .grid {
+    max-width: 1380px; margin: 0 auto;
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(310px, 1fr)); gap: 16px; align-items: start;
+  }
+  .option {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+    padding: 12px 12px 14px; box-shadow: 0 4px 16px rgba(15, 23, 42, 0.05);
+    cursor: pointer; outline: none; transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+  }
+  .option:hover { border-color: #c5cedd; box-shadow: 0 8px 22px rgba(15, 23, 42, 0.09); }
+  .option:focus-visible { border-color: var(--accent-border); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .option.selected { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft), 0 10px 26px rgba(124, 58, 237, 0.14); }
+  .option.baseline { cursor: default; }
+  .option.baseline:hover { border-color: var(--border); box-shadow: 0 4px 16px rgba(15, 23, 42, 0.05); }
+
+  .option-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; min-height: 24px; }
+  .option-num {
+    width: 22px; height: 22px; border-radius: 6px; flex: 0 0 22px;
+    background: var(--accent-soft); border: 1px solid var(--accent-border); color: var(--accent);
+    display: grid; place-items: center; font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums;
+  }
+  .baseline .option-num { background: #fef2f2; border-color: #fecaca; color: #b91c1c; }
+  .option-title { font-size: 12.5px; font-weight: 650; }
+  .option-tag {
+    margin-left: auto; font-size: 10px; font-weight: 600; border-radius: 999px; padding: 3px 8px;
+    border: 1px solid var(--border); color: var(--muted); background: #f8fafc; white-space: nowrap;
+  }
+  .option-tag.recommended { border-color: var(--accent-border); background: var(--accent-soft); color: var(--accent); }
+  .option-tag.problem { border-color: #fecaca; background: #fef2f2; color: #b91c1c; }
+  .option-desc { font-size: 11.5px; color: var(--secondary); margin-top: 10px; line-height: 1.5; }
+  .option-desc b { color: var(--text); font-weight: 600; }
+  .option-picked {
+    display: none; margin-top: 8px; font-size: 11px; font-weight: 600; color: var(--accent);
+  }
+  .option.selected .option-picked { display: block; }
+
+  /* Мок карточки предпросмотра приложения (тёмная тема «Сапфир») */
+  .app-card {
+    background: var(--dark-card); border: 1px solid var(--dark-border); border-radius: 10px;
+    padding: 12px; color: var(--dark-text);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
+  }
+  .pc-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 9px; min-height: 22px; }
+  .pc-title {
+    font-size: 10.5px; font-weight: 600; letter-spacing: 0.07em; text-transform: uppercase;
+    color: var(--dark-title); white-space: nowrap;
+  }
+  .pc-hint { font-size: 10.5px; color: var(--dark-hint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .badge {
+    display: inline-flex; align-items: center; justify-content: center; white-space: nowrap;
+    background: var(--dark-badge-bg); border: 1px solid var(--dark-badge-border); color: #dbe3ee;
+    border-radius: 5px; padding: 4px 8px; font-size: 10.5px; font-weight: 500; line-height: 1.2;
+  }
+  .pc-stage {
+    position: relative; height: 196px; border-radius: 7px;
+    background: var(--dark-stage); border: 1px solid var(--dark-stage-border);
+    display: flex; align-items: center; justify-content: center; overflow: hidden;
+  }
+  .pc-label {
+    background: var(--dark-label); border: 1px solid #334050; border-radius: 8px;
+    display: grid; place-items: center; flex: 0 0 auto;
+  }
+  .pc-label.size-25 { width: 132px; height: 132px; }
+  .dm { display: block; }
+  .pc-foot {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    margin-top: 9px; font-size: 11.5px; color: var(--dark-text);
+  }
+  .pc-foot-left { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .pc-foot-right { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .pc-note {
+    margin-top: 9px; display: flex; align-items: flex-start; gap: 6px;
+    background: #131820; border: 1px solid #232c38; border-radius: 6px;
+    padding: 6px 8px; font-size: 9.5px; line-height: 1.4; color: var(--dark-muted);
+  }
+  .pc-note .info-dot {
+    flex: 0 0 13px; width: 13px; height: 13px; border-radius: 50%; margin-top: 1px;
+    border: 1px solid #586579; color: #9aa7ba; display: grid; place-items: center;
+    font-size: 8px; font-weight: 700; line-height: 1;
+  }
+
+  /* Вариант 1: плашка в шапке карточки */
+  .v1 .pc-head .badge { padding: 3px 7px; font-size: 10px; }
+  .v1 .pc-head-right { display: flex; align-items: center; gap: 6px; min-width: 0; }
+
+  /* Вариант 3: отдельная строка над сценой */
+  .v3 .pc-subbar { display: flex; align-items: center; justify-content: space-between; margin: -2px 0 8px; min-height: 20px; }
+  .v3 .pc-subbar .pc-hint { font-size: 10px; }
+  .v3 .pc-stage { height: 176px; }
+
+  /* Вариант 4: плашка только при наведении/фокусе */
+  .v4 .pc-stage { cursor: help; }
+  .v4 .pc-stage .badge {
+    position: absolute; top: 8px; right: 8px; opacity: 0; transform: translateY(-2px);
+    transition: opacity 0.16s ease, transform 0.16s ease; pointer-events: none;
+  }
+  .v4 .pc-stage:hover .badge,
+  .v4 .pc-stage:focus-visible .badge { opacity: 1; transform: translateY(0); }
+  .v4 .pc-stage:focus-visible { outline: 2px solid var(--accent-border); outline-offset: 2px; }
+  .v4 .hover-hint {
+    position: absolute; left: 8px; bottom: 7px; font-size: 9.5px; color: #6b7789;
+    transition: opacity 0.16s ease; pointer-events: none;
+  }
+  .v4 .pc-stage:hover .hover-hint { opacity: 0; }
+
+  /* Вариант 5: полоса под плашку внутри сцены, этикетка центрируется в остатке */
+  .v5 .pc-stage { padding-top: 30px; }
+  .v5 .pc-stage .badge { position: absolute; top: 7px; right: 8px; }
+  .v5 .stage-free {
+    width: 100%; height: 100%; display: flex; align-items: center; justify-content: center;
+    border-radius: 5px;
+  }
+
+  /* Базовый (проблема): плашка поверх этикетки */
+  .baseline-preview .pc-stage .badge { position: absolute; top: 8px; right: 8px; }
+  .baseline-preview .pc-label .dm { opacity: 0.92; }
+
+  .result-bar {
+    max-width: 1380px; margin: 16px auto 0; background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; padding: 12px 16px; display: flex; flex-wrap: wrap; align-items: center;
+    justify-content: space-between; gap: 10px; font-size: 12px; color: var(--secondary);
+  }
+  .result-bar strong { color: var(--text); }
+  .result-bar .chosen { color: var(--accent); font-weight: 600; }
+  .preview-foot { max-width: 1380px; margin: 10px auto 0; color: var(--muted); font-size: 11px; line-height: 1.55; }
+  .preview-foot b { color: var(--secondary); }
+
+  @media (max-width: 640px) {
+    body { padding: 14px 12px 24px; }
+    .grid { grid-template-columns: 1fr; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    * { transition: none !important; }
+  }
+</style>
+</head>
+<body>
+
+<section class="preview-top">
+  <div class="preview-head">
+    <div>
+      <h1 class="preview-title">Превью: куда убрать плашку «25 × 25 мм» в предпросмотре</h1>
+      <div class="preview-sub">
+        Сейчас плашка размера — оверлей поверх сцены предпросмотра: на квадратной этикетке 25×25 она налезает на неё.
+        Ниже 5 вариантов, чтобы этикетка была строго по центру и ничего её не перекрывало. Код ещё не меняли — нажми на вариант, который нравится.
+      </div>
+    </div>
+    <div class="preview-badge">Этикетка 25 × 25 · Jasper · тёмная тема</div>
+  </div>
+  <div class="preview-note">
+    <span><b>Было</b> — плашка в правом верхнем углу сцены поверх этикетки</span>
+    <span><b>Цель</b> — этикетка по центру превью, размер при этом виден</span>
+    <span><b>Вариант 4</b> — наведи/сфокусируй сцену, плашка проявится</span>
+  </div>
+</section>
+
+<main class="grid" id="grid">
+
+  <article class="option baseline" aria-label="Сейчас: плашка перекрывает этикетку">
+    <div class="option-head">
+      <span class="option-num">0</span>
+      <span class="option-title">Сейчас — проблема</span>
+      <span class="option-tag problem">перекрывает</span>
+    </div>
+    <div class="app-card baseline-preview">
+      <div class="pc-head">
+        <span class="pc-title">Предпросмотр</span>
+        <span class="pc-hint">Jasper · label-25x25.jrxml</span>
+      </div>
+      <div class="pc-stage">
+        <div class="pc-label size-25"><svg class="dm" width="88" height="88" viewBox="0 0 14 14" aria-hidden="true"></svg></div>
+        <span class="badge">25 × 25 мм</span>
+      </div>
+      <div class="pc-foot">
+        <span class="pc-foot-left">1 этикетка / стр.</span>
+        <span class="pc-foot-right">Книжная</span>
+      </div>
+      <div class="pc-note"><span class="info-dot">i</span><span>Схематичный предпросмотр. Итоговый PDF рендерится через Jasper по шаблону.</span></div>
+    </div>
+    <p class="option-desc">То, что на скриншоте: плашка лежит в углу <b>внутри сцены</b> и при размере 25×25 налезает на правый верхний угол этикетки.</p>
+  </article>
+
+  <article class="option" data-option="1" tabindex="0" role="button" aria-pressed="false">
+    <div class="option-head">
+      <span class="option-num">1</span>
+      <span class="option-title">В шапку карточки</span>
+    </div>
+    <div class="app-card v1">
+      <div class="pc-head">
+        <span class="pc-title">Предпросмотр</span>
+        <span class="pc-head-right"><span class="badge">25 × 25 мм</span></span>
+      </div>
+      <div class="pc-stage">
+        <div class="pc-label size-25"><svg class="dm" width="88" height="88" viewBox="0 0 14 14" aria-hidden="true"></svg></div>
+      </div>
+      <div class="pc-foot">
+        <span class="pc-foot-left">1 этикетка / стр.</span>
+        <span class="pc-foot-right">Книжная</span>
+      </div>
+      <div class="pc-note"><span class="info-dot">i</span><span>Схематичный предпросмотр. Итоговый PDF рендерится через Jasper по шаблону.</span></div>
+    </div>
+    <p class="option-desc">Размер встаёт <b>справа в заголовок</b> карточки, на место строки «Jasper · label-25x25.jrxml» (шаблон уходит в подсказку). Сцена полностью свободна — этикетка центрируется ровно.</p>
+    <div class="option-picked">Выбран вариант 1</div>
+  </article>
+
+  <article class="option" data-option="2" tabindex="0" role="button" aria-pressed="false">
+    <div class="option-head">
+      <span class="option-num">2</span>
+      <span class="option-title">В нижнюю строку под превью</span>
+      <span class="option-tag recommended">рекомендую</span>
+    </div>
+    <div class="app-card v2">
+      <div class="pc-head">
+        <span class="pc-title">Предпросмотр</span>
+        <span class="pc-hint">Jasper · label-25x25.jrxml</span>
+      </div>
+      <div class="pc-stage">
+        <div class="pc-label size-25"><svg class="dm" width="88" height="88" viewBox="0 0 14 14" aria-hidden="true"></svg></div>
+      </div>
+      <div class="pc-foot">
+        <span class="pc-foot-left">1 этикетка / стр.</span>
+        <span class="pc-foot-right">Книжная <span class="badge">25 × 25 мм</span></span>
+      </div>
+      <div class="pc-note"><span class="info-dot">i</span><span>Схематичный предпросмотр. Итоговый PDF рендерится через Jasper по шаблону.</span></div>
+    </div>
+    <p class="option-desc">Плашка переносится <b>вниз, рядом с «Книжная»</b>. Сцена не меняется и остаётся максимального размера; размер всегда на виду.</p>
+    <div class="option-picked">Выбран вариант 2</div>
+  </article>
+
+  <article class="option" data-option="3" tabindex="0" role="button" aria-pressed="false">
+    <div class="option-head">
+      <span class="option-num">3</span>
+      <span class="option-title">Отдельная строка над сценой</span>
+    </div>
+    <div class="app-card v3">
+      <div class="pc-head">
+        <span class="pc-title">Предпросмотр</span>
+        <span class="pc-hint">Jasper · label-25x25.jrxml</span>
+      </div>
+      <div class="pc-subbar">
+        <span class="pc-hint">Размер этикетки</span>
+        <span class="badge">25 × 25 мм</span>
+      </div>
+      <div class="pc-stage">
+        <div class="pc-label size-25"><svg class="dm" width="88" height="88" viewBox="0 0 14 14" aria-hidden="true"></svg></div>
+      </div>
+      <div class="pc-foot">
+        <span class="pc-foot-left">1 этикетка / стр.</span>
+        <span class="pc-foot-right">Книжная</span>
+      </div>
+      <div class="pc-note"><span class="info-dot">i</span><span>Схематичный предпросмотр. Итоговый PDF рендерится через Jasper по шаблону.</span></div>
+    </div>
+    <p class="option-desc">Над сценой появляется <b>узкая строка</b> с подписью и плашкой. Плашка не оверлей, этикетка центрируется в сцене; минус — сцена чуть ниже.</p>
+    <div class="option-picked">Выбран вариант 3</div>
+  </article>
+
+  <article class="option" data-option="4" tabindex="0" role="button" aria-pressed="false">
+    <div class="option-head">
+      <span class="option-num">4</span>
+      <span class="option-title">Только при наведении</span>
+    </div>
+    <div class="app-card v4">
+      <div class="pc-head">
+        <span class="pc-title">Предпросмотр</span>
+        <span class="pc-hint">Jasper · label-25x25.jrxml</span>
+      </div>
+      <div class="pc-stage" tabindex="0" aria-label="Сцена предпросмотра — наведите, чтобы увидеть размер">
+        <div class="pc-label size-25"><svg class="dm" width="88" height="88" viewBox="0 0 14 14" aria-hidden="true"></svg></div>
+        <span class="badge">25 × 25 мм</span>
+        <span class="hover-hint">наведи на превью →</span>
+      </div>
+      <div class="pc-foot">
+        <span class="pc-foot-left">1 этикетка / стр.</span>
+        <span class="pc-foot-right">Книжная</span>
+      </div>
+      <div class="pc-note"><span class="info-dot">i</span><span>Схематичный предпросмотр. Итоговый PDF рендерится через Jasper по шаблону.</span></div>
+    </div>
+    <p class="option-desc">Обычно плашки нет — этикетка по центру. <b>При наведении</b> (или фокусе с клавиатуры) плашка плавно появляется в углу сцены. Минус: размер не виден постоянно.</p>
+    <div class="option-picked">Выбран вариант 4</div>
+  </article>
+
+  <article class="option" data-option="5" tabindex="0" role="button" aria-pressed="false">
+    <div class="option-head">
+      <span class="option-num">5</span>
+      <span class="option-title">Своя полоса в углу сцены</span>
+    </div>
+    <div class="app-card v5">
+      <div class="pc-head">
+        <span class="pc-title">Предпросмотр</span>
+        <span class="pc-hint">Jasper · label-25x25.jrxml</span>
+      </div>
+      <div class="pc-stage">
+        <span class="badge">25 × 25 мм</span>
+        <div class="stage-free">
+          <div class="pc-label size-25"><svg class="dm" width="88" height="88" viewBox="0 0 14 14" aria-hidden="true"></svg></div>
+        </div>
+      </div>
+      <div class="pc-foot">
+        <span class="pc-foot-left">1 этикетка / стр.</span>
+        <span class="pc-foot-right">Книжная</span>
+      </div>
+      <div class="pc-note"><span class="info-dot">i</span><span>Схематичный предпросмотр. Итоговый PDF рендерится через Jasper по шаблону.</span></div>
+    </div>
+    <p class="option-desc">Плашка остаётся в углу сцены, но <b>сверху резервируется полоса</b> под неё — этикетка центрируется в оставшейся части и не пересекается с плашкой. Минус: для маленьких этикеток сцена визуально чуть асимметрична.</p>
+    <div class="option-picked">Выбран вариант 5</div>
+  </article>
+
+</main>
+
+<div class="result-bar">
+  <span id="resultText">Вариант не выбран — нажми на карточку, чтобы отметить.</span>
+  <span class="chosen" id="resultPick"></span>
+</div>
+<p class="preview-foot">
+  Превью статичное и показывает только карточку предпросмотра. После выбора варианта будет сделан макет в приложении и только после подтверждения — правка кода.
+</p>
+
+<script>
+  // Псевдо-DataMatrix: детерминированный узор, имитация вида этикетки.
+  function drawPseudoDm(svg, seed) {
+    const NS = "http://www.w3.org/2000/svg";
+    let s = seed;
+    function rnd() {
+      s = (s * 1664525 + 1013904223) % 4294967296;
+      return s / 4294967296;
+    }
+    for (let y = 0; y < 14; y++) {
+      for (let x = 0; x < 14; x++) {
+        const finder = (x < 3 && y < 3) || (x > 10 && y < 3) || (x < 3 && y > 10);
+        const on = finder ? (x === 0 || y === 0 || x === 2 || y === 2 || (x === 1 && y === 1)) : rnd() > 0.5;
+        if (!on) continue;
+        const rect = document.createElementNS(NS, "rect");
+        rect.setAttribute("x", x);
+        rect.setAttribute("y", y);
+        rect.setAttribute("width", 1);
+        rect.setAttribute("height", 1);
+        rect.setAttribute("fill", "#f3f6fb");
+        svg.appendChild(rect);
+      }
+    }
+  }
+  document.querySelectorAll("svg.dm").forEach((svg, i) => drawPseudoDm(svg, 20261230 + i * 7));
+
+  const options = Array.from(document.querySelectorAll(".option[data-option]"));
+  const resultText = document.getElementById("resultText");
+  const resultPick = document.getElementById("resultPick");
+
+  function select(option) {
+    const num = option.dataset.option;
+    const title = option.querySelector(".option-title").textContent.trim();
+    options.forEach((el) => {
+      const active = el === option;
+      el.classList.toggle("selected", active);
+      el.setAttribute("aria-pressed", active ? "true" : "false");
+    });
+    resultText.textContent = "Выбран вариант " + num + ": «" + title + "».";
+    resultPick.textContent = "Вариант " + num;
+  }
+
+  options.forEach((option) => {
+    option.addEventListener("click", () => select(option));
+    option.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        select(option);
+      }
+    });
+  });
+</script>
+</body>
+</html>
