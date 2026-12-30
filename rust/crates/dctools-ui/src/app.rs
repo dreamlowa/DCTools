@@ -6,9 +6,10 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::Duration;
 
 use dctools_core::{
-    DateFormat, FULL_CODE_MIN_SIDE_MM, GS, Separator, code_identification, describe_ais,
-    normalize_date, normalize_separators, parse_csv_codes, parse_date, split_zint_compatible,
-    validate_date_today, write_codes_csv, zint_data_for_label, zint_data_problem,
+    DateFormat, FULL_CODE_MIN_SIDE_MM, GS, Separator, check_digit, code_identification,
+    describe_ais, normalize_date, normalize_separators, parse_csv_codes, parse_date,
+    split_zint_compatible, validate_code_structure, validate_date_today, write_codes_csv,
+    zint_data_for_label, zint_data_problem,
 };
 use dctools_jasper::{
     JASPER_SIZES, JasperEngine, JasperOptions, generate_jasper_pdf, template_file,
@@ -18,7 +19,8 @@ use dctools_labels::{
     generate_sheet_pdf,
 };
 use dctools_pdf::recognize::{
-    PdfCodesError, bind_pdfium, decode_pdf_codes, decode_pdf_codes_with_control, render_pdf_page,
+    PdfCodesError, bind_pdfium, decode_pdf_codes, decode_pdf_codes_range_with_control,
+    decode_pdf_codes_with_control, pdf_page_sizes, render_pdf_page,
 };
 use eframe::egui;
 
@@ -465,10 +467,169 @@ impl Default for ScannerState {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PdfPreset {
+    Custom,
+    Standard,
+    Scan300,
+    BadScan600,
+}
+
+impl PdfPreset {
+    const ALL: [(Self, &'static str); 4] = [
+        (Self::Custom, "Пользовательский"),
+        (Self::Standard, "Стандарт (векторный PDF)"),
+        (Self::Scan300, "Скан 300 DPI"),
+        (Self::BadScan600, "Плохой скан 600 DPI"),
+    ];
+
+    fn title(self) -> &'static str {
+        Self::ALL
+            .iter()
+            .find(|(preset, _)| *preset == self)
+            .map_or("Пользовательский", |(_, title)| title)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PdfPageMode {
+    All,
+    First,
+    Range,
+}
+
+impl PdfPageMode {
+    const ALL: [(Self, &'static str); 3] = [
+        (Self::All, "Все"),
+        (Self::First, "Первая"),
+        (Self::Range, "Диапазон"),
+    ];
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PdfExtractionKind {
+    Auto,
+    DataMatrix,
+    CodeMark,
+}
+
+impl PdfExtractionKind {
+    const ALL: [(Self, &'static str); 3] = [
+        (Self::Auto, "Авто"),
+        (Self::DataMatrix, "Только DataMatrix"),
+        (Self::CodeMark, "Только КМ"),
+    ];
+
+    fn title(self) -> &'static str {
+        Self::ALL
+            .iter()
+            .find(|(kind, _)| *kind == self)
+            .map_or("Авто", |(_, title)| title)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PdfQueueStatus {
+    Pending,
+    Running,
+    Done,
+    Error,
+}
+
+#[derive(Clone)]
+struct PdfQueueItem {
+    path: PathBuf,
+    status: PdfQueueStatus,
+    codes: usize,
+    error: Option<String>,
+}
+
+#[derive(Clone)]
+struct PdfRunResult {
+    file: PathBuf,
+    csv: PathBuf,
+    dpi: u32,
+    found: usize,
+    unique: usize,
+    written: usize,
+    duplicates: usize,
+    gtin_invalid: usize,
+    elapsed_ms: u128,
+    per_page: Vec<(usize, usize)>,
+    empty_pages: Vec<usize>,
+    codes: Vec<String>,
+    overlap_file: Option<PathBuf>,
+    overlap_count: usize,
+    overlap_excluded: bool,
+}
+
+#[derive(Clone)]
+struct PdfProgress {
+    index: usize,
+    file: String,
+    page: usize,
+    pages: usize,
+    started: std::time::Instant,
+}
+
+enum PdfMessage {
+    Started {
+        index: usize,
+        path: PathBuf,
+    },
+    Progress {
+        index: usize,
+        page: usize,
+        pages: usize,
+    },
+    Done {
+        index: usize,
+        result: Box<PdfRunResult>,
+    },
+    Failed {
+        index: usize,
+        error: String,
+        canceled: bool,
+    },
+    Finished {
+        canceled: bool,
+    },
+}
+
+#[derive(Clone)]
+struct PdfJobOptions {
+    dpi: u32,
+    page_range: Option<(usize, usize)>,
+    extraction: PdfExtractionKind,
+    deduplicate: bool,
+    check_gtin: bool,
+}
+
 struct PdfState {
     pdf: Option<PathBuf>,
     dpi: u32,
     output_dir: PathBuf,
+    queue: Vec<PdfQueueItem>,
+    preset: PdfPreset,
+    page_mode: PdfPageMode,
+    page_from: i32,
+    page_to: i32,
+    extraction: PdfExtractionKind,
+    deduplicate: bool,
+    check_gtin: bool,
+    open_folder_after: bool,
+    open_csv_after: bool,
+    advanced_open: bool,
+    last_result: Option<PdfRunResult>,
+    last_error: Option<String>,
+    job: Option<Receiver<PdfMessage>>,
+    progress: Option<PdfProgress>,
+    control: Option<OperationControl>,
+    preview_key: Option<PathBuf>,
+    preview_texture: Option<egui::TextureHandle>,
+    preview_pages: Option<usize>,
+    preview_bytes: u64,
+    preview_error: Option<String>,
 }
 
 /// Фоновый автомониторинг папки: новые PDF → CSV.
@@ -523,6 +684,27 @@ impl Default for PdfState {
             pdf: None,
             dpi: 300,
             output_dir: downloads_dir(),
+            queue: Vec::new(),
+            preset: PdfPreset::Custom,
+            page_mode: PdfPageMode::All,
+            page_from: 1,
+            page_to: 1,
+            extraction: PdfExtractionKind::Auto,
+            deduplicate: true,
+            check_gtin: true,
+            open_folder_after: true,
+            open_csv_after: true,
+            advanced_open: false,
+            last_result: None,
+            last_error: None,
+            job: None,
+            progress: None,
+            control: None,
+            preview_key: None,
+            preview_texture: None,
+            preview_pages: None,
+            preview_bytes: 0,
+            preview_error: None,
         }
     }
 }
@@ -1319,6 +1501,7 @@ impl DctoolsApp {
             || matches!(self.updates.phase, UpdatePhase::Downloading { .. })
             || self.load_job.is_some()
             || self.merge_job.is_some()
+            || self.pdf.job.is_some()
     }
 
     /// Завершает окно операции: пишет ошибки и итог в журнал и показывает итог.
@@ -3217,11 +3400,111 @@ impl DctoolsApp {
         }
     }
 
-    fn convert_pdf(&mut self) {
-        let Some(pdf) = self.pdf.pdf.clone() else {
+    fn ensure_pdf_in_queue(&mut self, path: PathBuf) {
+        if !self.pdf.queue.iter().any(|item| item.path == path) {
+            self.pdf.queue.push(PdfQueueItem {
+                path: path.clone(),
+                status: PdfQueueStatus::Pending,
+                codes: 0,
+                error: None,
+            });
+        }
+        self.pdf.pdf = Some(path);
+        self.pdf.last_result = None;
+        self.pdf.last_error = None;
+        self.pdf.preview_key = None;
+    }
+
+    fn add_pdf_paths(&mut self, paths: Vec<PathBuf>) {
+        let pdfs: Vec<PathBuf> = paths
+            .into_iter()
+            .filter(|path| {
+                path.extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
+            })
+            .collect();
+        if pdfs.is_empty() {
+            return;
+        }
+        let first = pdfs[0].clone();
+        for path in pdfs {
+            if !self.pdf.queue.iter().any(|item| item.path == path) {
+                self.pdf.queue.push(PdfQueueItem {
+                    path,
+                    status: PdfQueueStatus::Pending,
+                    codes: 0,
+                    error: None,
+                });
+            }
+        }
+        if self.pdf.pdf.is_none() {
+            self.pdf.pdf = Some(first);
+        }
+    }
+
+    fn apply_pdf_preset(&mut self, preset: PdfPreset) {
+        self.pdf.preset = preset;
+        match preset {
+            PdfPreset::Custom => {}
+            PdfPreset::Standard => {
+                self.pdf.dpi = 300;
+                self.pdf.page_mode = PdfPageMode::All;
+                self.pdf.extraction = PdfExtractionKind::Auto;
+                self.pdf.deduplicate = true;
+                self.pdf.check_gtin = true;
+            }
+            PdfPreset::Scan300 => {
+                self.pdf.dpi = 300;
+                self.pdf.page_mode = PdfPageMode::All;
+                self.pdf.extraction = PdfExtractionKind::Auto;
+                self.pdf.deduplicate = true;
+                self.pdf.check_gtin = true;
+            }
+            PdfPreset::BadScan600 => {
+                self.pdf.dpi = 600;
+                self.pdf.page_mode = PdfPageMode::All;
+                self.pdf.extraction = PdfExtractionKind::Auto;
+                self.pdf.deduplicate = true;
+                self.pdf.check_gtin = true;
+            }
+        }
+    }
+
+    fn start_pdf_job(&mut self, all_queue: bool) {
+        if self.pdf.job.is_some() {
+            self.set_status("Дождитесь завершения распознавания", true);
+            return;
+        }
+        if all_queue && self.pdf.queue.is_empty() {
+            if let Some(path) = self.pdf.pdf.clone() {
+                self.ensure_pdf_in_queue(path);
+            }
+        }
+        let jobs: Vec<(usize, PathBuf)> = if all_queue {
+            self.pdf
+                .queue
+                .iter()
+                .enumerate()
+                .map(|(index, item)| (index, item.path.clone()))
+                .collect()
+        } else {
+            let Some(path) = self.pdf.pdf.clone() else {
+                self.set_status("Выберите PDF-файл", true);
+                return;
+            };
+            self.ensure_pdf_in_queue(path);
+            self.pdf
+                .queue
+                .iter()
+                .enumerate()
+                .find(|(_, item)| item.path == self.pdf.pdf.clone().unwrap_or_default())
+                .map(|(index, item)| vec![(index, item.path.clone())])
+                .unwrap_or_default()
+        };
+        if jobs.is_empty() {
             self.set_status("Выберите PDF-файл", true);
             return;
-        };
+        }
         let Some(library) = pdfium_library() else {
             self.set_status(
                 "Не найден pdfium.dll — положите его рядом с программой",
@@ -3229,37 +3512,274 @@ impl DctoolsApp {
             );
             return;
         };
-        let pdfium = match bind_pdfium(&library) {
-            Ok(pdfium) => pdfium,
-            Err(err) => {
-                self.set_status(format!("Ошибка pdfium: {err}"), true);
-                return;
-            }
+        let page_range = match self.pdf.page_mode {
+            PdfPageMode::All => None,
+            PdfPageMode::First => Some((1, 1)),
+            PdfPageMode::Range => Some((
+                self.pdf.page_from.max(1) as usize,
+                self.pdf.page_to.max(self.pdf.page_from.max(1)) as usize,
+            )),
         };
-        let pages = match decode_pdf_codes(pdfium, &pdf, self.pdf.dpi) {
-            Ok(pages) => pages,
-            Err(err) => {
-                self.set_status(format!("Ошибка чтения PDF: {err}"), true);
-                return;
-            }
+        let options = PdfJobOptions {
+            dpi: self.pdf.dpi,
+            page_range,
+            extraction: self.pdf.extraction,
+            deduplicate: self.pdf.deduplicate,
+            check_gtin: self.pdf.check_gtin,
         };
-        let codes: Vec<String> = pages.into_iter().flat_map(|page| page.codes).collect();
-        if codes.is_empty() {
-            self.set_status("DataMatrix в PDF не найдены", true);
+        for (index, _) in &jobs {
+            self.pdf.queue[*index].status = PdfQueueStatus::Pending;
+            self.pdf.queue[*index].error = None;
+        }
+        let control = OperationControl::new();
+        self.pdf.control = Some(control.clone());
+        self.pdf.last_error = None;
+        self.pdf.last_result = None;
+        self.pdf.progress = None;
+        let (sender, receiver) = channel();
+        let output_dir = self.pdf.output_dir.clone();
+        std::thread::spawn(move || {
+            pdf_worker(library, jobs, output_dir, options, control, sender);
+        });
+        self.pdf.job = Some(receiver);
+        self.status = "Распознавание…".to_string();
+        self.is_error = false;
+    }
+
+    fn cancel_pdf_job(&mut self) {
+        if let Some(control) = &self.pdf.control {
+            control.cancel();
+            self.set_status("Отмена распознавания…", false);
+        }
+    }
+
+    fn poll_pdf(&mut self, ctx: &egui::Context) {
+        let Some(receiver) = self.pdf.job.take() else {
+            return;
+        };
+        let mut keep = true;
+        loop {
+            match receiver.try_recv() {
+                Ok(message) => {
+                    let finished = matches!(message, PdfMessage::Finished { .. });
+                    self.handle_pdf_message(message);
+                    if finished {
+                        keep = false;
+                        break;
+                    }
+                }
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    keep = false;
+                    break;
+                }
+            }
+        }
+        if keep {
+            self.pdf.job = Some(receiver);
+            ctx.request_repaint_after(Duration::from_millis(100));
+        } else {
+            self.pdf.job = None;
+            self.pdf.progress = None;
+            self.pdf.control = None;
+        }
+    }
+
+    fn handle_pdf_message(&mut self, message: PdfMessage) {
+        match message {
+            PdfMessage::Started { index, path } => {
+                if let Some(item) = self.pdf.queue.get_mut(index) {
+                    item.status = PdfQueueStatus::Running;
+                }
+                let file = path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().to_string())
+                    .unwrap_or_else(|| path.display().to_string());
+                self.pdf.progress = Some(PdfProgress {
+                    index,
+                    file,
+                    page: 0,
+                    pages: 0,
+                    started: std::time::Instant::now(),
+                });
+                self.status = "Распознавание…".to_string();
+                self.is_error = false;
+            }
+            PdfMessage::Progress { index, page, pages } => {
+                if let Some(progress) = self.pdf.progress.as_mut() {
+                    progress.index = index;
+                    progress.page = page;
+                    progress.pages = pages;
+                }
+                self.status = format!("Распознавание… стр. {page} из {pages}");
+                self.is_error = false;
+            }
+            PdfMessage::Done { index, result } => {
+                let result = *result;
+                if let Some(item) = self.pdf.queue.get_mut(index) {
+                    item.status = PdfQueueStatus::Done;
+                    item.codes = result.written;
+                    item.error = None;
+                }
+                if self.pdf.pdf.as_ref() == Some(&result.file) || self.pdf.last_result.is_none() {
+                    self.pdf.last_result = Some(result.clone());
+                }
+                self.set_status(
+                    format!(
+                        "Готово: {} кодов — {}",
+                        result.written,
+                        result.csv.display()
+                    ),
+                    false,
+                );
+            }
+            PdfMessage::Failed {
+                index,
+                error,
+                canceled,
+            } => {
+                if let Some(item) = self.pdf.queue.get_mut(index) {
+                    item.status = if canceled {
+                        PdfQueueStatus::Pending
+                    } else {
+                        PdfQueueStatus::Error
+                    };
+                    item.error = Some(error.clone());
+                }
+                self.pdf.last_error = Some(error.clone());
+                self.set_status(error, !canceled);
+            }
+            PdfMessage::Finished { canceled } => {
+                self.pdf.job = None;
+                self.pdf.progress = None;
+                self.pdf.control = None;
+                if canceled {
+                    self.set_status("Распознавание отменено", false);
+                    return;
+                }
+                if let Some(result) = self.pdf.last_result.clone() {
+                    if self.pdf.open_folder_after
+                        && let Some(parent) = result.csv.parent()
+                    {
+                        open_folder_path(parent);
+                    }
+                    if self.pdf.open_csv_after {
+                        let _ = open_file_with_default_app(&result.csv);
+                    }
+                }
+            }
+        }
+    }
+
+    fn update_pdf_preview(&mut self, ctx: &egui::Context) {
+        if self.pdf.preview_key == self.pdf.pdf {
             return;
         }
-        let stem = pdf
-            .file_stem()
-            .map(|stem| stem.to_string_lossy().to_string())
-            .unwrap_or_else(|| "коды".to_string());
-        let target = unique_path(&self.pdf.output_dir.join(format!("{stem}.csv")));
-        match write_codes_csv(&target, &codes, Separator::Raw) {
-            Ok(count) => self.set_status(
-                format!("Готово: {count} кодов — {}", target.display()),
-                false,
-            ),
-            Err(err) => self.set_status(format!("Ошибка записи CSV: {err}"), true),
+        self.pdf.preview_key = self.pdf.pdf.clone();
+        self.pdf.preview_texture = None;
+        self.pdf.preview_pages = None;
+        self.pdf.preview_bytes = 0;
+        self.pdf.preview_error = None;
+        let Some(path) = self.pdf.pdf.clone() else {
+            return;
+        };
+        self.pdf.preview_bytes = std::fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
+        let Some(library) = pdfium_library() else {
+            self.pdf.preview_error = Some("Не найден pdfium.dll".to_string());
+            return;
+        };
+        let Ok(pdfium) = bind_pdfium(&library) else {
+            self.pdf.preview_error = Some("Ошибка pdfium".to_string());
+            return;
+        };
+        match pdf_page_sizes(pdfium, &path) {
+            Ok(sizes) => self.pdf.preview_pages = Some(sizes.len()),
+            Err(err) => self.pdf.preview_error = Some(err.to_string()),
         }
+        match render_pdf_page(pdfium, &path, 0, 140) {
+            Ok(page) => {
+                let image = egui::ColorImage::from_rgba_unmultiplied(
+                    [page.width as usize, page.height as usize],
+                    &page.rgba,
+                );
+                self.pdf.preview_texture = Some(ctx.load_texture(
+                    "pdf-source-preview",
+                    image,
+                    egui::TextureOptions::LINEAR,
+                ));
+            }
+            Err(err) => self.pdf.preview_error = Some(err.to_string()),
+        }
+    }
+
+    fn apply_pdf_overlap_choice(&mut self, exclude: bool) {
+        let Some(mut result) = self.pdf.last_result.clone() else {
+            return;
+        };
+        if exclude && result.overlap_file.is_some() {
+            let existing = result
+                .overlap_file
+                .as_ref()
+                .and_then(|path| std::fs::read_to_string(path).ok())
+                .map(|text| parse_csv_codes(&text))
+                .unwrap_or_default();
+            let existing: HashSet<String> = existing.into_iter().collect();
+            let filtered: Vec<String> = result
+                .codes
+                .iter()
+                .filter(|code| !existing.contains(*code))
+                .cloned()
+                .collect();
+            if write_codes_csv(&result.csv, &filtered, Separator::Raw).is_ok() {
+                result.codes = filtered;
+                result.written = result.codes.len();
+                result.unique = result.codes.len();
+                result.overlap_excluded = true;
+                self.set_status(
+                    format!("Дубликаты исключены, в CSV: {} кодов", result.written),
+                    false,
+                );
+            }
+        } else {
+            result.overlap_excluded = false;
+        }
+        self.pdf.last_result = Some(result);
+    }
+
+    fn transfer_pdf_result_to_labels(&mut self) {
+        let Some(result) = self.pdf.last_result.clone() else {
+            return;
+        };
+        self.labels.csv = Some(result.csv.clone());
+        self.labels.codes = result.codes.clone();
+        self.labels.source_files = vec![result.csv.clone()];
+        self.labels.source_folder = result.csv.parent().map(PathBuf::from);
+        self.labels.dm_cache.clear();
+        self.tab = Tab::Labels;
+        self.show_settings = false;
+        self.set_status(
+            format!(
+                "Передано кодов в Этикетки DataMatrix: {}",
+                result.codes.len()
+            ),
+            false,
+        );
+    }
+
+    fn clear_pdf_result(&mut self) {
+        if self.pdf.job.is_some() {
+            return;
+        }
+        self.pdf.pdf = None;
+        self.pdf.queue.clear();
+        self.pdf.last_result = None;
+        self.pdf.last_error = None;
+        self.pdf.progress = None;
+        self.pdf.preview_key = None;
+        self.pdf.preview_texture = None;
+        self.pdf.preview_pages = None;
+        self.pdf.preview_bytes = 0;
+        self.pdf.preview_error = None;
     }
 
     fn convert_file(&mut self) {
@@ -3893,6 +4413,7 @@ impl eframe::App for DctoolsApp {
         self.poll_updates(ctx);
         self.poll_load(ctx);
         self.poll_merge(ctx);
+        self.poll_pdf(ctx);
         self.poll_print(ctx);
         self.sync_rounded_region(ctx);
         if self.auto_theme && self.last_auto_theme_check.elapsed().as_secs() >= 15 * 60 {
@@ -4180,7 +4701,7 @@ impl eframe::App for DctoolsApp {
                     self.settings_ui(ui);
                 } else if matches!(
                     self.tab,
-                    Tab::Labels | Tab::Single | Tab::Quick | Tab::Scanner
+                    Tab::Labels | Tab::Single | Tab::Quick | Tab::Scanner | Tab::PdfToCsv
                 ) {
                     // Экраны с правой колонкой прокручивают колонки раздельно:
                     // правая не «уезжает» вместе с длинной левой.
@@ -4189,6 +4710,7 @@ impl eframe::App for DctoolsApp {
                         Tab::Single => self.single_ui(ui),
                         Tab::Quick => self.quick_ui(ui),
                         Tab::Scanner => self.scanner_ui(ui),
+                        Tab::PdfToCsv => self.pdf_ui(ui),
                         _ => {}
                     }
                 } else {
@@ -4199,7 +4721,6 @@ impl eframe::App for DctoolsApp {
                             egui::scroll_area::ScrollBarVisibility::AlwaysVisible,
                         )
                         .show(ui, |ui| match self.tab {
-                            Tab::PdfToCsv => self.pdf_ui(ui),
                             Tab::Merge => self.merge_ui(ui),
                             Tab::Converter => self.converter_ui(ui),
                             Tab::Journal => self.journal_ui(ui),
@@ -5909,6 +6430,258 @@ fn code_preview(code: &str) -> String {
 }
 
 /// Открывает файл приложением, связанным с его расширением в Windows.
+fn pdf_gtin_ok(code: &str) -> bool {
+    let Some(rest) = code.strip_prefix("01") else {
+        return false;
+    };
+    let gtin: String = rest.chars().take(14).collect();
+    if gtin.chars().count() != 14 || !gtin.chars().all(|c| c.is_ascii_digit()) {
+        return false;
+    }
+    let body: String = gtin.chars().take(13).collect();
+    let actual = gtin.chars().nth(13).and_then(|c| c.to_digit(10));
+    matches!(
+        (check_digit(&body), actual),
+        (Ok(expected), Some(actual)) if u32::from(expected) == actual
+    )
+}
+
+fn pdf_is_codemark(code: &str) -> bool {
+    code.starts_with("01") && validate_code_structure(code).is_empty()
+}
+
+fn pdf_preview_parts(code: &str) -> (String, String) {
+    let mut gtin = String::new();
+    let mut serial = String::new();
+    if let Some(rest) = code.strip_prefix("01") {
+        let take: String = rest.chars().take(14).collect();
+        if take.chars().count() == 14 && take.chars().all(|c| c.is_ascii_digit()) {
+            gtin = take;
+            let after: String = rest.chars().skip(14).collect();
+            if let Some(after_serial) = after.strip_prefix("21") {
+                serial = after_serial
+                    .split(GS)
+                    .next()
+                    .unwrap_or("")
+                    .chars()
+                    .take(24)
+                    .collect();
+            }
+        }
+    }
+    (gtin, serial)
+}
+
+fn pdf_worker(
+    library: PathBuf,
+    jobs: Vec<(usize, PathBuf)>,
+    output_dir: PathBuf,
+    options: PdfJobOptions,
+    control: OperationControl,
+    sender: std::sync::mpsc::Sender<PdfMessage>,
+) {
+    let pdfium = match bind_pdfium(&library) {
+        Ok(pdfium) => pdfium,
+        Err(err) => {
+            for (index, _) in jobs {
+                let _ = sender.send(PdfMessage::Failed {
+                    index,
+                    error: format!("Ошибка pdfium: {err}"),
+                    canceled: false,
+                });
+            }
+            let _ = sender.send(PdfMessage::Finished { canceled: false });
+            return;
+        }
+    };
+    let mut canceled = false;
+    for (index, path) in jobs {
+        if control.is_canceled() {
+            canceled = true;
+            break;
+        }
+        let _ = sender.send(PdfMessage::Started {
+            index,
+            path: path.clone(),
+        });
+        let started = std::time::Instant::now();
+        let progress_sender = sender.clone();
+        let pages = decode_pdf_codes_range_with_control(
+            pdfium,
+            &path,
+            options.dpi,
+            options.page_range,
+            || !control.wait_if_paused(),
+            |page, pages| {
+                let _ = progress_sender.send(PdfMessage::Progress { index, page, pages });
+            },
+        );
+        let pages = match pages {
+            Ok(pages) => pages,
+            Err(PdfCodesError::Canceled) => {
+                canceled = true;
+                let _ = sender.send(PdfMessage::Failed {
+                    index,
+                    error: "Распознавание отменено".to_string(),
+                    canceled: true,
+                });
+                break;
+            }
+            Err(err) => {
+                let _ = sender.send(PdfMessage::Failed {
+                    index,
+                    error: format!("Ошибка чтения PDF: {err}"),
+                    canceled: false,
+                });
+                continue;
+            }
+        };
+        let recognized: usize = pages.iter().map(|page| page.codes.len()).sum();
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut codes: Vec<String> = Vec::new();
+        let mut per_page: Vec<(usize, usize)> = Vec::new();
+        let mut empty_pages: Vec<usize> = Vec::new();
+        let mut duplicates = 0usize;
+        let mut gtin_invalid = 0usize;
+        for page in &pages {
+            let mut page_codes = 0usize;
+            for code in &page.codes {
+                let is_km = pdf_is_codemark(code);
+                let keep = match options.extraction {
+                    PdfExtractionKind::Auto => true,
+                    PdfExtractionKind::DataMatrix => !is_km,
+                    PdfExtractionKind::CodeMark => is_km,
+                };
+                if !keep {
+                    continue;
+                }
+                let unique = seen.insert(code.clone());
+                if !unique {
+                    duplicates += 1;
+                }
+                if options.check_gtin && !pdf_gtin_ok(code) {
+                    gtin_invalid += 1;
+                }
+                if !options.deduplicate || unique {
+                    codes.push(code.clone());
+                    page_codes += 1;
+                }
+            }
+            per_page.push((page.page, page_codes));
+            if page_codes == 0 {
+                empty_pages.push(page.page);
+            }
+        }
+        if codes.is_empty() {
+            let error = if recognized == 0 {
+                "DataMatrix в PDF не найдены".to_string()
+            } else {
+                "Коды не найдены после фильтрации".to_string()
+            };
+            let _ = sender.send(PdfMessage::Failed {
+                index,
+                error,
+                canceled: false,
+            });
+            continue;
+        }
+        let stem = path
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().to_string())
+            .unwrap_or_else(|| "коды".to_string());
+        let existing = output_dir.join(format!("{stem}.csv"));
+        let overlap_file = existing.is_file().then_some(existing.clone());
+        let overlap_count = overlap_file
+            .as_ref()
+            .and_then(|existing| std::fs::read_to_string(existing).ok())
+            .map(|text| {
+                let existing: HashSet<String> = parse_csv_codes(&text).into_iter().collect();
+                codes.iter().filter(|code| existing.contains(*code)).count()
+            })
+            .unwrap_or(0);
+        let target = unique_path(&existing);
+        let written = match write_codes_csv(&target, &codes, Separator::Raw) {
+            Ok(count) => count,
+            Err(err) => {
+                let _ = sender.send(PdfMessage::Failed {
+                    index,
+                    error: format!("Ошибка записи CSV: {err}"),
+                    canceled: false,
+                });
+                continue;
+            }
+        };
+        let result = PdfRunResult {
+            file: path,
+            csv: target,
+            dpi: options.dpi,
+            found: recognized,
+            unique: seen.len(),
+            written,
+            duplicates,
+            gtin_invalid,
+            elapsed_ms: started.elapsed().as_millis(),
+            per_page,
+            empty_pages,
+            codes,
+            overlap_file,
+            overlap_count,
+            overlap_excluded: false,
+        };
+        let _ = sender.send(PdfMessage::Done {
+            index,
+            result: Box::new(result),
+        });
+    }
+    let _ = sender.send(PdfMessage::Finished { canceled });
+}
+
+fn pdf_card<R>(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    title: &str,
+    add_contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    egui::Frame::new()
+        .fill(palette.card)
+        .stroke(egui::Stroke::new(1.0_f32, palette.border))
+        .corner_radius(egui::CornerRadius::same(8))
+        .inner_margin(egui::Margin::symmetric(10, 7))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 5.0;
+            if !title.is_empty() {
+                ui.label(
+                    egui::RichText::new(title)
+                        .size(10.0)
+                        .strong()
+                        .color(palette.muted),
+                );
+            }
+            add_contents(ui)
+        })
+        .inner
+}
+
+fn pdf_chip(ui: &mut egui::Ui, palette: &theme::Palette, text: &str, color: egui::Color32) {
+    egui::Frame::new()
+        .fill(palette.card_alt)
+        .corner_radius(egui::CornerRadius::same(4))
+        .inner_margin(egui::Margin::symmetric(5, 1))
+        .show(ui, |ui| {
+            ui.label(egui::RichText::new(text).size(8.5).color(color));
+        });
+}
+
+fn pdf_shorten(text: &str, max_chars: usize) -> String {
+    if text.chars().count() <= max_chars {
+        return text.to_string();
+    }
+    let mut out: String = text.chars().take(max_chars.saturating_sub(1)).collect();
+    out.push('…');
+    out
+}
+
 fn open_file_with_default_app(path: &std::path::Path) -> std::io::Result<()> {
     let mut command = std::process::Command::new("cmd");
     command.args(["/C", "start", ""]).arg(path);
@@ -9827,74 +10600,997 @@ impl DctoolsApp {
         );
     }
 
+    fn clear_selected_pdf(&mut self) {
+        if self.pdf.job.is_some() {
+            return;
+        }
+        self.pdf.pdf = None;
+        self.pdf.last_result = None;
+        self.pdf.last_error = None;
+        self.pdf.preview_key = None;
+        self.pdf.preview_texture = None;
+        self.pdf.preview_pages = None;
+        self.pdf.preview_bytes = 0;
+        self.pdf.preview_error = None;
+    }
+
+    fn retry_pdf_page(&mut self, page: usize) {
+        if self.pdf.job.is_some() || self.pdf.pdf.is_none() {
+            return;
+        }
+        self.pdf.dpi = 600;
+        self.pdf.preset = PdfPreset::Custom;
+        self.pdf.page_mode = PdfPageMode::Range;
+        self.pdf.page_from = page.max(1) as i32;
+        self.pdf.page_to = page.max(1) as i32;
+        self.set_status(format!("Повтор страницы {page} при 600 DPI…"), false);
+        self.start_pdf_job(false);
+    }
+
     fn pdf_ui(&mut self, ui: &mut egui::Ui) {
         let palette = self.skin.palette();
-        let form_width = ui.available_width();
-        let gap = ui.spacing().item_spacing.x;
-        screen_header(ui, &palette, form_width, "PDF → CSV", "");
+        self.update_pdf_preview(ui.ctx());
+        let dropped: Vec<PathBuf> = ui.ctx().input(|input| {
+            input
+                .raw
+                .dropped_files
+                .iter()
+                .filter_map(|file| file.path.clone())
+                .collect()
+        });
+        if !dropped.is_empty() {
+            self.add_pdf_paths(dropped);
+        }
+        let dragging = ui.ctx().input(|input| !input.raw.hovered_files.is_empty());
+        let available = (ui.available_width() - 14.0).max(0.0);
+        let gap = 8.0;
+        let right_w = 300.0_f32.min((available * 0.55).max(240.0));
+        let two_col = available >= 540.0;
+        let left_w = if two_col {
+            (available - right_w - gap).max(0.0)
+        } else {
+            available
+        };
+        let summary = if let Some(progress) = &self.pdf.progress {
+            if progress.pages > 0 {
+                format!(
+                    "Распознавание… стр. {} из {}",
+                    progress.page, progress.pages
+                )
+            } else {
+                "Распознавание…".to_string()
+            }
+        } else if let Some(result) = &self.pdf.last_result {
+            format!("Готово · {} кодов · CSV сохранён", result.written)
+        } else if let Some(error) = &self.pdf.last_error {
+            error.clone()
+        } else if self.pdf.pdf.is_some() {
+            "PDF выбран".to_string()
+        } else {
+            String::new()
+        };
+        screen_header(ui, &palette, available, "PDF → CSV", &summary);
+        let body_h = ui.available_height();
+        if two_col {
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                scroll_column(ui, "pdf_left_scroll", left_w, body_h, |ui| {
+                    self.pdf_left_column(ui, &palette, left_w, dragging);
+                });
+                fixed_column(ui, right_w, body_h, |ui| {
+                    self.pdf_right_column(ui, &palette, right_w);
+                });
+            });
+        } else {
+            egui::ScrollArea::vertical()
+                .id_salt("pdf_narrow_scroll")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    self.pdf_left_column(ui, &palette, left_w, dragging);
+                    self.pdf_right_column(ui, &palette, left_w);
+                });
+        }
+    }
 
-        labeled_field(ui, &palette, "PDF", form_width, |ui| {
-            ui.horizontal(|ui| {
-                let text = self
+    fn pdf_left_column(
+        &mut self,
+        ui: &mut egui::Ui,
+        palette: &theme::Palette,
+        width: f32,
+        dragging: bool,
+    ) {
+        let mut pick_pdf = false;
+        let mut clear_pdf = false;
+        pdf_card(ui, palette, "Источник PDF", |ui| {
+            egui::Frame::new()
+                .fill(if dragging {
+                    palette.accent_soft
+                } else {
+                    palette.field
+                })
+                .stroke(egui::Stroke::new(
+                    1.0_f32,
+                    if dragging {
+                        palette.accent
+                    } else {
+                        palette.border
+                    },
+                ))
+                .corner_radius(egui::CornerRadius::same(6))
+                .inner_margin(egui::Margin::symmetric(8, 7))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        if let Some(icon) = theme::icon("file-text", palette.muted, 18.0) {
+                            ui.add(icon);
+                        }
+                        let text_w = (ui.available_width() - 128.0).max(60.0);
+                        ui.add_sized(
+                            [text_w, 24.0],
+                            egui::Label::new(
+                                egui::RichText::new("Перетащите PDF сюда или нажмите «Выбрать…»")
+                                    .size(10.0)
+                                    .color(palette.muted),
+                            )
+                            .truncate(),
+                        );
+                        if compact_action_button(
+                            ui,
+                            palette,
+                            "Выбрать…",
+                            92.0,
+                            false,
+                            Some("file-text"),
+                        )
+                        .clicked()
+                        {
+                            pick_pdf = true;
+                        }
+                        if ui
+                            .add(
+                                egui::Button::new(egui::RichText::new("×").size(13.0))
+                                    .min_size(egui::vec2(24.0, 24.0)),
+                            )
+                            .on_hover_text("Очистить выбранный PDF")
+                            .clicked()
+                        {
+                            clear_pdf = true;
+                        }
+                    });
+                });
+
+            if let Some(path) = self.pdf.pdf.clone() {
+                let name = path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().to_string())
+                    .unwrap_or_else(|| path.display().to_string());
+                let pages = self.pdf.preview_pages.unwrap_or(0);
+                let result = self
+                    .pdf
+                    .last_result
+                    .as_ref()
+                    .filter(|result| result.file == path);
+                ui.add_space(2.0);
+                ui.horizontal_top(|ui| {
+                    let (thumb, _) =
+                        ui.allocate_exact_size(egui::vec2(52.0, 68.0), egui::Sense::hover());
+                    ui.painter()
+                        .rect_filled(thumb, egui::CornerRadius::same(4), palette.card_alt);
+                    if let Some(texture) = &self.pdf.preview_texture {
+                        ui.painter().with_clip_rect(thumb).image(
+                            texture.id(),
+                            thumb,
+                            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                            if palette.dark {
+                                palette.card_alt
+                            } else {
+                                egui::Color32::WHITE
+                            },
+                        );
+                    }
+                    if pages > 0 {
+                        ui.painter().text(
+                            thumb.right_bottom() - egui::vec2(4.0, 3.0),
+                            egui::Align2::RIGHT_BOTTOM,
+                            format!("1/{pages}"),
+                            egui::FontId::proportional(8.0),
+                            palette.text,
+                        );
+                    }
+                    ui.vertical(|ui| {
+                        ui.set_width((ui.available_width()).max(80.0));
+                        ui.add(
+                            egui::Label::new(egui::RichText::new(&name).size(10.0).monospace())
+                                .truncate(),
+                        )
+                        .on_hover_text(path.display().to_string());
+                        let mut meta = format_bytes(self.pdf.preview_bytes);
+                        if pages > 0 {
+                            meta.push_str(&format!(" · {pages} стр."));
+                        }
+                        if let Some(result) = result {
+                            meta.push_str(&format!(" · {} кодов", result.written));
+                        }
+                        ui.label(hint_text(meta, palette));
+                        ui.horizontal_wrapped(|ui| {
+                            pdf_chip(ui, palette, "PDF", palette.muted);
+                            if pages > 0 {
+                                pdf_chip(ui, palette, &format!("{pages} стр"), palette.muted);
+                            }
+                            if result.is_some() {
+                                pdf_chip(
+                                    ui,
+                                    palette,
+                                    &format!("{} кодов найдено", result.map_or(0, |r| r.written)),
+                                    palette.success,
+                                );
+                            }
+                        });
+                        if let Some(error) = &self.pdf.preview_error {
+                            ui.label(hint_text(error.clone(), palette));
+                        }
+                    });
+                });
+            }
+        });
+        if pick_pdf {
+            if let Some(paths) = rfd::FileDialog::new()
+                .add_filter("PDF", &["pdf"])
+                .pick_files()
+            {
+                if let Some(first) = paths.first().cloned() {
+                    self.add_pdf_paths(paths);
+                    self.ensure_pdf_in_queue(first);
+                }
+            }
+        }
+        if clear_pdf {
+            self.clear_selected_pdf();
+        }
+
+        ui.add_space(8.0);
+        let mut add_files = false;
+        let mut recognize_all = false;
+        let mut remove_index: Option<usize> = None;
+        let running = self.pdf.job.is_some();
+        pdf_card(ui, palette, "Очередь PDF", |ui| {
+            if self.pdf.queue.is_empty() {
+                ui.label(hint_text(
+                    "Файлы ещё не добавлены — перетащите PDF или нажмите «Добавить PDF».",
+                    palette,
+                ));
+            }
+            for (index, item) in self.pdf.queue.iter().enumerate() {
+                ui.horizontal(|ui| {
+                    let color = match item.status {
+                        PdfQueueStatus::Pending => palette.muted,
+                        PdfQueueStatus::Running => palette.accent,
+                        PdfQueueStatus::Done => palette.success,
+                        PdfQueueStatus::Error => palette.danger,
+                    };
+                    let (dot, _) =
+                        ui.allocate_exact_size(egui::vec2(6.0, 6.0), egui::Sense::hover());
+                    ui.painter().circle_filled(dot.center(), 3.0, color);
+                    let name = item
+                        .path
+                        .file_name()
+                        .map(|name| name.to_string_lossy().to_string())
+                        .unwrap_or_else(|| item.path.display().to_string());
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(pdf_shorten(&name, 36))
+                                .size(10.0)
+                                .monospace()
+                                .color(palette.text),
+                        )
+                        .truncate(),
+                    )
+                    .on_hover_text(item.path.display().to_string());
+                    let badge = match item.status {
+                        PdfQueueStatus::Pending => "ожидает".to_string(),
+                        PdfQueueStatus::Running => "обработка".to_string(),
+                        PdfQueueStatus::Done => format!("{} кодов", item.codes),
+                        PdfQueueStatus::Error => "ошибка".to_string(),
+                    };
+                    pdf_chip(ui, palette, &badge, color);
+                    if ui
+                        .add_enabled(!running, egui::Button::new("✕").small())
+                        .clicked()
+                    {
+                        remove_index = Some(index);
+                    }
+                });
+            }
+            ui.horizontal_wrapped(|ui| {
+                if style_button_with_icon(
+                    ui,
+                    palette,
+                    "Добавить PDF",
+                    ButtonKind::Secondary,
+                    Some("files"),
+                    !running,
+                )
+                .clicked()
+                {
+                    add_files = true;
+                }
+                if style_button_with_icon(
+                    ui,
+                    palette,
+                    "Распознать все",
+                    ButtonKind::Secondary,
+                    Some("play"),
+                    !running && !self.pdf.queue.is_empty(),
+                )
+                .clicked()
+                {
+                    recognize_all = true;
+                }
+            });
+        });
+        if let Some(index) = remove_index {
+            if index < self.pdf.queue.len() {
+                let removed = self.pdf.queue.remove(index);
+                if self.pdf.pdf.as_ref() == Some(&removed.path) {
+                    self.clear_selected_pdf();
+                }
+            }
+        }
+        if add_files {
+            if let Some(paths) = rfd::FileDialog::new()
+                .add_filter("PDF", &["pdf"])
+                .pick_files()
+            {
+                self.add_pdf_paths(paths);
+            }
+        }
+        if recognize_all {
+            self.start_pdf_job(true);
+        }
+
+        ui.add_space(8.0);
+        let mut preset = self.pdf.preset;
+        let mut dpi = self.pdf.dpi;
+        let mut page_mode = self.pdf.page_mode;
+        let mut page_from = self.pdf.page_from;
+        let mut page_to = self.pdf.page_to;
+        let mut extraction = self.pdf.extraction;
+        let mut deduplicate = self.pdf.deduplicate;
+        let mut check_gtin = self.pdf.check_gtin;
+        let mut advanced_open = self.pdf.advanced_open;
+        let pages_hint = self.pdf.preview_pages.unwrap_or(0);
+        let card_w = (width - 20.0).max(160.0);
+        pdf_card(
+            ui,
+            palette,
+            "Параметры распознавания",
+            |ui| {
+                labeled_field(
+                    ui,
+                    palette,
+                    "Пресет извлечения",
+                    card_w,
+                    |ui| {
+                        egui::ComboBox::from_id_salt("pdf_preset")
+                            .selected_text(preset.title())
+                            .width(ui.available_width())
+                            .show_ui(ui, |ui| {
+                                for (value, title) in PdfPreset::ALL {
+                                    ui.selectable_value(&mut preset, value, title);
+                                }
+                            });
+                    },
+                );
+                labeled_field(
+                    ui,
+                    palette,
+                    "Диапазон страниц",
+                    card_w,
+                    |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            for (value, title) in PdfPageMode::ALL {
+                                ui.selectable_value(&mut page_mode, value, title);
+                            }
+                        });
+                        if page_mode == PdfPageMode::Range {
+                            ui.horizontal(|ui| {
+                                ui.label(hint_text("с", palette));
+                                ui.add(
+                                    egui::DragValue::new(&mut page_from)
+                                        .range(1..=99999)
+                                        .speed(1.0),
+                                );
+                                ui.label(hint_text("по", palette));
+                                ui.add(
+                                    egui::DragValue::new(&mut page_to)
+                                        .range(1..=99999)
+                                        .speed(1.0),
+                                );
+                                if pages_hint > 0 {
+                                    ui.label(hint_text(format!("из {pages_hint}"), palette));
+                                }
+                            });
+                        }
+                    },
+                );
+                labeled_field(ui, palette, "Плотность, DPI", card_w, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        for value in [150u32, 200, 300, 400, 600] {
+                            ui.selectable_value(&mut dpi, value, value.to_string());
+                        }
+                    });
+                });
+                if dpi < 300 {
+                    warning_strip(
+                        ui,
+                        "DPI ниже 300 может снизить качество распознавания мелких кодов.",
+                    );
+                }
+                let adv_label = if advanced_open {
+                    "▾ Дополнительно"
+                } else {
+                    "▸ Дополнительно"
+                };
+                if style_button(ui, palette, adv_label, ButtonKind::Ghost) {
+                    advanced_open = !advanced_open;
+                }
+                if advanced_open {
+                    labeled_field(ui, palette, "Тип извлечения", card_w, |ui| {
+                        egui::ComboBox::from_id_salt("pdf_extraction")
+                            .selected_text(extraction.title())
+                            .width(ui.available_width())
+                            .show_ui(ui, |ui| {
+                                for (value, title) in PdfExtractionKind::ALL {
+                                    ui.selectable_value(&mut extraction, value, title);
+                                }
+                            });
+                    });
+                    ui.label(hint_text(
+                        "Формат CSV: UTF-8 без BOM, один код в строке (как в текущей версии).",
+                        palette,
+                    ));
+                    ui.checkbox(
+                        &mut deduplicate,
+                        egui::RichText::new("Дедупликация").size(10.0),
+                    );
+                    ui.checkbox(
+                        &mut check_gtin,
+                        egui::RichText::new("Проверять контрольный разряд GTIN").size(10.0),
+                    );
+                }
+            },
+        );
+        if preset != self.pdf.preset {
+            self.apply_pdf_preset(preset);
+        } else {
+            let manual_changed = dpi != self.pdf.dpi
+                || page_mode != self.pdf.page_mode
+                || page_from != self.pdf.page_from
+                || page_to != self.pdf.page_to
+                || extraction != self.pdf.extraction
+                || deduplicate != self.pdf.deduplicate
+                || check_gtin != self.pdf.check_gtin;
+            self.pdf.dpi = dpi;
+            self.pdf.page_mode = page_mode;
+            self.pdf.page_from = page_from;
+            self.pdf.page_to = page_to;
+            self.pdf.extraction = extraction;
+            self.pdf.deduplicate = deduplicate;
+            self.pdf.check_gtin = check_gtin;
+            self.pdf.advanced_open = advanced_open;
+            if manual_changed {
+                self.pdf.preset = PdfPreset::Custom;
+            }
+        }
+
+        ui.add_space(8.0);
+        pdf_card(
+            ui,
+            palette,
+            "Сохранение результата",
+            |ui| {
+                let field_w = ui.available_width();
+                folder_field(
+                    ui,
+                    palette,
+                    "Путь для сохранения",
+                    field_w,
+                    &mut self.pdf.output_dir,
+                );
+                if let Some(stem) = self
                     .pdf
                     .pdf
                     .as_ref()
-                    .map(|path| path.display().to_string())
-                    .unwrap_or_else(|| "файл не выбран".to_string());
-                let field_w = (ui.available_width() - 112.0).max(80.0);
-                path_frame(ui, &palette, &text, field_w);
-                if style_button_with_icon(
-                    ui,
-                    &palette,
-                    "Выбрать…",
-                    ButtonKind::Secondary,
-                    Some("file-text"),
-                    true,
-                )
-                .clicked()
-                    && let Some(path) = rfd::FileDialog::new()
-                        .add_filter("PDF", &["pdf"])
-                        .pick_file()
+                    .and_then(|path| path.file_stem())
+                    .map(|stem| stem.to_string_lossy().to_string())
                 {
-                    self.pdf.pdf = Some(path);
+                    ui.horizontal_wrapped(|ui| {
+                        pdf_chip(ui, palette, &format!("{stem}.csv"), palette.text);
+                        pdf_chip(ui, palette, "UTF-8 · один код в строке", palette.muted);
+                    });
+                }
+                ui.checkbox(
+                    &mut self.pdf.open_folder_after,
+                    egui::RichText::new("Открыть папку после сохранения").size(10.0),
+                );
+                ui.checkbox(
+                    &mut self.pdf.open_csv_after,
+                    egui::RichText::new("Открыть CSV после сохранения").size(10.0),
+                );
+            },
+        );
+    }
+
+    fn pdf_right_column(&mut self, ui: &mut egui::Ui, palette: &theme::Palette, _width: f32) {
+        let progress = self.pdf.progress.clone();
+        let result = self.pdf.last_result.clone();
+        let error = self.pdf.last_error.clone();
+        let selected = self.pdf.pdf.is_some();
+        let running = self.pdf.job.is_some();
+        let pages_hint = self.pdf.preview_pages.unwrap_or(0);
+        let mut recognize = false;
+        let mut cancel = false;
+        let mut open_csv = false;
+        let mut open_folder = false;
+        let mut transfer = false;
+        let mut copy_all = false;
+        let mut open_journal = false;
+        let mut clear = false;
+        let mut overlap_choice: Option<bool> = None;
+        let mut retry_page: Option<usize> = None;
+
+        pdf_card(ui, palette, "Предпросмотр CSV", |ui| {
+            let stage_w = ui.available_width();
+            let (rect, _) =
+                ui.allocate_exact_size(egui::vec2(stage_w, 170.0), egui::Sense::hover());
+            let painter = ui.painter_at(rect);
+            painter.rect_filled(rect, egui::CornerRadius::same(6), palette.field);
+            painter.rect_stroke(
+                rect,
+                egui::CornerRadius::same(6),
+                egui::Stroke::new(1.0_f32, palette.border),
+                egui::StrokeKind::Inside,
+            );
+            let row_count = result.as_ref().map_or(0, |result| result.written);
+            painter.text(
+                rect.right_top() + egui::vec2(-8.0, 7.0),
+                egui::Align2::RIGHT_TOP,
+                format!("CSV · {row_count} строк"),
+                egui::FontId::proportional(8.5),
+                palette.muted,
+            );
+            if let Some(progress) = &progress {
+                painter.rect_filled(
+                    rect,
+                    egui::CornerRadius::same(6),
+                    egui::Color32::from_rgba_unmultiplied(13, 16, 21, 220),
+                );
+                let fraction = if progress.pages > 0 {
+                    progress.page as f32 / progress.pages as f32
+                } else {
+                    0.0
+                };
+                let inner = rect.shrink(12.0);
+                ui.scope_builder(
+                    egui::UiBuilder::new()
+                        .max_rect(inner)
+                        .layout(egui::Layout::top_down(egui::Align::Min)),
+                    |ui| {
+                        ui.label(
+                            egui::RichText::new("Распознавание PDF…")
+                                .size(10.5)
+                                .strong()
+                                .color(palette.text),
+                        );
+                        ui.label(
+                            egui::RichText::new(&progress.file)
+                                .size(9.5)
+                                .color(palette.muted),
+                        );
+                        ui.add_space(4.0);
+                        progress_track(ui, fraction);
+                        ui.horizontal(|ui| {
+                            ui.label(hint_text(
+                                format!(
+                                    "Страница {} из {}",
+                                    progress.page.max(1),
+                                    progress.pages.max(1)
+                                ),
+                                palette,
+                            ));
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.label(hint_text(
+                                        format!("{:.0}%", fraction * 100.0),
+                                        palette,
+                                    ));
+                                },
+                            );
+                        });
+                        ui.horizontal(|ui| {
+                            if style_button(ui, palette, "Отмена", ButtonKind::Secondary) {
+                                cancel = true;
+                            }
+                            let elapsed = progress.started.elapsed().as_secs_f32();
+                            let eta = if progress.page > 0 && progress.pages > progress.page {
+                                elapsed * (progress.pages - progress.page) as f32
+                                    / progress.page as f32
+                            } else {
+                                0.0
+                            };
+                            ui.label(hint_text(format!("Осталось ~{eta:.1} сек"), palette));
+                        });
+                    },
+                );
+            } else if let Some(result) = &result {
+                let inner = rect.shrink(8.0);
+                let inner_w = inner.width();
+                let cols = [
+                    inner.left(),
+                    inner.left() + inner_w * 0.07,
+                    inner.left() + inner_w * 0.50,
+                    inner.left() + inner_w * 0.74,
+                ];
+                let mut y = inner.top() + 18.0;
+                for (x, title) in [
+                    (cols[0], "#"),
+                    (cols[1], "Код"),
+                    (cols[2], "GTIN"),
+                    (cols[3], "Серийный"),
+                ] {
+                    painter.text(
+                        egui::pos2(x, y),
+                        egui::Align2::LEFT_TOP,
+                        title,
+                        egui::FontId::proportional(8.0),
+                        palette.muted,
+                    );
+                }
+                y += 14.0;
+                for (index, code) in result.codes.iter().take(5).enumerate() {
+                    let (gtin, serial) = pdf_preview_parts(code);
+                    let values = [
+                        (index + 1).to_string(),
+                        pdf_shorten(code, 22),
+                        if gtin.is_empty() {
+                            "—".to_string()
+                        } else {
+                            gtin
+                        },
+                        if serial.is_empty() {
+                            "—".to_string()
+                        } else {
+                            serial
+                        },
+                    ];
+                    for (column, value) in values.iter().enumerate() {
+                        painter.text(
+                            egui::pos2(cols[column], y),
+                            egui::Align2::LEFT_TOP,
+                            value,
+                            if column == 0 {
+                                egui::FontId::proportional(8.5)
+                            } else {
+                                egui::FontId::monospace(8.0)
+                            },
+                            if column == 1 {
+                                palette.text
+                            } else {
+                                palette.muted
+                            },
+                        );
+                    }
+                    y += 19.0;
+                }
+                if result.codes.len() > 5 {
+                    painter.text(
+                        egui::pos2(inner.left(), inner.bottom() - 8.0),
+                        egui::Align2::LEFT_BOTTOM,
+                        format!("… ещё {} строк", result.codes.len() - 5),
+                        egui::FontId::proportional(8.0),
+                        palette.muted,
+                    );
+                }
+            } else if let Some(error) = &error {
+                ui.scope_builder(
+                    egui::UiBuilder::new()
+                        .max_rect(rect.shrink(14.0))
+                        .layout(egui::Layout::top_down(egui::Align::Min)),
+                    |ui| {
+                        ui.label(
+                            egui::RichText::new("Ошибка распознавания")
+                                .size(10.5)
+                                .strong()
+                                .color(palette.danger),
+                        );
+                        ui.label(egui::RichText::new(error).size(9.5).color(palette.muted));
+                    },
+                );
+            } else {
+                ui.scope_builder(
+                    egui::UiBuilder::new().max_rect(rect.shrink(14.0)).layout(
+                        egui::Layout::centered_and_justified(egui::Direction::TopDown),
+                    ),
+                    |ui| {
+                        ui.label(
+                            egui::RichText::new(if selected {
+                                "Структура CSV появится после распознавания"
+                            } else {
+                                "Выберите PDF — здесь появится структура CSV"
+                            })
+                            .size(10.0)
+                            .color(palette.muted),
+                        );
+                    },
+                );
+            }
+            ui.horizontal(|ui| {
+                ui.label(hint_text(format!("Строк: {row_count}"), palette));
+                ui.label(hint_text("|", palette));
+                let pages = result
+                    .as_ref()
+                    .map_or(pages_hint, |result| result.per_page.len());
+                ui.label(hint_text(format!("Стр. PDF: {pages}"), palette));
+            });
+        });
+
+        if let Some(result) = &result {
+            ui.add_space(6.0);
+            pdf_card(ui, palette, "", |ui| {
+                ui.spacing_mut().item_spacing.y = 3.0;
+                let pages = result.per_page.len();
+                ui.label(
+                    egui::RichText::new(format!(
+                        "✓ Распознано {} кодов из {} страниц",
+                        result.written, pages
+                    ))
+                    .size(10.0)
+                    .strong()
+                    .color(palette.success),
+                );
+                ui.label(hint_text(
+                    format!(
+                        "{} ошибок · {} дубликатов отфильтровано · ~{:.1} сек при {} DPI",
+                        result.empty_pages.len(),
+                        result.duplicates,
+                        result.elapsed_ms as f32 / 1000.0,
+                        result.dpi
+                    ),
+                    palette,
+                ));
+                ui.horizontal(|ui| {
+                    for (value, label) in [
+                        (result.found, "найдено"),
+                        (result.unique, "уникальных"),
+                        (result.written, "в CSV"),
+                    ] {
+                        ui.vertical(|ui| {
+                            ui.label(
+                                egui::RichText::new(value.to_string())
+                                    .size(11.0)
+                                    .strong()
+                                    .color(palette.text),
+                            );
+                            ui.label(egui::RichText::new(label).size(8.0).color(palette.muted));
+                        });
+                        ui.add_space(10.0);
+                    }
+                });
+                if !result.per_page.is_empty() {
+                    let line = result
+                        .per_page
+                        .iter()
+                        .map(|(page, count)| format!("стр. {page} — {count}"))
+                        .collect::<Vec<_>>()
+                        .join(" · ");
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(line).size(8.5).color(palette.muted))
+                            .wrap(),
+                    );
+                }
+            });
+            if !result.empty_pages.is_empty() || result.gtin_invalid > 0 {
+                ui.add_space(6.0);
+                pdf_card(ui, palette, "Проблемные страницы", |ui| {
+                    ui.spacing_mut().item_spacing.y = 3.0;
+                    for page in result.empty_pages.iter().take(2) {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                egui::RichText::new(format!("Стр. {page} · коды не найдены"))
+                                    .size(9.0)
+                                    .color(palette.text),
+                            );
+                            if ui
+                                .add(egui::Button::new(
+                                    egui::RichText::new("Повторить 600 DPI").size(8.0),
+                                ))
+                                .clicked()
+                            {
+                                retry_page = Some(*page);
+                            }
+                        });
+                    }
+                    if result.empty_pages.len() > 2 {
+                        ui.label(hint_text(
+                            format!("… и ещё {}", result.empty_pages.len() - 2),
+                            palette,
+                        ));
+                    }
+                    if result.gtin_invalid > 0 {
+                        ui.label(hint_text(
+                            format!(
+                                "Кодов с проблемным контрольным разрядом GTIN: {}",
+                                result.gtin_invalid
+                            ),
+                            palette,
+                        ));
+                    }
+                });
+            }
+            if result.overlap_count > 0 {
+                ui.add_space(6.0);
+                pdf_card(
+                    ui,
+                    palette,
+                    "Пересечения с существующим CSV",
+                    |ui| {
+                        ui.spacing_mut().item_spacing.y = 3.0;
+                        let file = result
+                            .overlap_file
+                            .as_ref()
+                            .and_then(|path| path.file_name())
+                            .map(|name| name.to_string_lossy().to_string())
+                            .unwrap_or_default();
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "{} кодов уже есть в {file}",
+                                result.overlap_count
+                            ))
+                            .size(9.0)
+                            .color(palette.text),
+                        );
+                        if result.overlap_excluded {
+                            ui.label(hint_text("Дубликаты исключены", palette));
+                        } else {
+                            ui.horizontal_wrapped(|ui| {
+                                if ui
+                                    .add(egui::Button::new(
+                                        egui::RichText::new("Исключить дубликаты").size(8.0),
+                                    ))
+                                    .clicked()
+                                {
+                                    overlap_choice = Some(true);
+                                }
+                                if ui
+                                    .add(egui::Button::new(
+                                        egui::RichText::new("Оставить все").size(8.0),
+                                    ))
+                                    .clicked()
+                                {
+                                    overlap_choice = Some(false);
+                                }
+                            });
+                        }
+                    },
+                );
+            }
+        }
+
+        let actions_estimate = 156.0;
+        let remaining = (ui.available_height() - actions_estimate).max(0.0);
+        if remaining > 0.0 {
+            ui.add_space(remaining);
+        }
+        pdf_card(ui, palette, "Действия", |ui| {
+            ui.spacing_mut().item_spacing.y = 4.0;
+            if style_button_with_icon(
+                ui,
+                palette,
+                "Распознать и сохранить CSV",
+                ButtonKind::Primary,
+                Some("file-spreadsheet"),
+                selected && !running,
+            )
+            .clicked()
+            {
+                recognize = true;
+            }
+            ui.horizontal_wrapped(|ui| {
+                if style_button_enabled(
+                    ui,
+                    palette,
+                    "Открыть CSV",
+                    ButtonKind::Secondary,
+                    result.is_some(),
+                ) {
+                    open_csv = true;
+                }
+                if style_button(ui, palette, "Папка", ButtonKind::Secondary) {
+                    open_folder = true;
+                }
+            });
+            if let Some(result) = &result {
+                if ui
+                    .link(
+                        egui::RichText::new(format!(
+                            "Передать {} кодов в Этикетки DataMatrix →",
+                            result.written
+                        ))
+                        .size(9.5)
+                        .color(palette.accent),
+                    )
+                    .clicked()
+                {
+                    transfer = true;
+                }
+            }
+            ui.horizontal_wrapped(|ui| {
+                if style_button_enabled(
+                    ui,
+                    palette,
+                    "Копировать все",
+                    ButtonKind::Secondary,
+                    result.is_some(),
+                ) {
+                    copy_all = true;
+                }
+                if style_button(ui, palette, "Журнал", ButtonKind::Secondary) {
+                    open_journal = true;
+                }
+                if style_button_enabled(ui, palette, "Очистить", ButtonKind::Secondary, !running)
+                {
+                    clear = true;
                 }
             });
         });
 
-        let dpi_w = 180.0;
-        let folder_w = (form_width - dpi_w - gap).max(200.0);
-        ui.horizontal_top(|ui| {
-            labeled_field(ui, &palette, "Плотность, DPI", dpi_w, |ui| {
-                egui::ComboBox::from_id_salt("dpi")
-                    .selected_text(self.pdf.dpi.to_string())
-                    .width(ui.available_width())
-                    .show_ui(ui, |ui| {
-                        for dpi in [200u32, 300, 400, 600] {
-                            ui.selectable_value(&mut self.pdf.dpi, dpi, dpi.to_string());
-                        }
-                    });
-            });
-            folder_field(
-                ui,
-                &palette,
-                "Путь для сохранения",
-                folder_w,
-                &mut self.pdf.output_dir,
-            );
-        });
-
-        ui.add_space(8.0);
-        if style_button_with_icon(
-            ui,
-            &palette,
-            "Распознать и сохранить CSV",
-            ButtonKind::Primary,
-            Some("file-spreadsheet"),
-            true,
-        )
-        .clicked()
-        {
-            self.convert_pdf();
+        if cancel {
+            self.cancel_pdf_job();
+        }
+        if recognize {
+            self.start_pdf_job(false);
+        }
+        if let Some(choice) = overlap_choice {
+            self.apply_pdf_overlap_choice(choice);
+        }
+        if let Some(page) = retry_page {
+            self.retry_pdf_page(page);
+        }
+        if open_csv {
+            if let Some(result) = &self.pdf.last_result {
+                match open_file_with_default_app(&result.csv) {
+                    Ok(()) => self.set_status(format!("Открываю {}", result.csv.display()), false),
+                    Err(err) => self.set_status(format!("Не удалось открыть CSV: {err}"), true),
+                }
+            }
+        }
+        if open_folder {
+            let dir = self
+                .pdf
+                .last_result
+                .as_ref()
+                .and_then(|result| result.csv.parent().map(PathBuf::from))
+                .unwrap_or_else(|| self.pdf.output_dir.clone());
+            open_folder_path(&dir);
+            self.set_status(format!("Открываю {}", dir.display()), false);
+        }
+        if transfer {
+            self.transfer_pdf_result_to_labels();
+        }
+        if copy_all {
+            if let Some(result) = &self.pdf.last_result {
+                let text = result.codes.join("\r\n");
+                ui.ctx().copy_text(text);
+                self.set_status("Коды скопированы в буфер обмена", false);
+            }
+        }
+        if open_journal {
+            self.tab = Tab::Journal;
+            self.show_settings = false;
+        }
+        if clear {
+            self.clear_pdf_result();
         }
     }
 
@@ -16117,6 +17813,94 @@ mod tests {
         assert!(meta.contains(&dir.display().to_string()), "{meta}");
         assert_eq!(meta.matches(" · ").count(), 2, "{meta}");
         assert!(meta.ends_with("6 Б"), "{meta}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pdf_codemark_is_detected_and_split_for_preview() {
+        let code = format!("010880334803571821ABC123{GS}91KEY{GS}92SIG");
+        assert!(pdf_gtin_ok(&code));
+        assert!(pdf_is_codemark(&code));
+        let (gtin, serial) = pdf_preview_parts(&code);
+        assert_eq!(gtin, "08803348035718");
+        assert_eq!(serial, "ABC123");
+        let bad = format!("010880334803571921ABC123{GS}91KEY{GS}92SIG");
+        assert!(!pdf_gtin_ok(&bad));
+        assert_eq!(pdf_shorten("0123456789", 6), "01234…");
+    }
+
+    #[test]
+    fn pdf_worker_writes_csv_from_data_matrix_pdf() {
+        let Some(library) = pdfium_library() else {
+            eprintln!("pdfium.dll не найден — тест пропущен");
+            return;
+        };
+        let Some(zint_path) = zint_exe() else {
+            eprintln!("zint.exe не найден — тест пропущен");
+            return;
+        };
+        let zint = Zint::new(zint_path);
+        let dir = std::env::temp_dir().join(format!("dctools-pdf-worker-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let out_dir = dir.join("out");
+        std::fs::create_dir_all(&out_dir).expect("папка");
+        let input = dir.join("source.pdf");
+        let code_a = format!("010880334803571821ABC123{GS}91KEY{GS}92SIG");
+        let code_b = format!("010880334803571821XYZ789{GS}91KEY{GS}92SIG");
+        generate_sheet_pdf(
+            &zint,
+            &[
+                LabelItem {
+                    code: code_a.clone(),
+                    ..Default::default()
+                },
+                LabelItem {
+                    code: code_b.clone(),
+                    ..Default::default()
+                },
+            ],
+            &input,
+            &SheetOptions {
+                label_w_mm: 25.0,
+                label_h_mm: 25.0,
+                show_code: false,
+                ..Default::default()
+            },
+        )
+        .expect("входной PDF");
+        let (sender, receiver) = channel();
+        let options = PdfJobOptions {
+            dpi: 300,
+            page_range: None,
+            extraction: PdfExtractionKind::Auto,
+            deduplicate: true,
+            check_gtin: true,
+        };
+        pdf_worker(
+            library,
+            vec![(0, input)],
+            out_dir,
+            options,
+            OperationControl::new(),
+            sender,
+        );
+        let mut finished = false;
+        let mut result = None;
+        while let Ok(message) = receiver.try_recv() {
+            match message {
+                PdfMessage::Done { result: done, .. } => result = Some(*done),
+                PdfMessage::Failed { error, .. } => panic!("ошибка распознавания: {error}"),
+                PdfMessage::Finished { .. } => finished = true,
+                _ => {}
+            }
+        }
+        assert!(finished, "работник не завершился");
+        let result = result.expect("результат распознавания");
+        assert_eq!(result.written, 2);
+        assert_eq!(result.gtin_invalid, 0);
+        let text = std::fs::read_to_string(&result.csv).expect("CSV");
+        assert!(text.contains(&code_a));
+        assert!(text.contains(&code_b));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

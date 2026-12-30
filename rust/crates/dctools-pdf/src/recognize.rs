@@ -83,6 +83,27 @@ pub fn decode_pdf_codes_with_control<C, P>(
     path: &Path,
     dpi: u32,
     is_canceled: C,
+    on_page: P,
+) -> Result<Vec<PageCodes>, PdfCodesError>
+where
+    C: Fn() -> bool,
+    P: FnMut(usize, usize),
+{
+    decode_pdf_codes_range_with_control(pdfium, path, dpi, None, is_canceled, on_page)
+}
+
+/// Распознаёт коды с дополнительным ограничением диапазона страниц.
+///
+/// `page_range` — `Some((с, по))` в нумерации с 1, включительно; `None` — все
+/// страницы. Алгоритм декодирования не меняется: просто рендерятся и
+/// распознаются только выбранные страницы. `on_page` получает номер страницы
+/// внутри выбранного диапазона и их количество.
+pub fn decode_pdf_codes_range_with_control<C, P>(
+    pdfium: &Pdfium,
+    path: &Path,
+    dpi: u32,
+    page_range: Option<(usize, usize)>,
+    is_canceled: C,
     mut on_page: P,
 ) -> Result<Vec<PageCodes>, PdfCodesError>
 where
@@ -104,12 +125,22 @@ where
 
     let pages = document.pages();
     let total_pages = pages.len() as usize;
-    let mut result = Vec::with_capacity(total_pages);
+    let (first, last) = selected_page_bounds(total_pages, page_range);
+    let selected_pages = last
+        .saturating_sub(first)
+        .saturating_add(usize::from(last >= first));
+    let mut result = Vec::with_capacity(selected_pages);
+    let mut selected_index = 0usize;
     for (index, page) in pages.iter().enumerate() {
+        let page_no = index + 1;
+        if page_no < first || page_no > last {
+            continue;
+        }
         if is_canceled() {
             return Err(PdfCodesError::Canceled);
         }
-        on_page(index + 1, total_pages);
+        selected_index += 1;
+        on_page(selected_index, selected_pages);
         let width_pt = page.width().value.max(1.0);
         let target_width = target_render_width(width_pt, dpi);
         let config = PdfRenderConfig::new()
@@ -119,9 +150,9 @@ where
 
         let image = page
             .render_with_config(&config)
-            .map_err(|_| PdfCodesError::Render(index + 1))?
+            .map_err(|_| PdfCodesError::Render(page_no))?
             .as_image()
-            .map_err(|_| PdfCodesError::Render(index + 1))?;
+            .map_err(|_| PdfCodesError::Render(page_no))?;
         if is_canceled() {
             return Err(PdfCodesError::Canceled);
         }
@@ -142,7 +173,7 @@ where
         }
 
         result.push(PageCodes {
-            page: index + 1,
+            page: page_no,
             codes,
         });
     }
@@ -150,6 +181,21 @@ where
         return Err(PdfCodesError::Canceled);
     }
     Ok(result)
+}
+
+/// Включающие границы выбранных страниц (нумерация с 1); `(1, 0)` — пусто.
+fn selected_page_bounds(total_pages: usize, page_range: Option<(usize, usize)>) -> (usize, usize) {
+    if total_pages == 0 {
+        return (1, 0);
+    }
+    match page_range {
+        Some((from, to)) => {
+            let first = from.max(1).min(total_pages);
+            let last = to.max(first).min(total_pages);
+            (first, last)
+        }
+        None => (1, total_pages),
+    }
 }
 
 /// Страница PDF, отрисованная в RGBA-пиксели (для предпросмотра 1:1).
@@ -236,5 +282,14 @@ mod tests {
         assert_eq!(target_render_width(595.0, 300), 2479);
         assert_eq!(target_render_width(1_000_000.0, 300), MAX_RENDER_SIDE);
         assert_eq!(target_render_width(0.0, 300), 4);
+    }
+
+    #[test]
+    fn page_range_is_clamped_to_document() {
+        assert_eq!(selected_page_bounds(5, None), (1, 5));
+        assert_eq!(selected_page_bounds(5, Some((2, 4))), (2, 4));
+        assert_eq!(selected_page_bounds(5, Some((0, 99))), (1, 5));
+        assert_eq!(selected_page_bounds(5, Some((4, 2))), (4, 4));
+        assert_eq!(selected_page_bounds(0, None), (1, 0));
     }
 }
