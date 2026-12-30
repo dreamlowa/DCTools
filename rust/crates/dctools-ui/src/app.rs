@@ -6839,6 +6839,13 @@ impl DctoolsApp {
             available
         };
         let before = self.single_fields_snapshot();
+        screen_header(
+            ui,
+            &palette,
+            available,
+            "Этикетка",
+            "Одна этикетка: заполните поля и код маркировки",
+        );
         let body_h = ui.available_height();
         if two_col {
             ui.horizontal_top(|ui| {
@@ -6846,7 +6853,7 @@ impl DctoolsApp {
                 scroll_column(ui, "single_left_scroll", left_w, body_h, |ui| {
                     self.single_left_column(ui, &palette, left_w);
                 });
-                scroll_column(ui, "single_right_scroll", right_w, body_h, |ui| {
+                fixed_column(ui, right_w, body_h, |ui| {
                     self.single_right_column(ui, &palette, right_w);
                 });
             });
@@ -6894,21 +6901,6 @@ impl DctoolsApp {
             |ui| {
                 ui.set_max_width(width);
                 ui.spacing_mut().item_spacing.y = 6.0;
-                ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new("Этикетка").size(12.5).strong());
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.add(
-                            egui::Label::new(
-                                egui::RichText::new(
-                                    "Одна этикетка: заполните поля и код маркировки",
-                                )
-                                .size(9.5)
-                                .color(palette.muted),
-                            )
-                            .truncate(),
-                        );
-                    });
-                });
                 let card_w = (width - 18.0).max(120.0);
                 let col_gap = 6.0;
                 let col_w = ((card_w - col_gap) / 2.0).max(90.0);
@@ -9478,28 +9470,7 @@ impl DctoolsApp {
         // Шапка экрана — на всю ширину, над обеими колонками: так карточка
         // «Предпросмотр» начинается вровень с верхним блоком слева.
         let summary = self.labels_summary();
-        ui.scope_builder(
-            egui::UiBuilder::new().layout(egui::Layout::top_down(egui::Align::Min)),
-            |ui| {
-                ui.set_max_width(available);
-                ui.spacing_mut().item_spacing.y = 3.0;
-                ui.horizontal(|ui| {
-                    ui.label(
-                        egui::RichText::new("Этикетки DataMatrix")
-                            .size(12.5)
-                            .strong(),
-                    );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.add(
-                            egui::Label::new(
-                                egui::RichText::new(&summary).size(9.5).color(palette.muted),
-                            )
-                            .truncate(),
-                        );
-                    });
-                });
-            },
-        );
+        screen_header(ui, &palette, available, "Этикетки DataMatrix", &summary);
 
         let body_h = ui.available_height();
         if two_col {
@@ -9514,7 +9485,7 @@ impl DctoolsApp {
                         &mut clear_source,
                     );
                 });
-                scroll_column(ui, "labels_right_scroll", right_w, body_h, |ui| {
+                fixed_column(ui, right_w, body_h, |ui| {
                     self.labels_right_column(ui, &palette, right_w);
                 });
             });
@@ -9570,6 +9541,13 @@ impl DctoolsApp {
             available
         };
         let before = self.quick_fields_snapshot();
+        screen_header(
+            ui,
+            &palette,
+            available,
+            "Быстрый DataMatrix",
+            "Один код на лист A4",
+        );
         let body_h = ui.available_height();
         if two_col {
             ui.horizontal_top(|ui| {
@@ -9577,7 +9555,7 @@ impl DctoolsApp {
                 scroll_column(ui, "quick_left_scroll", left_w, body_h, |ui| {
                     self.quick_left_column(ui, &palette, left_w);
                 });
-                scroll_column(ui, "quick_right_scroll", right_w, body_h, |ui| {
+                fixed_column(ui, right_w, body_h, |ui| {
                     self.quick_right_column(ui, &palette, right_w);
                 });
             });
@@ -9623,23 +9601,6 @@ impl DctoolsApp {
             |ui| {
                 ui.set_max_width(width);
                 ui.spacing_mut().item_spacing.y = 6.0;
-                ui.horizontal(|ui| {
-                    ui.label(
-                        egui::RichText::new("Быстрый DataMatrix")
-                            .size(12.5)
-                            .strong(),
-                    );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.add(
-                            egui::Label::new(
-                                egui::RichText::new("Один код на лист A4")
-                                    .size(9.5)
-                                    .color(palette.muted),
-                            )
-                            .truncate(),
-                        );
-                    });
-                });
                 let card_w = (width - 18.0).max(120.0);
                 let col_gap = 6.0;
                 let col3_w = ((card_w - 2.0 * col_gap) / 3.0).max(70.0);
@@ -9872,8 +9833,7 @@ impl DctoolsApp {
         let palette = self.skin.palette();
         let form_width = ui.available_width();
         let gap = ui.spacing().item_spacing.x;
-        ui.heading("PDF → CSV");
-        ui.add_space(6.0);
+        screen_header(ui, &palette, form_width, "PDF → CSV", "");
 
         labeled_field(ui, &palette, "PDF", form_width, |ui| {
             ui.horizontal(|ui| {
@@ -9943,8 +9903,7 @@ impl DctoolsApp {
     fn merge_ui(&mut self, ui: &mut egui::Ui) {
         let palette = self.skin.palette();
         let form_width = ui.available_width();
-        ui.heading("Объединение PDF");
-        ui.add_space(6.0);
+        screen_header(ui, &palette, form_width, "Объединение PDF", "");
 
         ui.horizontal(|ui| {
             if compact_action_button(ui, &palette, "Добавить PDF…", 150.0, true, Some("files"))
@@ -10106,6 +10065,13 @@ impl DctoolsApp {
         } else {
             available
         };
+        screen_header(
+            ui,
+            &palette,
+            available,
+            "Сканер",
+            "Проверка COM-порта и потока DataMatrix в реальном времени",
+        );
         let body_h = ui.available_height();
         if two_col {
             ui.horizontal_top(|ui| {
@@ -10113,7 +10079,7 @@ impl DctoolsApp {
                 scroll_column(ui, "scanner_left_scroll", left_w, body_h, |ui| {
                     self.scanner_left_column(ui, &palette, left_w);
                 });
-                scroll_column(ui, "scanner_right_scroll", right_w, body_h, |ui| {
+                fixed_column(ui, right_w, body_h, |ui| {
                     self.scanner_right_column(ui, &palette, right_w);
                 });
             });
@@ -10135,21 +10101,6 @@ impl DctoolsApp {
             |ui| {
                 ui.set_max_width(width);
                 ui.spacing_mut().item_spacing.y = 4.0;
-                ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new("Сканер").size(12.5).strong());
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.add(
-                            egui::Label::new(
-                                egui::RichText::new(
-                                    "Проверка COM-порта и потока DataMatrix в реальном времени",
-                                )
-                                .size(9.5)
-                                .color(palette.muted),
-                            )
-                            .truncate(),
-                        );
-                    });
-                });
 
                 let inner_gap = 6.0;
                 let connected = self.scanner.connected();
@@ -10609,8 +10560,7 @@ impl DctoolsApp {
 
     fn journal_ui(&mut self, ui: &mut egui::Ui) {
         let palette = self.skin.palette();
-        ui.heading("Журнал");
-        ui.add_space(6.0);
+        screen_header(ui, &palette, ui.available_width(), "Журнал", "");
         let log_path = log_file_path();
         ui.horizontal_wrapped(|ui| {
             if style_button_with_icon(
@@ -10677,13 +10627,13 @@ impl DctoolsApp {
     fn converter_ui(&mut self, ui: &mut egui::Ui) {
         let palette = self.skin.palette();
         let form_width = ui.available_width();
-        ui.heading("Конвертер");
-        ui.add_space(6.0);
-        ui.label(subtitle_text(
-            "30 конверсий как в Python-версии: PDF, Word, Excel, HTML, Markdown, CSV, PNG и JPG.",
+        screen_header(
+            ui,
             &palette,
-        ));
-        ui.add_space(6.0);
+            form_width,
+            "Конвертер",
+            "30 конверсий как в Python-версии: PDF, Word, Excel, HTML, Markdown, CSV, PNG и JPG.",
+        );
 
         labeled_field(ui, &palette, "Конверсия", form_width, |ui| {
             egui::ComboBox::from_id_salt("conv_pair")
@@ -11245,6 +11195,30 @@ fn size_badge(ui: &mut egui::Ui, palette: &theme::Palette, size: &str, warn: boo
         });
 }
 
+/// Единая шапка экрана на всю ширину: название слева, подпись справа.
+fn screen_header(ui: &mut egui::Ui, palette: &theme::Palette, width: f32, title: &str, hint: &str) {
+    ui.scope_builder(
+        egui::UiBuilder::new().layout(egui::Layout::top_down(egui::Align::Min)),
+        |ui| {
+            ui.set_max_width(width);
+            ui.spacing_mut().item_spacing.y = 3.0;
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(title).size(12.5).strong());
+                if !hint.is_empty() {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(hint).size(9.5).color(palette.muted),
+                            )
+                            .truncate(),
+                        );
+                    });
+                }
+            });
+        },
+    );
+}
+
 /// Прокручиваемая колонка с собственным вертикальным скроллом: прокручивается
 /// только сама и только когда её содержимое не помещается по высоте.
 fn scroll_column<R>(
@@ -11263,6 +11237,27 @@ fn scroll_column<R>(
             .auto_shrink([false, false])
             .show(ui, add_contents)
             .inner
+    })
+    .inner
+}
+
+/// Закреплённая колонка без прокрутки: стоит на месте, полоса прокрутки не
+/// появляется; содержимое, не поместившееся по высоте, обрезается.
+fn fixed_column<R>(
+    ui: &mut egui::Ui,
+    width: f32,
+    height: f32,
+    add_contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    ui.vertical(|ui| {
+        ui.set_width(width);
+        ui.set_max_height(height);
+        let clip = ui.clip_rect().intersect(egui::Rect::from_min_size(
+            ui.max_rect().min,
+            egui::vec2(width, height),
+        ));
+        ui.set_clip_rect(clip);
+        add_contents(ui)
     })
     .inner
 }
@@ -14922,7 +14917,7 @@ mod tests {
     }
 
     #[test]
-    fn scroll_column_scrolls_only_itself() {
+    fn left_column_scrolls_while_fixed_right_column_stays() {
         let ctx = egui::Context::default();
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 400.0));
         let mut left_marker = egui::Rect::NOTHING;
@@ -14938,8 +14933,8 @@ mod tests {
                                 let (_, rect) = ui.allocate_space(egui::vec2(200.0, 900.0));
                                 *left_marker = rect;
                             });
-                            scroll_column(ui, "test_right_scroll", 200.0, h, |ui| {
-                                let (_, rect) = ui.allocate_space(egui::vec2(200.0, 80.0));
+                            fixed_column(ui, 200.0, h, |ui| {
+                                let (_, rect) = ui.allocate_space(egui::vec2(200.0, 900.0));
                                 *right_marker = rect;
                             });
                         });
@@ -14958,7 +14953,60 @@ mod tests {
         let left_top_before = left_marker.top();
         let right_top_before = right_marker.top();
 
+        // Сначала колесо над правой колонкой: она закреплена и не должна
+        // прокручиваться сама и двигать левую.
+        let right_pointer = egui::pos2(300.0, 200.0);
+        draw(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                events: vec![egui::Event::PointerMoved(right_pointer)],
+                ..Default::default()
+            },
+            &mut left_marker,
+            &mut right_marker,
+        );
+        for _ in 0..4 {
+            draw(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    events: vec![
+                        egui::Event::PointerMoved(right_pointer),
+                        egui::Event::MouseWheel {
+                            unit: egui::MouseWheelUnit::Point,
+                            delta: egui::vec2(0.0, -120.0),
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ],
+                    ..Default::default()
+                },
+                &mut left_marker,
+                &mut right_marker,
+            );
+        }
+        assert!(
+            (left_marker.top() - left_top_before).abs() < 0.1,
+            "колесо над правой колонкой не должно двигать левую: было {:?}, стало {:?}",
+            left_top_before,
+            left_marker.top()
+        );
+        assert!(
+            (right_marker.top() - right_top_before).abs() < 0.1,
+            "правая колонка закреплена и не прокручивается: было {:?}, стало {:?}",
+            right_top_before,
+            right_marker.top()
+        );
+
+        // Теперь колесо над левой: она прокручивается, правая стоит на месте.
         let pointer = egui::pos2(100.0, 200.0);
+        draw(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                events: vec![egui::Event::PointerMoved(pointer)],
+                ..Default::default()
+            },
+            &mut left_marker,
+            &mut right_marker,
+        );
         for _ in 0..4 {
             draw(
                 egui::RawInput {
@@ -14977,7 +15025,6 @@ mod tests {
                 &mut right_marker,
             );
         }
-
         assert!(
             left_marker.top() < left_top_before - 1.0,
             "левая колонка должна прокрутиться: было {:?}, стало {:?}",
