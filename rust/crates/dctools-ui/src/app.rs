@@ -7236,7 +7236,6 @@ impl DctoolsApp {
                     .id_salt("settings_scroll")
                     .max_height(scroll_h)
                     .auto_shrink([false, false])
-                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 10.0;
                         let p = &palette;
