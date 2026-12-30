@@ -7074,37 +7074,30 @@ impl DctoolsApp {
                         .inner_margin(egui::Margin::same(8))
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
-                            ui.allocate_ui_with_layout(
-                                egui::vec2(
-                                    metrics::PREVIEW_VIEWPORT_WIDTH,
-                                    metrics::PREVIEW_VIEWPORT_HEIGHT,
-                                ),
-                                egui::Layout::centered_and_justified(egui::Direction::TopDown),
-                                |ui| {
-                                    let preview_w = preview_fit_width(w_mm, h_mm);
-                                    let key = self.single_preview_key();
-                                    let texture =
-                                        self.preview_pdf_texture(ui.ctx(), "single", key, |app| {
-                                            app.single_preview_pdf()
-                                        });
-                                    if let Some(texture) = texture {
-                                        pdf_preview_image(ui, palette, &texture, preview_w);
-                                    } else {
-                                        let preview_data = self.single.preview();
-                                        let code = preview_data.code.clone();
-                                        let dm = code.as_deref().and_then(|code| {
-                                            self.preview_dm(ui.ctx(), code, &size)
-                                        });
-                                        label_preview(
-                                            ui,
-                                            palette,
-                                            &preview_data,
-                                            preview_w,
-                                            dm.as_ref(),
-                                        );
-                                    }
-                                },
-                            );
+                            preview_viewport(ui, |ui| {
+                                let preview_w = preview_fit_width(w_mm, h_mm);
+                                let key = self.single_preview_key();
+                                let texture =
+                                    self.preview_pdf_texture(ui.ctx(), "single", key, |app| {
+                                        app.single_preview_pdf()
+                                    });
+                                if let Some(texture) = texture {
+                                    pdf_preview_image(ui, palette, &texture, preview_w);
+                                } else {
+                                    let preview_data = self.single.preview();
+                                    let code = preview_data.code.clone();
+                                    let dm = code
+                                        .as_deref()
+                                        .and_then(|code| self.preview_dm(ui.ctx(), code, &size));
+                                    label_preview(
+                                        ui,
+                                        palette,
+                                        &preview_data,
+                                        preview_w,
+                                        dm.as_ref(),
+                                    );
+                                }
+                            });
                         });
                     ui.add_space(2.0);
                     let orientation = if self.prefs.pdf_orientation.is_empty() {
@@ -9305,51 +9298,40 @@ impl DctoolsApp {
                             .inner_margin(egui::Margin::same(8))
                             .show(ui, |ui| {
                                 ui.set_width(ui.available_width());
-                                ui.allocate_ui_with_layout(
-                                    egui::vec2(
-                                        metrics::PREVIEW_VIEWPORT_WIDTH,
-                                        metrics::PREVIEW_VIEWPORT_HEIGHT,
-                                    ),
-                                    egui::Layout::centered_and_justified(egui::Direction::TopDown),
-                                    |ui| {
-                                        let size = self.labels.size.clone();
-                                        let (w_mm, h_mm) = parse_label_size(&size);
-                                        let preview_w = preview_fit_width(w_mm, h_mm);
-                                        let key = self.labels_preview_key();
-                                        let texture = self.labels_preview_texture(
-                                            ui.ctx(),
-                                            &size,
-                                            key.clone(),
+                                preview_viewport(ui, |ui| {
+                                    let size = self.labels.size.clone();
+                                    let (w_mm, h_mm) = parse_label_size(&size);
+                                    let preview_w = preview_fit_width(w_mm, h_mm);
+                                    let key = self.labels_preview_key();
+                                    let texture =
+                                        self.labels_preview_texture(ui.ctx(), &size, key.clone());
+                                    real_jasper_preview = self.labels.use_jasper
+                                        && self.jasper_engine.is_some()
+                                        && self.preview_pdf_cache.get("labels").is_some_and(
+                                            |(cached_key, texture)| {
+                                                *cached_key == key && texture.is_some()
+                                            },
                                         );
-                                        real_jasper_preview = self.labels.use_jasper
-                                            && self.jasper_engine.is_some()
-                                            && self
-                                                .preview_pdf_cache
-                                                .get("labels")
-                                                .is_some_and(|(cached_key, texture)| {
-                                                    *cached_key == key && texture.is_some()
-                                                });
-                                        if let Some(texture) = texture {
-                                            pdf_preview_image(ui, palette, &texture, preview_w);
-                                        } else {
-                                            let mut preview_data = self.labels.preview();
-                                            let preview_code = self.labels_preview_code();
-                                            if preview_code.is_some() {
-                                                preview_data.code = preview_code.clone();
-                                            }
-                                            let dm = preview_code.as_deref().and_then(|code| {
-                                                self.preview_dm(ui.ctx(), code, &size)
-                                            });
-                                            label_preview(
-                                                ui,
-                                                palette,
-                                                &preview_data,
-                                                preview_w,
-                                                dm.as_ref(),
-                                            );
+                                    if let Some(texture) = texture {
+                                        pdf_preview_image(ui, palette, &texture, preview_w);
+                                    } else {
+                                        let mut preview_data = self.labels.preview();
+                                        let preview_code = self.labels_preview_code();
+                                        if preview_code.is_some() {
+                                            preview_data.code = preview_code.clone();
                                         }
-                                    },
-                                );
+                                        let dm = preview_code.as_deref().and_then(|code| {
+                                            self.preview_dm(ui.ctx(), code, &size)
+                                        });
+                                        label_preview(
+                                            ui,
+                                            palette,
+                                            &preview_data,
+                                            preview_w,
+                                            dm.as_ref(),
+                                        );
+                                    }
+                                });
                             });
                         ui.add_space(2.0);
                         let orientation = if self.prefs.pdf_orientation.is_empty() {
@@ -9720,37 +9702,30 @@ impl DctoolsApp {
                         .inner_margin(egui::Margin::same(8))
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
-                            ui.allocate_ui_with_layout(
-                                egui::vec2(
-                                    metrics::PREVIEW_VIEWPORT_WIDTH,
-                                    metrics::PREVIEW_VIEWPORT_HEIGHT,
-                                ),
-                                egui::Layout::centered_and_justified(egui::Direction::TopDown),
-                                |ui| {
-                                    let preview_w = preview_fit_width(210.0, 297.0);
-                                    let key = self.quick_preview_key();
-                                    let texture =
-                                        self.preview_pdf_texture(ui.ctx(), "quick", key, |app| {
-                                            app.quick_preview_pdf()
-                                        });
-                                    if let Some(texture) = texture {
-                                        pdf_preview_image(ui, palette, &texture, preview_w);
-                                    } else {
-                                        let preview_data = self.quick.preview();
-                                        let code = preview_data.code.clone();
-                                        let dm = code.as_deref().and_then(|code| {
-                                            self.preview_dm(ui.ctx(), code, "210 × 297")
-                                        });
-                                        quick_page_preview(
-                                            ui,
-                                            palette,
-                                            &preview_data,
-                                            preview_w,
-                                            dm.as_ref(),
-                                        );
-                                    }
-                                },
-                            );
+                            preview_viewport(ui, |ui| {
+                                let preview_w = preview_fit_width(210.0, 297.0);
+                                let key = self.quick_preview_key();
+                                let texture =
+                                    self.preview_pdf_texture(ui.ctx(), "quick", key, |app| {
+                                        app.quick_preview_pdf()
+                                    });
+                                if let Some(texture) = texture {
+                                    pdf_preview_image(ui, palette, &texture, preview_w);
+                                } else {
+                                    let preview_data = self.quick.preview();
+                                    let code = preview_data.code.clone();
+                                    let dm = code.as_deref().and_then(|code| {
+                                        self.preview_dm(ui.ctx(), code, "210 × 297")
+                                    });
+                                    quick_page_preview(
+                                        ui,
+                                        palette,
+                                        &preview_data,
+                                        preview_w,
+                                        dm.as_ref(),
+                                    );
+                                }
+                            });
                         });
                     ui.add_space(2.0);
                     preview_footer(
@@ -11185,6 +11160,26 @@ fn size_badge(ui: &mut egui::Ui, palette: &theme::Palette, size: &str, warn: boo
                 palette.muted
             }));
         });
+}
+
+/// Центрированная область превью: фиксированный вьюпорт ставится ровно
+/// посередине сцены (родительская раскладка — по левому краю, поэтому
+/// просто `allocate_ui_with_layout` смещал этикетку влево).
+fn preview_viewport<R>(
+    ui: &mut egui::Ui,
+    add_contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::InnerResponse<R> {
+    ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
+        ui.allocate_ui_with_layout(
+            egui::vec2(
+                metrics::PREVIEW_VIEWPORT_WIDTH,
+                metrics::PREVIEW_VIEWPORT_HEIGHT,
+            ),
+            egui::Layout::centered_and_justified(egui::Direction::TopDown),
+            add_contents,
+        )
+    })
+    .inner
 }
 
 /// Нижняя строка под превью: слева подпись («1 этикетка / стр.»),
@@ -14784,6 +14779,41 @@ mod tests {
         ] {
             assert_eq!(flow_from_key(flow.label()), Some(flow));
         }
+    }
+
+    #[test]
+    fn preview_viewport_is_centered_in_stage() {
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 400.0));
+        let mut stage = egui::Rect::NOTHING;
+        let mut content = egui::Rect::NOTHING;
+        let _ = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    egui::Frame::new()
+                        .inner_margin(egui::Margin::same(8))
+                        .show(ui, |ui| {
+                            ui.set_width(228.0);
+                            stage = ui.max_rect();
+                            let _ = preview_viewport(ui, |ui| {
+                                content = ui.max_rect();
+                            });
+                        });
+                });
+            },
+        );
+        assert!(
+            (stage.center().x - content.center().x).abs() < 0.6,
+            "вьюпорт должен быть по центру сцены: сцена {:?}, вьюпорт {:?}",
+            stage,
+            content
+        );
+        assert!((content.width() - metrics::PREVIEW_VIEWPORT_WIDTH).abs() < 0.6);
+        assert!((content.height() - metrics::PREVIEW_VIEWPORT_HEIGHT).abs() < 0.6);
     }
 
     #[test]
