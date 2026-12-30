@@ -13543,11 +13543,14 @@ fn nav_item(
                 if let Some(image) = theme::icon(icon, color, 15.0) {
                     ui.add(image);
                 }
-                ui.label(egui::RichText::new(label).size(11.5).color(if active {
-                    palette.text
-                } else {
-                    palette.muted
-                }));
+                ui.add(
+                    egui::Label::new(egui::RichText::new(label).size(11.5).color(if active {
+                        palette.text
+                    } else {
+                        palette.muted
+                    }))
+                    .truncate(),
+                );
             },
         );
     } else {
@@ -15108,6 +15111,47 @@ mod tests {
         assert!(
             clicked,
             "клик по центру пункта меню не переключает страницу"
+        );
+    }
+
+    #[test]
+    fn long_nav_label_does_not_widen_sidebar() {
+        let ctx = egui::Context::default();
+        theme::apply(&ctx, theme::Skin::Sapphire);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 560.0));
+        let palette = theme::Skin::Sapphire.palette();
+        let mut sidebar_right = 0.0;
+        let _ = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ctx| {
+                let panel = egui::SidePanel::left("nav")
+                    .resizable(false)
+                    .exact_width(204.0)
+                    .frame(
+                        egui::Frame::new()
+                            .fill(palette.panel)
+                            .inner_margin(egui::Margin::symmetric(8, 10)),
+                    )
+                    .show(ctx, |ui| {
+                        ui.spacing_mut().item_spacing.y = 3.0;
+                        let _ = nav_item(
+                            ui,
+                            &palette,
+                            "moon",
+                            "Сменить скин: Сапфир (тёмный)",
+                            false,
+                            true,
+                        );
+                    });
+                sidebar_right = panel.response.rect.max.x;
+            },
+        );
+        assert!(
+            (sidebar_right - 204.0).abs() < 0.6,
+            "длинная подпись распирает сайдбар: правый край {sidebar_right}, ожидалось 204"
         );
     }
 
