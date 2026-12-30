@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DC Tools — выравнивание превью по верхнему блоку («Этикетки DataMatrix»)</title>
+<style>
+  :root {
+    --page-bg: #e9edf4;
+    --panel: #ffffff;
+    --border: #d7dde8;
+    --text: #0f172a;
+    --secondary: #475569;
+    --muted: #64748b;
+    --accent: #7c3aed;
+    --accent-soft: rgba(124, 58, 237, 0.08);
+    --accent-border: rgba(124, 58, 237, 0.35);
+    --dark-bg: #0d1015;
+    --dark-panel: #13171f;
+    --dark-card: #181d27;
+    --dark-stage: #0e1218;
+    --dark-border: #262d3b;
+    --dark-border-strong: #344055;
+    --dark-text: #eef2f9;
+    --dark-text-sec: #a8b3c7;
+    --dark-muted: #6f7b91;
+    --dark-accent: #8b5cf6;
+    --dark-accent-soft: rgba(139, 92, 246, 0.16);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: Inter, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+    font-size: 13px; line-height: 1.45; color: var(--text);
+    background: linear-gradient(180deg, #eef1f7 0%, #dfe4ed 100%);
+    padding: 20px 24px 36px;
+  }
+  .preview-top {
+    max-width: 1500px; margin: 0 auto 16px;
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 16px 20px;
+    box-shadow: 0 8px 26px rgba(15, 23, 42, 0.08);
+  }
+  .preview-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; }
+  .preview-title { font-size: 16px; font-weight: 700; letter-spacing: -0.01em; }
+  .preview-sub { color: var(--muted); font-size: 12px; margin-top: 4px; max-width: 900px; }
+  .preview-badge {
+    background: var(--accent-soft); border: 1px solid var(--accent-border); color: var(--accent);
+    border-radius: 999px; padding: 5px 11px; font-size: 11px; font-weight: 600; white-space: nowrap;
+  }
+  .preview-note { color: var(--muted); font-size: 11.5px; margin-top: 10px; display: flex; flex-wrap: wrap; gap: 14px; }
+  .preview-note b { color: var(--secondary); font-weight: 600; }
+
+  .grid {
+    max-width: 1500px; margin: 0 auto;
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(560px, 1fr)); gap: 16px;
+    align-items: start;
+  }
+  .option {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+    padding: 12px 12px 14px; box-shadow: 0 4px 16px rgba(15, 23, 42, 0.05);
+  }
+  .option-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; min-height: 24px; }
+  .option-num {
+    width: 22px; height: 22px; border-radius: 6px; flex: 0 0 22px;
+    background: var(--accent-soft); border: 1px solid var(--accent-border); color: var(--accent);
+    display: grid; place-items: center; font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums;
+  }
+  .baseline .option-num { background: #fef2f2; border-color: #fecaca; color: #b91c1c; }
+  .option-title { font-size: 12.5px; font-weight: 650; }
+  .option-tag {
+    margin-left: auto; font-size: 10px; font-weight: 600; border-radius: 999px; padding: 3px 8px;
+    border: 1px solid var(--border); color: var(--muted); background: #f8fafc; white-space: nowrap;
+  }
+  .option-tag.problem { border-color: #fecaca; background: #fef2f2; color: #b91c1c; }
+  .option-tag.recommended { border-color: var(--accent-border); background: var(--accent-soft); color: var(--accent); }
+  .option-desc { font-size: 11.5px; color: var(--secondary); margin-top: 10px; line-height: 1.5; }
+  .option-desc b { color: var(--text); font-weight: 600; }
+
+  /* ===== Мок экрана приложения (тёмная тема «Сапфир») ===== */
+  .screen {
+    background: var(--dark-bg); border: 1px solid var(--dark-border); border-radius: 10px;
+    padding: 10px; color: var(--dark-text); overflow: hidden;
+  }
+  .screen-inner { display: grid; grid-template-columns: minmax(0, 1fr) 236px; gap: 8px; align-items: start; }
+  .left-col, .right-col { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+
+  /* Заголовок экрана — сейчас занимает только левую колонку */
+  .screen-title {
+    display: flex; align-items: center; gap: 8px;
+    background: rgba(139, 92, 246, 0.10);
+    border: 1px dashed rgba(139, 92, 246, 0.55);
+    border-radius: 5px; padding: 2px 4px;
+    font-size: 12.5px; font-weight: 650; color: var(--dark-text);
+    min-height: 24px; white-space: nowrap;
+  }
+  .screen-title .title-text { flex: 0 0 auto; }
+  .screen-title .title-summary {
+    flex: 0 0 auto; font-size: 9.5px; font-weight: 400; color: var(--dark-muted);
+  }
+  .screen-title .title-line {
+    flex: 1 1 auto; height: 1px; margin: 0 4px;
+    background: repeating-linear-gradient(90deg, rgba(139, 92, 246, 0.0) 0 4px, rgba(139, 92, 246, 0.0) 4px 8px);
+  }
+  .title-hint {
+    font-size: 9.5px; color: #a78bfa; letter-spacing: 0.01em;
+    white-space: nowrap;
+  }
+
+  /* Строка заголовка, продлённая до правого края (после изменения) */
+  .screen-title-full {
+    grid-column: 1 / -1;
+    display: flex; align-items: center; gap: 8px;
+    background: rgba(139, 92, 246, 0.10);
+    border: 1px dashed rgba(139, 92, 246, 0.55);
+    border-radius: 5px; padding: 2px 4px; min-height: 24px;
+  }
+  .screen-title-full .title-text { font-size: 12.5px; font-weight: 650; color: var(--dark-text); white-space: nowrap; }
+  .screen-title-full .title-summary { font-size: 9.5px; color: var(--dark-muted); white-space: nowrap; }
+  .screen-title-full .title-fill {
+    flex: 1 1 auto; height: 2px; border-radius: 2px;
+    background: linear-gradient(90deg, rgba(139, 92, 246, 0.45), rgba(139, 92, 246, 0.12));
+  }
+
+  /* Карточка */
+  .card {
+    background: var(--dark-card); border: 1px solid var(--dark-border); border-radius: 7px;
+    padding: 6px 9px; min-width: 0;
+  }
+  .card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 16px; margin-bottom: 4px; }
+  .card-title {
+    font-size: 10px; font-weight: 700; letter-spacing: 0.07em; text-transform: uppercase;
+    color: #9aa6b8; white-space: nowrap;
+  }
+  .card-hint { font-size: 9.5px; color: var(--dark-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .card-body { min-height: 34px; }
+
+  /* Детали левых карточек */
+  .field-label { font-size: 9.5px; color: var(--dark-text-sec); margin-bottom: 3px; }
+  .field {
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    background: #10141c; border: 1px solid var(--dark-border-strong); border-radius: 5px;
+    padding: 4px 7px; font-size: 10.5px; color: var(--dark-text); min-height: 26px;
+  }
+  .field .caret { color: var(--dark-muted); font-size: 8px; }
+  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .btn-row { display: flex; gap: 4px; }
+  .btn {
+    background: #222a36; border: 1px solid var(--dark-border-strong); border-radius: 5px;
+    padding: 4px 8px; font-size: 10px; color: var(--dark-text-sec); white-space: nowrap;
+  }
+  .btn.accent { background: var(--dark-accent); border-color: var(--dark-accent); color: #fff; font-weight: 600; }
+  .btn.full { flex: 1 1 auto; text-align: center; }
+  .muted-line { font-size: 9.5px; color: var(--dark-muted); }
+  .placeholder-cards { display: flex; flex-direction: column; gap: 6px; }
+  .ph { height: 34px; border-radius: 5px; background: #131822; border: 1px dashed #2a3340; }
+
+  /* Карточка «Предпросмотр» */
+  .stage {
+    height: 150px; border-radius: 5px; border: 1px solid var(--dark-border);
+    background: var(--dark-stage);
+    display: flex; align-items: center; justify-content: center; overflow: hidden;
+  }
+  .label {
+    background: #26303d; border: 1px solid #334050; border-radius: 6px;
+    display: grid; place-items: center; flex: 0 0 auto;
+  }
+  .label.size-25 { width: 112px; height: 112px; }
+  .dm { display: block; }
+  .pc-foot {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    margin-top: 6px; font-size: 10px; color: var(--dark-text-sec); white-space: nowrap;
+  }
+  .badge {
+    display: inline-flex; align-items: center;
+    background: #2a3340; border: 1px solid #3d4959; color: #dbe3ee;
+    border-radius: 5px; padding: 3px 7px; font-size: 10px; font-weight: 500; line-height: 1.2;
+  }
+  .pc-note {
+    margin-top: 6px; display: flex; gap: 6px; font-size: 9px; color: var(--dark-muted);
+    background: #131820; border: 1px solid #232c38; border-radius: 5px; padding: 5px 7px;
+  }
+  .info-dot {
+    flex: 0 0 12px; width: 12px; height: 12px; border-radius: 50%;
+    border: 1px solid #586579; color: #9aa7ba; display: grid; place-items: center;
+    font-size: 7px; font-weight: 700; line-height: 1;
+  }
+
+  /* Мелкая вспомогательная подпись для наглядности */
+  .measure-note { font-size: 10px; color: var(--muted); margin-top: 6px; }
+
+  @media (max-width: 640px) {
+    body { padding: 14px 12px 24px; }
+    .grid { grid-template-columns: 1fr; }
+    .screen-inner { grid-template-columns: 1fr; }
+    .screen-title-full { grid-column: auto; }
+  }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+
+<section class="preview-top">
+  <div class="preview-head">
+    <div>
+      <h1 class="preview-title">Превью: продлить шапку «Этикетки DataMatrix» до конца — превью встаёт вровень с верхним блоком</h1>
+      <div class="preview-sub">
+        Сейчас строка «Этикетки DataMatrix» живёт только в левой колонке и обрывается на её границе.
+        Карточка «Предпросмотр» начинается ниже, поэтому верх превью ниже верха верхнего блока.
+        Ниже — было / станет. Код пока не меняли.
+      </div>
+    </div>
+    <div class="preview-badge">Тёмная тема «Сапфир» · окно 1100 px · окно 100 %</div>
+  </div>
+  <div class="preview-note">
+    <span><b>Было</b> — заголовок только в левой колонке, превью начинается ниже верхнего блока</span>
+    <span><b>Станет</b> — заголовок на всю ширину, обе карточки стартуют на одной линии</span>
+  </div>
+</section>
+
+<main class="grid">
+
+  <article class="option baseline" aria-label="Было: заголовок только в левой колонке">
+    <div class="option-head">
+      <span class="option-num">0</span>
+      <span class="option-title">Было — заголовок обрезан по левой колонке</span>
+      <span class="option-tag problem">было</span>
+    </div>
+    <div class="screen">
+      <div class="screen-inner">
+        <div class="left-col">
+          <div class="screen-title">
+            <span class="title-text">Этикетки DataMatrix</span>
+            <span class="title-summary">файл не выбран</span>
+          </div>
+          <div class="card">
+            <div class="card-head">
+              <span class="card-title">Источник</span>
+              <span class="card-hint">CSV · PDF · изображения</span>
+            </div>
+            <div class="card-body">
+              <div class="field"><span>файл не выбран — выберите CSV, PDF или изображения</span><span class="caret">▾</span></div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-head">
+              <span class="card-title">Параметры и данные</span>
+              <span class="card-hint">Квадрат → DM по центру</span>
+            </div>
+            <div class="card-body">
+              <div class="row2">
+                <div>
+                  <div class="field-label">Размер, мм</div>
+                  <div class="field"><span>25 × 25</span><span class="caret">▾</span></div>
+                </div>
+                <div>
+                  <div class="field-label">Дата производства</div>
+                  <div class="field"><span>ММ.ГГГГ</span><span class="caret">▾</span></div>
+                </div>
+              </div>
+              <div class="btn-row" style="margin-top:6px">
+                <span class="btn">Жирный</span>
+                <span class="btn">авто</span>
+                <span class="btn">Печатать код</span>
+              </div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-head">
+              <span class="card-title">Оформление и экспорт</span>
+              <span class="card-hint">Единые параметры</span>
+            </div>
+            <div class="card-body">
+              <div class="placeholder-cards"><div class="ph"></div><div class="ph"></div></div>
+            </div>
+          </div>
+        </div>
+        <div class="right-col">
+          <div class="card">
+            <div class="card-head">
+              <span class="card-title">Предпросмотр</span>
+              <span class="card-hint">Jasper · label-25x25.jrxml</span>
+            </div>
+            <div class="stage">
+              <div class="label size-25"><svg class="dm" width="78" height="78" viewBox="0 0 14 14" aria-hidden="true"></svg></div>
+            </div>
+            <div class="pc-foot">
+              <span>1 этикетка / стр.</span>
+              <span>Книжная <span class="badge">25 × 25 мм</span></span>
+            </div>
+            <div class="pc-note"><span class="info-dot">i</span><span>Схематичный предпросмотр. Итоговый PDF рендерится через Jasper по шаблону.</span></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><span class="card-title">Действия</span></div>
+            <div class="card-body">
+              <div class="btn accent full">Сгенерировать PDF</div>
+              <div class="btn-row" style="margin-top:6px">
+                <span class="btn full">Проверить</span>
+                <span class="btn full">Очистить</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="option-desc">
+      Строка «Этикетки DataMatrix» заканчивается на правой границе левой колонки.
+      <b>«Предпросмотр» стартует ниже</b>, чем верхняя карточка «Источник»: верх превью не совпадает с верхним блоком.
+      (Пунктирная фиолетовая рамка — только разметка на этом превью, в приложении её нет.)
+    </p>
+  </article>
+
+  <article class="option" aria-label="Станет: заголовок на всю ширину, карточки вровень">
+    <div class="option-head">
+      <span class="option-num">1</span>
+      <span class="option-title">Станет — заголовок на всю ширину</span>
+      <span class="option-tag recommended">предлагаю</span>
+    </div>
+    <div class="screen">
+      <div class="screen-inner">
+        <div class="screen-title-full">
+          <span class="title-text">Этикетки DataMatrix</span>
+          <span class="title-summary">файл не выбран</span>
+          <span class="title-fill"></span>
+        </div>
+        <div class="left-col">
+          <div class="card">
+            <div class="card-head">
+              <span class="card-title">Источник</span>
+              <span class="card-hint">CSV · PDF · изображения</span>
+            </div>
+            <div class="card-body">
+              <div class="field"><span>файл не выбран — выберите CSV, PDF или изображения</span><span class="caret">▾</span></div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-head">
+              <span class="card-title">Параметры и данные</span>
+              <span class="card-hint">Квадрат → DM по центру</span>
+            </div>
+            <div class="card-body">
+              <div class="row2">
+                <div>
+                  <div class="field-label">Размер, мм</div>
+                  <div class="field"><span>25 × 25</span><span class="caret">▾</span></div>
+                </div>
+                <div>
+                  <div class="field-label">Дата производства</div>
+                  <div class="field"><span>ММ.ГГГГ</span><span class="caret">▾</span></div>
+                </div>
+              </div>
+              <div class="btn-row" style="margin-top:6px">
+                <span class="btn">Жирный</span>
+                <span class="btn">авто</span>
+                <span class="btn">Печатать код</span>
+              </div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-head">
+              <span class="card-title">Оформление и экспорт</span>
+              <span class="card-hint">Единые параметры</span>
+            </div>
+            <div class="card-body">
+              <div class="placeholder-cards"><div class="ph"></div><div class="ph"></div></div>
+            </div>
+          </div>
+        </div>
+        <div class="right-col">
+          <div class="card">
+            <div class="card-head">
+              <span class="card-title">Предпросмотр</span>
+              <span class="card-hint">Jasper · label-25x25.jrxml</span>
+            </div>
+            <div class="stage">
+              <div class="label size-25"><svg class="dm" width="78" height="78" viewBox="0 0 14 14" aria-hidden="true"></svg></div>
+            </div>
+            <div class="pc-foot">
+              <span>1 этикетка / стр.</span>
+              <span>Книжная <span class="badge">25 × 25 мм</span></span>
+            </div>
+            <div class="pc-note"><span class="info-dot">i</span><span>Схематичный предпросмотр. Итоговый PDF рендерится через Jasper по шаблону.</span></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><span class="card-title">Действия</span></div>
+            <div class="card-body">
+              <div class="btn accent full">Сгенерировать PDF</div>
+              <div class="btn-row" style="margin-top:6px">
+                <span class="btn full">Проверить</span>
+                <span class="btn full">Очистить</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="option-desc">
+      Строка «Этикетки DataMatrix» <b>протянута на всю ширину</b> (под ней-то и стоят обе колонки).
+      Левый блок и карточка «Предпросмотр» теперь начинаются <b>на одной линии</b> — превью вровень с верхним блоком.
+      Заголовки и правые подписи («Jasper · label-25x25.jrxml» и т. п.) остаются без изменений.
+    </p>
+  </article>
+
+</main>
+
+<p class="preview-foot" style="max-width:1500px;margin:10px auto 0;color:var(--muted);font-size:11px;line-height:1.55;">
+  Превью статичное, только разметка верхней части экрана «Этикетки DataMatrix».
+  Скажи «ок» — сделаю то же в приложении (Rust, egui): шапка-заголовок над обеими колонками, без изменения логики и настроек.
+  Затрагивает только эту вкладку.
+</p>
+
+<script>
+  // Псевдо-DataMatrix: детерминированный узор, имитация вида этикетки на превью.
+  function drawPseudoDm(svg, seed) {
+    const NS = "http://www.w3.org/2000/svg";
+    let s = seed;
+    function rnd() {
+      s = (s * 1664525 + 1013904223) % 4294967296;
+      return s / 4294967296;
+    }
+    for (let y = 0; y < 14; y++) {
+      for (let x = 0; x < 14; x++) {
+        const finder = (x < 3 && y < 3) || (x > 10 && y < 3) || (x < 3 && y > 10);
+        const on = finder ? (x === 0 || y === 0 || x === 2 || y === 2 || (x === 1 && y === 1)) : rnd() > 0.5;
+        if (!on) continue;
+        const rect = document.createElementNS(NS, "rect");
+        rect.setAttribute("x", x);
+        rect.setAttribute("y", y);
+        rect.setAttribute("width", 1);
+        rect.setAttribute("height", 1);
+        rect.setAttribute("fill", "#f3f6fb");
+        svg.appendChild(rect);
+      }
+    }
+  }
+  document.querySelectorAll("svg.dm").forEach((svg, i) => drawPseudoDm(svg, 20261230 + i * 7));
+</script>
+</body>
+</html>

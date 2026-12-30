@@ -8643,21 +8643,21 @@ impl DctoolsApp {
         self.set_status("Настройки сброшены к значениям по умолчанию", false);
     }
 
-    fn labels_left_column(
-        &mut self,
-        ui: &mut egui::Ui,
-        palette: &theme::Palette,
-        width: f32,
-        pick_source: &mut u8,
-        clear_source: &mut bool,
-    ) {
-        let warning = self.labels_warning(ui.ctx());
-        let effective_count = if self.prefs.code_input_mode == "Вручную" {
+    /// Число кодов в источнике: в ручном режиме это 1, если поле заполнено,
+    /// иначе — число загруженных из файлов кодов.
+    fn labels_effective_count(&self) -> usize {
+        if self.prefs.code_input_mode == "Вручную" {
             usize::from(!self.labels.manual_code.trim().is_empty())
         } else {
             self.labels.codes.len()
-        };
-        let summary = if self.prefs.code_input_mode == "Вручную" {
+        }
+    }
+
+    /// Подпись справа в шапке «Этикетки DataMatrix»: сколько файлов и кодов
+    /// загружено (или «файл не выбран» / «ручной ввод · 1 код»).
+    fn labels_summary(&self) -> String {
+        let effective_count = self.labels_effective_count();
+        if self.prefs.code_input_mode == "Вручную" {
             if effective_count == 0 {
                 "файл не выбран".to_string()
             } else {
@@ -8672,7 +8672,19 @@ impl DctoolsApp {
                 plural_ru(files, "файл", "файла", "файлов"),
                 plural_ru(effective_count, "код", "кода", "кодов")
             )
-        };
+        }
+    }
+
+    fn labels_left_column(
+        &mut self,
+        ui: &mut egui::Ui,
+        palette: &theme::Palette,
+        width: f32,
+        pick_source: &mut u8,
+        clear_source: &mut bool,
+    ) {
+        let warning = self.labels_warning(ui.ctx());
+        let effective_count = self.labels_effective_count();
         let square = is_square_size(&self.labels.size);
         let card_hint = square.then_some("Квадрат → DM по центру");
         ui.scope_builder(
@@ -8681,23 +8693,6 @@ impl DctoolsApp {
             |ui| {
                 ui.set_max_width(width);
                 ui.spacing_mut().item_spacing.y = 3.0;
-                ui.horizontal(|ui| {
-                    ui.label(
-                        egui::RichText::new("Этикетки DataMatrix")
-                            .size(12.5)
-                            .strong(),
-                    );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.add(
-                            egui::Label::new(
-                                egui::RichText::new(&summary)
-                                    .size(9.5)
-                                    .color(palette.muted),
-                            )
-                            .truncate(),
-                        );
-                    });
-                });
                 if let Some((message, opacity)) = warning {
                     label_warning_banner(ui, palette, &message, opacity);
                 }
@@ -9458,6 +9453,32 @@ impl DctoolsApp {
             self.labels.expiry.clone(),
             self.labels.prod_format,
             self.labels.exp_format,
+        );
+
+        // Шапка экрана — на всю ширину, над обеими колонками: так карточка
+        // «Предпросмотр» начинается вровень с верхним блоком слева.
+        let summary = self.labels_summary();
+        ui.scope_builder(
+            egui::UiBuilder::new().layout(egui::Layout::top_down(egui::Align::Min)),
+            |ui| {
+                ui.set_max_width(available);
+                ui.spacing_mut().item_spacing.y = 3.0;
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new("Этикетки DataMatrix")
+                            .size(12.5)
+                            .strong(),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(&summary).size(9.5).color(palette.muted),
+                            )
+                            .truncate(),
+                        );
+                    });
+                });
+            },
         );
 
         if two_col {
