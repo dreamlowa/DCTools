@@ -32,6 +32,10 @@ use crate::modal_ui::{
     warning_strip,
 };
 use crate::paths::{downloads_dir, pdfium_library, unique_path, zint_exe};
+use crate::print_confirm::{
+    PrintConfirmAction, PrintConfirmData, PrintConfirmState, PrintMethod, PrintWarning, StatusPill,
+    missing_batch_warning,
+};
 use crate::printing;
 use crate::progress::{
     ButtonKind, OperationControl, ProgressModal, ProgressUnit, error_box, field_label_text,
@@ -747,6 +751,10 @@ pub struct DctoolsApp {
     last_print_path: Option<PathBuf>,
     /// Подтверждение сброса настроек экрана «Печать».
     show_print_reset_confirm: bool,
+    /// Окно «Подтверждение печати» перед отправкой задания на принтер.
+    print_confirm: Option<PrintConfirmState>,
+    /// Открыть папку после завершения текущего задания печати.
+    print_open_folder_once: bool,
     /// Кэш списка принтеров для настроек (обновляется при открытии настроек).
     printers: Vec<String>,
     printers_loaded: bool,
@@ -826,6 +834,8 @@ impl DctoolsApp {
             print_job: None,
             last_print_path: None,
             show_print_reset_confirm: false,
+            print_confirm: None,
+            print_open_folder_once: false,
             printers: Vec::new(),
             printers_loaded: false,
             last_tab: Tab::Labels,
@@ -2479,7 +2489,8 @@ impl DctoolsApp {
         }
     }
 
-    fn print_last_pdf(&mut self) {
+    /// Открывает окно «Подтверждение печати» для активной вкладки.
+    fn open_print_confirm(&mut self) {
         let last = match self.tab {
             Tab::Single => self.single.last_pdf.clone(),
             Tab::Quick => self.quick.last_pdf.clone(),
@@ -2497,10 +2508,256 @@ impl DctoolsApp {
             self.set_status("Печать уже идёт — дождитесь завершения", true);
             return;
         }
-        let Some(printer) = self.resolve_label_printer() else {
+        self.printers = printing::available_printers();
+        self.printers_loaded = true;
+        let data = self.build_print_confirm_data(path);
+        let state = PrintConfirmState {
+            data,
+            copies: self.prefs.print_copies.clamp(1, 999),
+            quality_dpi: 300,
+            offset_x_mm: self.prefs.print_offset_x_mm,
+            offset_y_mm: self.prefs.print_offset_y_mm,
+            method: PrintMethod::from_pref(&self.prefs.print_mode),
+            open_folder_after: false,
+            thumbnail: None,
+            thumbnail_loaded: false,
+        };
+        self.print_confirm = Some(state);
+    }
+
+    /// Сводка для окна подтверждения печати по текущей вкладке.
+    fn build_print_confirm_data(&self, pdf_path: PathBuf) -> PrintConfirmData {
+        let saved = self.prefs.label_printer.trim().to_string();
+        let default = printing::default_printer();
+        let (printer_name, printer_status, printer_status_kind) =
+            match printing::preferred_printer(&saved, &self.printers, default.as_deref()) {
+                Some(name) => {
+                    let status = if !saved.is_empty() && name.to_lowercase() == saved.to_lowercase()
+                    {
+                        "Онлайн"
+                    } else {
+                        "Онлайн · по умолчанию"
+                    };
+                    (name, status.to_string(), StatusPill::Ok)
+                }
+                None if !saved.is_empty() => {
+                    (saved.clone(), "Не найден".to_string(), StatusPill::Warn)
+                }
+                None => (
+                    "Не выбран".to_string(),
+                    "Не выбран".to_string(),
+                    StatusPill::Idle,
+                ),
+            };
+
+        let pdf_name = pdf_path
+            .file_name()
+            .map(|name| name.to_string_lossy().to_string())
+            .unwrap_or_else(|| "файл.pdf".to_string());
+        let mut warnings = Vec::new();
+        let (label_count, job_name, template, size_label, size_badge) = match self.tab {
+            Tab::Single => {
+                let size_with_mm = format!("{} мм", self.single.size.trim());
+                let (width, height) = parse_label_size(&self.single.size);
+                let orientation = if width > height + 0.01 {
+                    "альбомная"
+                } else {
+                    "книжная"
+                };
+                let job_name = self
+                    .single
+                    .last_pdf
+                    .as_ref()
+                    .and_then(|path| path.file_name())
+                    .map(|name| name.to_string_lossy().to_string())
+                    .unwrap_or_else(|| pdf_name.clone());
+                if self.single.batch.trim().is_empty() {
+                    warnings.push(missing_batch_warning(1));
+                }
+                (
+                    1,
+                    job_name,
+                    "Встроенный движок".to_string(),
+                    format!("{size_with_mm} · {orientation}"),
+                    size_with_mm,
+                )
+            }
+            Tab::Quick => {
+                let count = parse_csv_codes(&self.quick.text).len().max(1);
+                let job_name = self
+                    .quick
+                    .last_pdf
+                    .as_ref()
+                    .and_then(|path| path.file_name())
+                    .map(|name| name.to_string_lossy().to_string())
+                    .unwrap_or_else(|| pdf_name.clone());
+                if self.quick.batch.trim().is_empty() {
+                    warnings.push(missing_batch_warning(count));
+                }
+                (
+                    count,
+                    job_name,
+                    "Встроенный движок".to_string(),
+                    "A4 · книжная".to_string(),
+                    "A4".to_string(),
+                )
+            }
+            _ => {
+                let count = self.active_label_codes().len().max(1);
+                let job_name = self
+                    .labels
+                    .csv
+                    .as_ref()
+                    .and_then(|path| path.file_name())
+                    .or_else(|| {
+                        self.labels
+                            .source_files
+                            .first()
+                            .and_then(|path| path.file_name())
+                    })
+                    .map(|name| name.to_string_lossy().to_string())
+                    .unwrap_or_else(|| pdf_name.clone());
+                let template = if self.labels.use_jasper && self.jasper_engine.is_some() {
+                    format!("Jasper · {}", template_file(&self.labels.size))
+                } else {
+                    "Встроенный движок".to_string()
+                };
+                let size_with_mm = format!("{} мм", self.labels.size.trim());
+                let (width, height) = parse_label_size(&self.labels.size);
+                let orientation = if width > height + 0.01 {
+                    "альбомная"
+                } else {
+                    "книжная"
+                };
+                if self.labels.show_batch && self.labels.batch.trim().is_empty() {
+                    warnings.push(missing_batch_warning(count));
+                }
+                if self.labels_size_warning_active() {
+                    warnings.push(PrintWarning {
+                        title: "Маленький размер этикетки.".to_string(),
+                        text: format!(
+                            "Для размера {} полный код может не считаться сканером — рекомендуем от 20 × 20 мм.",
+                            self.labels.size
+                        ),
+                        fill_link: false,
+                    });
+                }
+                (
+                    count,
+                    job_name,
+                    template,
+                    format!("{size_with_mm} · {orientation}"),
+                    size_with_mm,
+                )
+            }
+        };
+        PrintConfirmData {
+            pdf_path,
+            label_count,
+            printer_name,
+            printer_status,
+            printer_status_kind,
+            job_name,
+            template,
+            size_label,
+            size_badge,
+            warnings,
+        }
+    }
+
+    fn print_confirm_modal(&mut self, ctx: &egui::Context) {
+        let action = {
+            let Some(state) = self.print_confirm.as_mut() else {
+                return;
+            };
+            if !state.thumbnail_loaded {
+                state.thumbnail_loaded = true;
+                if state.data.pdf_path.is_file() {
+                    state.thumbnail = render_pdf_preview_texture(ctx, &state.data.pdf_path);
+                }
+            }
+            crate::print_confirm::show(ctx, state)
+        };
+        match action {
+            PrintConfirmAction::None => {}
+            PrintConfirmAction::Cancel => {
+                self.print_confirm = None;
+                self.set_status("Печать отменена", false);
+            }
+            PrintConfirmAction::FillBeforePrint => {
+                self.print_confirm = None;
+                self.set_status("Заполните поле «Партия» и повторите печать", false);
+            }
+            PrintConfirmAction::Trial => self.confirm_print_confirm(true),
+            PrintConfirmAction::PrintAll => self.confirm_print_confirm(false),
+        }
+    }
+
+    fn confirm_print_confirm(&mut self, trial: bool) {
+        let Some(state) = self.print_confirm.as_ref() else {
             return;
         };
-        self.start_print_job(printer, path);
+        let path = state.data.pdf_path.clone();
+        let copies = state.copies.clamp(1, 999);
+        let quality_dpi = state.quality_dpi;
+        let offset_x = state.offset_x_mm;
+        let offset_y = state.offset_y_mm;
+        let method = state.method;
+        let open_folder = state.open_folder_after;
+        if self.print_job.is_some() {
+            self.set_status("Печать уже идёт — дождитесь завершения", true);
+            return;
+        }
+        let Some(printer) = self.resolve_printer_for_method(method) else {
+            return;
+        };
+        self.prefs.print_copies = copies;
+        self.prefs.print_offset_x_mm = offset_x;
+        self.prefs.print_offset_y_mm = offset_y;
+        self.prefs.print_mode = method.pref_value().to_string();
+        let _ = self.current_settings().save(&settings_path());
+        let options = printing::PrintOptions {
+            copies: if trial { 1 } else { copies },
+            offset_x_mm: offset_x,
+            offset_y_mm: offset_y,
+            quality_dpi: Some(quality_dpi),
+            first_page_only: trial,
+        };
+        self.start_print_job_with(printer, path, options, open_folder);
+        self.print_confirm = None;
+    }
+
+    /// Принтер с учётом выбранного в модалке способа печати.
+    fn resolve_printer_for_method(&mut self, method: PrintMethod) -> Option<String> {
+        match method {
+            PrintMethod::Silent => self.resolve_label_printer(),
+            PrintMethod::SystemDialog => {
+                if printing::available_printers().is_empty() {
+                    self.set_status(
+                        "В системе не найдено ни одного принтера — подключите принтер и повторите печать",
+                        true,
+                    );
+                    return None;
+                }
+                match printing::choose_printer() {
+                    Ok(Some(name)) => {
+                        self.prefs.label_printer = name.clone();
+                        self.printers = printing::available_printers();
+                        self.printers_loaded = true;
+                        let _ = self.current_settings().save(&settings_path());
+                        Some(name)
+                    }
+                    Ok(None) => {
+                        self.set_status("Печать отменена", false);
+                        None
+                    }
+                    Err(err) => {
+                        self.set_status(format!("Не удалось выбрать принтер: {err}"), true);
+                        None
+                    }
+                }
+            }
+        }
     }
 
     /// Принтер для печати этикеток: сохранённый в настройках, иначе принтер
@@ -2545,6 +2802,16 @@ impl DctoolsApp {
     }
 
     fn start_print_job(&mut self, printer: String, path: PathBuf) {
+        self.start_print_job_with(printer, path, printing::PrintOptions::default(), false);
+    }
+
+    fn start_print_job_with(
+        &mut self,
+        printer: String,
+        path: PathBuf,
+        options: printing::PrintOptions,
+        open_folder_after: bool,
+    ) {
         let doc_name = path
             .file_stem()
             .map(|stem| stem.to_string_lossy().to_string())
@@ -2553,31 +2820,35 @@ impl DctoolsApp {
         let thread_printer = printer.clone();
         let thread_path = path.clone();
         self.last_print_path = Some(path);
+        self.print_open_folder_once = open_folder_after;
         std::thread::spawn(move || {
-            let result = printing::print_pdf(&thread_printer, &thread_path, &doc_name)
-                .map(|pages| (thread_printer, pages));
+            let result =
+                printing::print_pdf_with(&thread_printer, &thread_path, &doc_name, &options)
+                    .map(|pages| (thread_printer, pages));
             let _ = sender.send(result);
         });
         self.print_job = Some(receiver);
         self.set_status(format!("Печать на «{printer}»…"), false);
     }
 
+    fn open_last_print_folder(&mut self) {
+        let folder = self
+            .last_print_path
+            .as_ref()
+            .and_then(|path| path.parent().map(Path::to_path_buf));
+        if let Some(folder) = folder {
+            if let Err(err) = std::process::Command::new("explorer").arg(&folder).spawn() {
+                self.set_status(format!("Не удалось открыть папку: {err}"), true);
+            }
+        } else {
+            self.open_output_dir();
+        }
+    }
+
     /// Действие после успешной отправки задания на печать («После печати»).
     fn run_after_print_action(&mut self, printer: &str) {
         match self.prefs.print_after.as_str() {
-            "Открыть папку с PDF" => {
-                let folder = self
-                    .last_print_path
-                    .as_ref()
-                    .and_then(|path| path.parent().map(Path::to_path_buf));
-                if let Some(folder) = folder {
-                    if let Err(err) = std::process::Command::new("explorer").arg(&folder).spawn() {
-                        self.set_status(format!("Не удалось открыть папку: {err}"), true);
-                    }
-                } else {
-                    self.open_output_dir();
-                }
-            }
+            "Открыть папку с PDF" => self.open_last_print_folder(),
             "Открыть очередь печати Windows" => {
                 #[cfg(windows)]
                 {
@@ -2603,9 +2874,14 @@ impl DctoolsApp {
                     format!("Напечатано страниц: {pages} · принтер «{printer}»"),
                     false,
                 );
+                if self.print_open_folder_once {
+                    self.print_open_folder_once = false;
+                    self.open_last_print_folder();
+                }
                 self.run_after_print_action(&printer);
             }
             Ok(Err(err)) => {
+                self.print_open_folder_once = false;
                 self.set_status(format!("Не удалось напечатать: {err}"), true);
             }
             Err(TryRecvError::Empty) => {
@@ -2613,6 +2889,7 @@ impl DctoolsApp {
                 ctx.request_repaint_after(Duration::from_millis(100));
             }
             Err(TryRecvError::Disconnected) => {
+                self.print_open_folder_once = false;
                 self.set_status("Не удалось напечатать: задание печати прервано", true);
             }
         }
@@ -4015,6 +4292,9 @@ impl eframe::App for DctoolsApp {
         }
         if self.show_print_reset_confirm {
             self.print_reset_confirm_window(ctx, &palette);
+        }
+        if self.print_confirm.is_some() {
+            self.print_confirm_modal(ctx);
         }
 
         if self.show_about {
@@ -6236,6 +6516,7 @@ impl DctoolsApp {
             || self.show_source_files
             || self.show_recent_confirm
             || self.show_print_reset_confirm
+            || self.print_confirm.is_some()
             || self.progress.is_some()
     }
 
@@ -6874,7 +7155,7 @@ impl DctoolsApp {
                         )
                         .clicked()
                         {
-                            self.print_last_pdf();
+                            self.open_print_confirm();
                         }
                         if compact_action_button(
                             &mut cols[1],
@@ -9189,7 +9470,7 @@ impl DctoolsApp {
                         )
                         .clicked()
                         {
-                            self.print_last_pdf();
+                            self.open_print_confirm();
                         }
                         if compact_action_button(
                             &mut cols[1],
@@ -9547,7 +9828,7 @@ impl DctoolsApp {
                         )
                         .clicked()
                         {
-                            self.print_last_pdf();
+                            self.open_print_confirm();
                         }
                         if compact_action_button(
                             &mut cols[1],

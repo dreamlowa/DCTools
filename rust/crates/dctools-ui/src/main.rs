@@ -6,6 +6,7 @@ mod app;
 mod metrics;
 mod modal_ui;
 mod paths;
+mod print_confirm;
 mod printing;
 mod progress;
 mod settings;

@@ -87,10 +87,42 @@ pub fn preferred_printer(
         .cloned()
 }
 
+/// Параметры задания печати из окна подтверждения.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PrintOptions {
+    /// Число копий всего задания (1 — как раньше).
+    pub copies: u32,
+    /// Смещение печати по X, мм (положительное — вправо).
+    pub offset_x_mm: f32,
+    /// Смещение печати по Y, мм (положительное — вниз).
+    pub offset_y_mm: f32,
+    /// DPI растра страницы; `None` — прежний эвристический рендер (x2).
+    pub quality_dpi: Option<u32>,
+    /// Напечатать только первую страницу (пробная этикетка).
+    pub first_page_only: bool,
+}
+
+impl Default for PrintOptions {
+    fn default() -> Self {
+        Self {
+            copies: 1,
+            offset_x_mm: 0.0,
+            offset_y_mm: 0.0,
+            quality_dpi: None,
+            first_page_only: false,
+        }
+    }
+}
+
 /// Печатает PDF на указанный принтер: каждая страница выводится в натуральную
 /// величину (уменьшается только если не помещается в область печати) и
 /// выравнивается по центру. Возвращает число напечатанных страниц.
-pub fn print_pdf(printer: &str, pdf_path: &Path, doc_name: &str) -> Result<usize, PrintError> {
+pub fn print_pdf_with(
+    printer: &str,
+    pdf_path: &Path,
+    doc_name: &str,
+    options: &PrintOptions,
+) -> Result<usize, PrintError> {
     if !pdf_path.is_file() {
         return Err(PrintError::Pdf(format!(
             "файл не найден: {}",
@@ -104,7 +136,21 @@ pub fn print_pdf(printer: &str, pdf_path: &Path, doc_name: &str) -> Result<usize
     if pages.is_empty() {
         return Err(PrintError::Pdf("в PDF нет страниц".to_string()));
     }
-    imp::print_pages(printer, pdfium, pdf_path, &pages, doc_name)
+    imp::print_pages(printer, pdfium, pdf_path, &pages, doc_name, options)
+}
+
+/// Перевод смещения из миллиметров в пиксели устройства.
+fn offset_px(mm: f32, dpi: i32) -> i32 {
+    if !mm.is_finite() {
+        return 0;
+    }
+    (f64::from(mm) * f64::from(dpi) / 25.4).round() as i32
+}
+
+/// Ширина растра страницы для выбранного качества печати (DPI).
+fn quality_render_width(page_w_pt: f32, dpi: u32) -> i32 {
+    let width = (f64::from(page_w_pt) / 72.0 * f64::from(dpi)).round() as i32;
+    width.clamp(120, 2400)
 }
 
 /// Размеры прямоугольника печати страницы в пикселях устройства.
@@ -161,7 +207,7 @@ mod imp {
         PD_NOWARNING, PD_RETURNDC, PRINTDLGW, PrintDlgW,
     };
 
-    use super::{PrintError, page_layout};
+    use super::{PrintError, PrintOptions, offset_px, page_layout, quality_render_width};
 
     fn wide(text: &str) -> Vec<u16> {
         std::ffi::OsStr::new(text)
@@ -343,6 +389,7 @@ mod imp {
         pdf_path: &Path,
         pages: &[PdfPageSize],
         doc_name: &str,
+        options: &PrintOptions,
     ) -> Result<usize, PrintError> {
         let needle = printer.trim().to_lowercase();
         let found = available_printers()
@@ -399,7 +446,9 @@ mod imp {
             )));
         }
 
-        let result = print_all_pages(hdc, pdfium, pdf_path, pages, horz, vert, dpi_x, dpi_y);
+        let result = print_all_pages(
+            hdc, pdfium, pdf_path, pages, horz, vert, dpi_x, dpi_y, options,
+        );
         match result {
             Ok(count) => {
                 if unsafe { EndDoc(hdc) } <= 0 {
@@ -429,45 +478,63 @@ mod imp {
         vert: i32,
         dpi_x: i32,
         dpi_y: i32,
+        options: &PrintOptions,
     ) -> Result<usize, PrintError> {
+        let copies = options.copies.max(1) as usize;
+        let shift_x = offset_px(options.offset_x_mm, dpi_x);
+        let shift_y = offset_px(options.offset_y_mm, dpi_y);
+        let page_limit = if options.first_page_only {
+            pages.len().min(1)
+        } else {
+            pages.len()
+        };
         let mut mode_set = false;
-        for (index, size) in pages.iter().enumerate() {
-            let (dest_x, dest_y, dest_w, dest_h, render_width) =
+        let mut printed = 0usize;
+        for (index, size) in pages.iter().take(page_limit).enumerate() {
+            let (dest_x, dest_y, dest_w, dest_h, default_render_width) =
                 page_layout(size.width_pt, size.height_pt, dpi_x, dpi_y, horz, vert);
+            let dest_x = dest_x + shift_x;
+            let dest_y = dest_y + shift_y;
+            let render_width = options.quality_dpi.map_or(default_render_width, |dpi| {
+                quality_render_width(size.width_pt, dpi)
+            });
             let page = render_pdf_page(pdfium, pdf_path, index, render_width)?;
-            if unsafe { StartPage(hdc) } <= 0 {
-                return Err(PrintError::Windows(format!(
-                    "не удалось начать страницу {} (код ошибки {})",
-                    index + 1,
-                    unsafe { GetLastError() }
-                )));
-            }
-            if !mode_set {
-                unsafe {
-                    SetStretchBltMode(hdc, HALFTONE);
+            for _ in 0..copies {
+                if unsafe { StartPage(hdc) } <= 0 {
+                    return Err(PrintError::Windows(format!(
+                        "не удалось начать страницу {} (код ошибки {})",
+                        index + 1,
+                        unsafe { GetLastError() }
+                    )));
                 }
-                mode_set = true;
-            }
-            let drawn = unsafe { draw_page(hdc, &page, dest_x, dest_y, dest_w, dest_h) };
-            if drawn <= 0 {
-                unsafe {
-                    let _ = EndPage(hdc);
+                if !mode_set {
+                    unsafe {
+                        SetStretchBltMode(hdc, HALFTONE);
+                    }
+                    mode_set = true;
                 }
-                return Err(PrintError::Windows(format!(
-                    "не удалось вывести страницу {} на печать (код ошибки {})",
-                    index + 1,
-                    unsafe { GetLastError() }
-                )));
-            }
-            if unsafe { EndPage(hdc) } <= 0 {
-                return Err(PrintError::Windows(format!(
-                    "не удалось завершить страницу {} (код ошибки {})",
-                    index + 1,
-                    unsafe { GetLastError() }
-                )));
+                let drawn = unsafe { draw_page(hdc, &page, dest_x, dest_y, dest_w, dest_h) };
+                if drawn <= 0 {
+                    unsafe {
+                        let _ = EndPage(hdc);
+                    }
+                    return Err(PrintError::Windows(format!(
+                        "не удалось вывести страницу {} на печать (код ошибки {})",
+                        index + 1,
+                        unsafe { GetLastError() }
+                    )));
+                }
+                if unsafe { EndPage(hdc) } <= 0 {
+                    return Err(PrintError::Windows(format!(
+                        "не удалось завершить страницу {} (код ошибки {})",
+                        index + 1,
+                        unsafe { GetLastError() }
+                    )));
+                }
+                printed += 1;
             }
         }
-        Ok(pages.len())
+        Ok(printed)
     }
 
     unsafe fn draw_page(
@@ -535,7 +602,7 @@ mod imp {
 
     use dctools_pdf::recognize::{PdfPageSize, Pdfium};
 
-    use super::PrintError;
+    use super::{PrintError, PrintOptions};
 
     fn unsupported() -> PrintError {
         PrintError::Windows("печать поддерживается только в Windows".to_string())
@@ -559,6 +626,7 @@ mod imp {
         _pdf_path: &Path,
         _pages: &[PdfPageSize],
         _doc_name: &str,
+        _options: &PrintOptions,
     ) -> Result<usize, PrintError> {
         Err(unsupported())
     }
@@ -628,5 +696,30 @@ mod tests {
         let (x, y, w, h, _) = page_layout(42.52, 42.52, 300, 300, 2479, 3508);
         assert_eq!((w, h), (177, 177));
         assert!(x > 0 && y > 0);
+    }
+
+    #[test]
+    fn offset_mm_is_converted_to_device_pixels() {
+        assert_eq!(offset_px(0.0, 300), 0);
+        assert_eq!(offset_px(25.4, 300), 300);
+        assert_eq!(offset_px(-1.0, 254), -10);
+        assert_eq!(offset_px(f32::NAN, 300), 0);
+    }
+
+    #[test]
+    fn quality_dpi_controls_render_width() {
+        assert_eq!(quality_render_width(42.52, 600), 354);
+        assert_eq!(quality_render_width(42.52, 203), 120);
+        assert_eq!(quality_render_width(595.0, 300), 2400);
+    }
+
+    #[test]
+    fn default_print_options_keep_old_behaviour() {
+        let options = PrintOptions::default();
+        assert_eq!(options.copies, 1);
+        assert_eq!(options.offset_x_mm, 0.0);
+        assert_eq!(options.offset_y_mm, 0.0);
+        assert!(options.quality_dpi.is_none());
+        assert!(!options.first_page_only);
     }
 }
