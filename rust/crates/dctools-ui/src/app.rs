@@ -7194,13 +7194,12 @@ impl DctoolsApp {
             ("Автоматизация", "settings-2"),
         ];
         let mut changed = false;
+        screen_header(ui, &palette, ui.available_width(), "Настройки", "");
         let body_h = ui.available_height();
         ui.horizontal_top(|ui| {
             ui.vertical(|ui| {
                 ui.set_width(180.0);
                 ui.set_max_height(body_h);
-                ui.label(field_label_text("НАСТРОЙКИ", &palette));
-                ui.add_space(6.0);
                 ui.spacing_mut().item_spacing.y = 3.0;
                 egui::ScrollArea::vertical()
                     .id_salt("settings_categories_scroll")
