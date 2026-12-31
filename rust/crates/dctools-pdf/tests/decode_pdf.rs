@@ -113,3 +113,56 @@ fn reports_page_progress_and_honors_cancellation() {
         "после отмены страницы не должны начинаться"
     );
 }
+
+#[test]
+fn decodes_edge_to_edge_datamatrix_pdf() {
+    let Some(library) = pdfium_library() else {
+        eprintln!(
+            "pdfium.dll не найден; тест пропущен (DCTOOLS_PDFIUM или rust/vendor/pdfium/bin)"
+        );
+        return;
+    };
+    let Some(zint) = dctools_labels::Zint::find(None) else {
+        eprintln!("zint.exe не найден — тест пропущен");
+        return;
+    };
+    let dir = std::env::temp_dir().join(format!("dctools-tight-datamatrix-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("временная папка");
+
+    // DataMatrix без тихой зоны, вставленный в PDF ровно по границе страницы:
+    // так выглядят этикетки из Jasper-шаблонов.
+    let png = dir.join("tight.png");
+    zint.render_datamatrix("[01]08803348035718[21]ABC123", &png, 6)
+        .expect("отрисовка DataMatrix");
+    let image = printpdf::image_crate::open(&png).expect("PNG открывается");
+    let width_mm = image.width() as f32 / 300.0 * 25.4;
+    let height_mm = image.height() as f32 / 300.0 * 25.4;
+    let pdf_path = dir.join("tight.pdf");
+    {
+        use printpdf::*;
+        let (doc, page, layer) = PdfDocument::new("tight", Mm(width_mm), Mm(height_mm), "Layer");
+        let layer = doc.get_page(page).get_layer(layer);
+        Image::from_dynamic_image(&image).add_to_layer(
+            layer,
+            ImageTransform {
+                translate_x: Some(Mm(0.0)),
+                translate_y: Some(Mm(0.0)),
+                dpi: Some(300.0),
+                ..Default::default()
+            },
+        );
+        let file = std::fs::File::create(&pdf_path).expect("PDF-файл");
+        doc.save(&mut std::io::BufWriter::new(file))
+            .expect("сохранение PDF");
+    }
+
+    let pdfium = bind_pdfium(&library).expect("pdfium подключается");
+    let pages = decode_pdf_codes(pdfium, &pdf_path, 300).expect("PDF читается");
+    let decoded: Vec<String> = pages.into_iter().flat_map(|page| page.codes).collect();
+    assert_eq!(
+        decoded,
+        vec!["010880334803571821ABC123".to_string()],
+        "DataMatrix у самого края страницы должен распознаваться"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

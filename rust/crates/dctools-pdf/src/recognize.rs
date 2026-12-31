@@ -7,6 +7,7 @@
 use std::path::Path;
 use std::sync::OnceLock;
 
+use image::{DynamicImage, Rgb, RgbImage, imageops};
 use pdfium_render::prelude::*;
 use rxing::BarcodeFormat;
 use thiserror::Error;
@@ -60,6 +61,25 @@ fn target_render_width(width_pt: f32, dpi: u32) -> i32 {
         .round()
         .max(1.0) as i32;
     width.min(MAX_RENDER_SIDE)
+}
+
+/// Добавляет белую тихую зону по периметру отрисованной страницы.
+///
+/// Этикетки, свёрстанные по границе страницы (например, PDF из Jasper),
+/// могут иметь DataMatrix вплотную к краю без обязательного светлого поля.
+/// Декодер `rxing` в таком случае не находит L-образную границу кода, поэтому
+/// перед распознаванием добавляем поле, пропорциональное размеру страницы.
+fn with_quiet_zone(image: DynamicImage) -> DynamicImage {
+    let (width, height) = (image.width(), image.height());
+    let margin = (width.min(height) / 20).clamp(24, 96);
+    let mut canvas = RgbImage::from_pixel(
+        width.saturating_add(margin * 2),
+        height.saturating_add(margin * 2),
+        Rgb([255, 255, 255]),
+    );
+    let rgb = image.to_rgb8();
+    imageops::replace(&mut canvas, &rgb, i64::from(margin), i64::from(margin));
+    DynamicImage::ImageRgb8(canvas)
 }
 
 /// Распознаёт коды на всех страницах PDF.
@@ -158,7 +178,7 @@ where
         }
 
         let mut codes: Vec<String> = Vec::new();
-        if let Ok(found) = rxing::helpers::detect_multiple_in_image(image) {
+        if let Ok(found) = rxing::helpers::detect_multiple_in_image(with_quiet_zone(image)) {
             for item in found {
                 if item.getBarcodeFormat() == &BarcodeFormat::DATA_MATRIX {
                     let text = item.getText().to_string();
