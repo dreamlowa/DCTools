@@ -97,14 +97,6 @@ pub struct PrintConfirmState {
     pub thumbnail_loaded: bool,
 }
 
-impl PrintConfirmState {
-    /// Сколько всего отпечатков будет с учётом копий.
-    #[must_use]
-    pub fn total_prints(&self) -> usize {
-        self.data.label_count.max(1) * self.copies.max(1) as usize
-    }
-}
-
 /// Действие, выбранное пользователем в окне подтверждения.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PrintConfirmAction {
@@ -135,17 +127,70 @@ pub fn plural_ru(n: usize, one: &str, few: &str, many: &str) -> String {
 /// Короткая подпись количества марок для бейджа/кнопки.
 #[must_use]
 pub fn marks_phrase(n: usize) -> String {
-    plural_ru(n, "марка", "марки", "марок")
+    plural_ru(n.max(1), "марка", "марки", "марок")
 }
 
-/// Подпись основной кнопки «Печать N марок».
+/// Подпись количества отпечатков.
 #[must_use]
-pub fn print_all_button_label(n: usize) -> String {
-    if n == 1 {
+pub fn prints_phrase(n: usize) -> String {
+    plural_ru(n.max(1), "отпечаток", "отпечатка", "отпечатков")
+}
+
+/// Подпись количества копий.
+#[must_use]
+pub fn copies_phrase(n: u32) -> String {
+    plural_ru((n as usize).max(1), "копия", "копии", "копий")
+}
+
+/// Всего отпечатков с учётом копий.
+#[must_use]
+pub fn total_prints_for(marks: usize, copies: u32) -> usize {
+    marks.max(1) * copies.max(1) as usize
+}
+
+/// Строка сводки «К печати»: «N марок · M отпечатков».
+#[must_use]
+pub fn summary_to_print_label(marks: usize, copies: u32) -> String {
+    let marks = marks.max(1);
+    format!(
+        "{} · {}",
+        marks_phrase(marks),
+        prints_phrase(total_prints_for(marks, copies))
+    )
+}
+
+/// Подсказка в футере слева: «M отпечатков» и расшифровка копий.
+#[must_use]
+pub fn footer_prints_label(marks: usize, copies: u32) -> String {
+    let marks = marks.max(1);
+    let copies = copies.max(1);
+    let prints = prints_phrase(total_prints_for(marks, copies));
+    if copies > 1 {
+        format!("{prints} ({marks} × {})", copies_phrase(copies))
+    } else {
+        prints
+    }
+}
+
+/// Подпись основной кнопки «Печать …».
+#[must_use]
+pub fn print_all_button_label(marks: usize, copies: u32) -> String {
+    let marks = marks.max(1);
+    let copies = copies.max(1);
+    if copies > 1 {
+        format!("Печать {}", prints_phrase(total_prints_for(marks, copies)))
+    } else if marks == 1 {
         "Печать 1 марки".to_string()
     } else {
-        format!("Печать {}", marks_phrase(n))
+        format!("Печать {}", marks_phrase(marks))
     }
+}
+
+/// Показывать ли кнопку «Пробная 1 марки»: при 1 марке и 1 копии она
+/// дублирует основную кнопку.
+#[must_use]
+pub fn trial_button_visible(marks: usize, copies: u32) -> bool {
+    !(marks.max(1) == 1 && copies.max(1) == 1)
 }
 
 /// Предупреждение о незаполненной партии.
@@ -153,36 +198,17 @@ pub fn print_all_button_label(n: usize) -> String {
 pub fn missing_batch_warning(count: usize) -> PrintWarning {
     let count = count.max(1);
     let in_form = if count % 100 != 11 && count % 10 == 1 {
-        "этикетке"
+        "марке"
     } else {
-        "этикетках"
-    };
-    let tail = if count == 1 {
-        "этикетка будет напечатана".to_string()
-    } else {
-        "этикетки будут напечатаны".to_string()
+        "марках"
     };
     PrintWarning {
         title: "Партия не заполнена.".to_string(),
-        text: format!("В {count} {in_form} отсутствует «Партия» — {tail} без строки LOT."),
+        text: format!(
+            "В {count} {in_form} отсутствует «Партия» — будет напечатано без строки LOT."
+        ),
         fill_link: true,
     }
-}
-
-/// Сокращает строку посередине с многоточием (для моноширинных значений).
-#[must_use]
-pub fn elide_middle(text: &str, max_chars: usize) -> String {
-    let chars: Vec<char> = text.chars().collect();
-    if chars.len() <= max_chars || max_chars < 5 {
-        return text.to_string();
-    }
-    let head = (max_chars - 1) / 2;
-    let tail = max_chars - 1 - head;
-    let mut result = String::new();
-    result.extend(chars[..head].iter());
-    result.push('…');
-    result.extend(chars[chars.len() - tail..].iter());
-    result
 }
 
 fn mix(a: egui::Color32, b: egui::Color32, t: f32) -> egui::Color32 {
@@ -396,38 +422,37 @@ pub fn show(ctx: &egui::Context, state: &mut PrintConfirmState) -> PrintConfirmA
                 ui.set_max_height(FOOTER_HEIGHT);
                 ui.horizontal_centered(|ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
-                    let prints = state.total_prints();
+                    let footer_label = footer_prints_label(state.data.label_count, state.copies);
                     ui.label(
-                        egui::RichText::new(plural_ru(
-                            prints,
-                            "отпечаток",
-                            "отпечатка",
-                            "отпечатков",
-                        ))
-                        .size(10.0)
-                        .strong()
-                        .color(palette.text),
+                        egui::RichText::new(footer_label)
+                            .size(10.0)
+                            .strong()
+                            .color(palette.text),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
+                        let print_label =
+                            print_all_button_label(state.data.label_count, state.copies);
                         if action_button(
                             ui,
                             &palette,
                             &c,
-                            &print_all_button_label(state.data.label_count),
+                            &print_label,
                             ActionKind::Primary,
                             Some("printer"),
                         ) {
                             action = PrintConfirmAction::PrintAll;
                         }
-                        if action_button(
-                            ui,
-                            &palette,
-                            &c,
-                            "Пробная 1 марки",
-                            ActionKind::Secondary,
-                            Some("printer"),
-                        ) {
+                        if trial_button_visible(state.data.label_count, state.copies)
+                            && action_button(
+                                ui,
+                                &palette,
+                                &c,
+                                "Пробная 1 марки",
+                                ActionKind::Secondary,
+                                Some("printer"),
+                            )
+                        {
                             action = PrintConfirmAction::Trial;
                         }
                         if action_button(ui, &palette, &c, "Отмена", ActionKind::Ghost, None)
@@ -449,24 +474,25 @@ pub fn show(ctx: &egui::Context, state: &mut PrintConfirmState) -> PrintConfirmA
 
 fn summary_section(ui: &mut egui::Ui, palette: &Palette, c: &Colors, state: &PrintConfirmState) {
     let total_w = ui.available_width();
-    let thumb_w = 150.0_f32.min((total_w * 0.42).max(110.0));
+    let thumb_w = 140.0_f32.min((total_w * 0.42).max(110.0));
     let gap = 12.0_f32;
     let info_w = (total_w - thumb_w - gap).max(120.0);
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = gap;
         ui.vertical(|ui| {
             ui.set_width(thumb_w);
-            thumbnail(ui, palette, &state.data, state.thumbnail.as_ref(), thumb_w);
-            ui.add_space(3.0);
-            ui.horizontal(|ui| {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    preview_size_caption(ui, palette, &state.data.size_badge);
-                });
-            });
+            thumbnail(
+                ui,
+                palette,
+                c,
+                &state.data,
+                state.thumbnail.as_ref(),
+                thumb_w,
+            );
         });
         ui.vertical(|ui| {
             ui.set_width(info_w);
-            ui.spacing_mut().item_spacing.y = 6.0;
+            ui.spacing_mut().item_spacing.y = 4.0;
 
             summary_row(ui, palette, c, "Принтер", |ui| {
                 status_pill(
@@ -476,62 +502,67 @@ fn summary_section(ui: &mut egui::Ui, palette: &Palette, c: &Colors, state: &Pri
                     state.data.printer_status_kind,
                     &state.data.printer_status,
                 );
-                let name = elide_middle(&state.data.printer_name, 24);
-                ui.label(
-                    egui::RichText::new(name)
-                        .size(11.0)
-                        .strong()
-                        .color(palette.text),
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(&state.data.printer_name)
+                            .size(11.0)
+                            .strong()
+                            .color(palette.text),
+                    )
+                    .truncate(),
                 )
                 .on_hover_text(&state.data.printer_name);
             });
             summary_row(ui, palette, c, "Задание", |ui| {
-                let name = elide_middle(&state.data.job_name, 28);
-                ui.label(
-                    egui::RichText::new(name)
-                        .monospace()
-                        .size(10.5)
-                        .strong()
-                        .color(palette.text),
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(&state.data.job_name)
+                            .monospace()
+                            .size(10.5)
+                            .strong()
+                            .color(palette.text),
+                    )
+                    .truncate(),
                 )
                 .on_hover_text(&state.data.job_name);
             });
             summary_row(ui, palette, c, "Шаблон", |ui| {
-                let name = elide_middle(&state.data.template, 30);
-                ui.label(
-                    egui::RichText::new(name)
-                        .monospace()
-                        .size(10.5)
-                        .strong()
-                        .color(palette.text),
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(&state.data.template)
+                            .monospace()
+                            .size(10.5)
+                            .strong()
+                            .color(palette.text),
+                    )
+                    .truncate(),
                 )
                 .on_hover_text(&state.data.template);
             });
             summary_row(ui, palette, c, "Размер", |ui| {
-                ui.label(
-                    egui::RichText::new(&state.data.size_label)
-                        .size(11.0)
-                        .strong()
-                        .color(palette.text),
-                );
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(&state.data.size_label)
+                            .size(11.0)
+                            .strong()
+                            .color(palette.text),
+                    )
+                    .truncate(),
+                )
+                .on_hover_text(&state.data.size_label);
             });
             summary_row(ui, palette, c, "К печати", |ui| {
-                let labels = state.data.label_count.max(1);
-                let prints = state.total_prints();
-                // right-to-left: сначала правый фрагмент, затем левый
-                ui.label(
-                    egui::RichText::new(format!(
-                        "· {}",
-                        plural_ru(prints, "отпечаток", "отпечатка", "отпечатков")
-                    ))
-                    .size(11.0)
-                    .color(c.secondary),
-                );
-                ui.label(
-                    egui::RichText::new(plural_ru(labels, "этикетка", "этикетки", "этикеток"))
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(summary_to_print_label(
+                            state.data.label_count,
+                            state.copies,
+                        ))
                         .size(11.0)
                         .strong()
                         .color(palette.text),
+                    )
+                    .truncate(),
                 );
             });
         });
@@ -549,91 +580,65 @@ fn summary_row(
         .fill(palette.panel)
         .stroke(egui::Stroke::new(1.0_f32, palette.border))
         .corner_radius(egui::CornerRadius::same(5))
-        .inner_margin(egui::Margin::symmetric(8, 5))
+        .inner_margin(egui::Margin::symmetric(8, 4))
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.horizontal(|ui| {
-                ui.label(
-                    egui::RichText::new(key.to_uppercase())
-                        .size(10.0)
-                        .strong()
-                        .color(c.muted),
+                ui.spacing_mut().item_spacing.x = 8.0;
+                ui.add_sized(
+                    egui::vec2(72.0, 16.0),
+                    egui::Label::new(
+                        egui::RichText::new(key.to_uppercase())
+                            .size(9.5)
+                            .strong()
+                            .color(c.muted),
+                    ),
                 );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.set_width(ui.available_width());
                     add_value(ui);
                 });
             });
         });
 }
 
-/// Плашка размера в нижней строке под превью (не поверх миниатюры).
-fn preview_size_caption(ui: &mut egui::Ui, palette: &Palette, text: &str) {
-    egui::Frame::new()
-        .fill(palette.card_alt)
-        .stroke(egui::Stroke::new(1.0_f32, palette.border))
-        .corner_radius(egui::CornerRadius::same(4))
-        .inner_margin(egui::Margin::symmetric(5, 1))
-        .show(ui, |ui| {
-            ui.label(egui::RichText::new(text).size(9.0).color(palette.muted));
-        });
-}
-
 fn thumbnail(
     ui: &mut egui::Ui,
     palette: &Palette,
-    _data: &PrintConfirmData,
+    c: &Colors,
+    data: &PrintConfirmData,
     texture: Option<&egui::TextureHandle>,
     size: f32,
 ) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
     let painter = ui.painter();
-    painter.rect_filled(rect, egui::CornerRadius::same(5), palette.card_alt);
-    painter.rect_stroke(
-        rect,
-        egui::CornerRadius::same(5),
-        egui::Stroke::new(1.0_f32, palette.border),
-        egui::StrokeKind::Inside,
-    );
-    // Точечная сетка, как в эталоне.
-    let dot = with_alpha(palette.text, 26);
-    let mut x = rect.left() + 5.0;
-    while x < rect.right() {
-        let mut y = rect.top() + 5.0;
-        while y < rect.bottom() {
-            painter.circle_filled(egui::pos2(x, y), 0.8, dot);
-            y += 10.0;
-        }
-        x += 10.0;
-    }
-    // Лист этикетки 120×120 с лёгкой тенью.
-    let paper = egui::Rect::from_center_size(rect.center(), egui::vec2(120.0, 120.0));
+    let stage_fill = if palette.dark {
+        egui::Color32::from_rgb(0x0e, 0x12, 0x18)
+    } else {
+        palette.card_alt
+    };
+    // Чистая тёмная сцена без пунктирной рамки и точечной сетки.
+    painter.rect_filled(rect, egui::CornerRadius::same(5), stage_fill);
+
+    let paper_side = 96.0_f32.min((size - 24.0).max(48.0));
+    let paper = egui::Rect::from_center_size(rect.center(), egui::vec2(paper_side, paper_side));
     painter.rect_filled(
         paper.translate(egui::vec2(0.0, 3.0)),
         egui::CornerRadius::same(2),
-        egui::Color32::from_rgba_unmultiplied(15, 23, 42, 40),
+        egui::Color32::from_rgba_unmultiplied(0, 0, 0, 90),
     );
-    let paper_fill = if palette.dark {
-        palette.card
-    } else {
-        egui::Color32::WHITE
-    };
-    painter.rect_filled(paper, egui::CornerRadius::same(2), paper_fill);
+    painter.rect_filled(paper, egui::CornerRadius::same(2), egui::Color32::WHITE);
     if let Some(texture) = texture {
         let tex_size = texture.size_vec2();
-        let max_side = 90.0_f32;
+        let max_side = (paper_side - 14.0).max(16.0);
         let scale = (max_side / tex_size.x.max(1.0)).min(max_side / tex_size.y.max(1.0));
         let image_size = egui::vec2((tex_size.x * scale).max(1.0), (tex_size.y * scale).max(1.0));
         let image_rect = egui::Rect::from_center_size(paper.center(), image_size);
-        let tint = if palette.dark {
-            palette.card_alt
-        } else {
-            egui::Color32::WHITE
-        };
         painter.image(
             texture.id(),
             image_rect,
             egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-            tint,
+            egui::Color32::WHITE,
         );
     } else {
         painter.text(
@@ -644,6 +649,37 @@ fn thumbnail(
             palette.muted,
         );
     }
+
+    // Бейдж размера — в правом верхнем углу сцены.
+    let badge_galley = painter.layout_no_wrap(
+        data.size_badge.clone(),
+        egui::FontId::proportional(9.0),
+        c.secondary,
+    );
+    let badge_size = egui::vec2(badge_galley.size().x + 12.0, badge_galley.size().y + 4.0);
+    let badge_rect = egui::Rect::from_min_size(
+        egui::pos2(rect.right() - 6.0 - badge_size.x, rect.top() + 6.0),
+        badge_size,
+    );
+    painter.rect_filled(
+        badge_rect,
+        egui::CornerRadius::same(4),
+        with_alpha(palette.card, 225),
+    );
+    painter.rect_stroke(
+        badge_rect,
+        egui::CornerRadius::same(4),
+        egui::Stroke::new(1.0_f32, c.border_strong),
+        egui::StrokeKind::Inside,
+    );
+    painter.galley(
+        egui::pos2(
+            badge_rect.left() + 6.0,
+            badge_rect.center().y - badge_galley.size().y / 2.0,
+        ),
+        badge_galley,
+        c.secondary,
+    );
 }
 
 fn settings_section(
@@ -722,19 +758,41 @@ fn settings_section(
             });
 
         ui.add_space(2.0);
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 16.0;
-            ui.spacing_mut().item_spacing.y = 6.0;
-            // PDF уже сохраняется рядом при генерации — чекбокс информационный.
-            let _ = checkbox(
-                ui,
-                palette,
-                c,
-                "Сохранить PDF-файл рядом с этикетками",
-                true,
-                false,
-            )
-            .on_hover_text("PDF сохраняется рядом с этикетками при генерации");
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 7.0;
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                // PDF уже сохраняется рядом при генерации — чекбокс информационный.
+                let _ = checkbox(
+                    ui,
+                    palette,
+                    c,
+                    "Сохранить PDF-файл рядом с этикетками",
+                    true,
+                    false,
+                )
+                .on_hover_text("PDF сохраняется рядом с этикетками при генерации");
+                if let Some(dir) = state
+                    .data
+                    .pdf_path
+                    .parent()
+                    .filter(|path| !path.as_os_str().is_empty())
+                {
+                    let dir_text = dir.display().to_string();
+                    ui.horizontal(|ui| {
+                        ui.add_space(23.0);
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(format!("→ {dir_text}"))
+                                    .size(9.5)
+                                    .color(c.muted),
+                            )
+                            .truncate(),
+                        )
+                        .on_hover_text(dir_text);
+                    });
+                }
+            });
             if checkbox(
                 ui,
                 palette,
@@ -885,7 +943,7 @@ fn checkbox(
         egui::FontId::proportional(11.0),
         text_color,
     );
-    let width = 15.0 + 7.0 + galley.size().x;
+    let width = (15.0 + 7.0 + galley.size().x).max(ui.available_width());
     let sense = if enabled {
         egui::Sense::click()
     } else {
@@ -946,20 +1004,20 @@ fn warnings_box(
         .fill(c.warn_soft)
         .stroke(egui::Stroke::new(1.0_f32, c.warn_border))
         .corner_radius(egui::CornerRadius::same(5))
-        .inner_margin(egui::Margin::symmetric(10, 8))
+        .inner_margin(egui::Margin::symmetric(9, 6))
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
+                ui.spacing_mut().item_spacing.x = 7.0;
                 if let Some(icon) = theme::icon("triangle-alert", c.warn, 14.0) {
                     ui.add(icon);
                 }
                 ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 4.0;
+                    ui.spacing_mut().item_spacing.y = 3.0;
                     for warning in warnings {
                         ui.horizontal_wrapped(|ui| {
                             ui.spacing_mut().item_spacing.x = 4.0;
-                            ui.spacing_mut().item_spacing.y = 2.0;
+                            ui.spacing_mut().item_spacing.y = 1.0;
                             ui.label(
                                 egui::RichText::new(&warning.title)
                                     .size(10.5)
@@ -1093,6 +1151,45 @@ enum ActionKind {
     Ghost,
 }
 
+/// Вертикальный градиент внутри прямоугольника со скруглёнными углами.
+fn paint_vertical_gradient(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    top: egui::Color32,
+    bottom: egui::Color32,
+    radius: u8,
+) {
+    let height = rect.height().max(1.0);
+    let r = f32::from(radius);
+    let rows = height.ceil().max(1.0) as i32;
+    for row in 0..rows {
+        let y0 = rect.top() + row as f32;
+        let y1 = (y0 + 1.0).min(rect.bottom());
+        if y1 <= y0 {
+            continue;
+        }
+        let mid = (y0 + y1) * 0.5;
+        let inset = if mid < rect.top() + r {
+            let dy = rect.top() + r - mid;
+            r - (r * r - dy * dy).max(0.0).sqrt()
+        } else if mid > rect.bottom() - r {
+            let dy = mid - (rect.bottom() - r);
+            r - (r * r - dy * dy).max(0.0).sqrt()
+        } else {
+            0.0
+        };
+        let t = ((mid - rect.top()) / height).clamp(0.0, 1.0);
+        painter.rect_filled(
+            egui::Rect::from_min_max(
+                egui::pos2(rect.left() + inset, y0),
+                egui::pos2(rect.right() - inset, y1),
+            ),
+            0.0,
+            mix(top, bottom, t),
+        );
+    }
+}
+
 fn action_button(
     ui: &mut egui::Ui,
     palette: &Palette,
@@ -1121,22 +1218,30 @@ fn action_button(
     } else {
         rect
     };
-    let (fill, stroke, text) = match kind {
+    let (fill, gradient_top, stroke, text) = match kind {
         ActionKind::Primary => {
-            let base = if hovered {
-                mix(palette.accent, egui::Color32::WHITE, 0.08)
-            } else {
-                palette.accent
+            let brighten = |color: egui::Color32| {
+                if hovered {
+                    mix(color, egui::Color32::WHITE, 0.08)
+                } else {
+                    color
+                }
             };
-            let fill = if pressed {
-                mix(base, egui::Color32::BLACK, 0.12)
+            let top = brighten(c.accent_light);
+            let bottom = brighten(palette.accent);
+            let (top, bottom) = if pressed {
+                (
+                    mix(top, egui::Color32::BLACK, 0.08),
+                    mix(bottom, egui::Color32::BLACK, 0.12),
+                )
             } else {
-                base
+                (top, bottom)
             };
             (
-                fill,
+                bottom,
+                Some(top),
                 egui::Stroke::new(1.0_f32, c.accent_light),
-                contrast_ink(fill),
+                contrast_ink(bottom),
             )
         }
         ActionKind::Secondary => (
@@ -1149,6 +1254,7 @@ fn action_button(
                     egui::Color32::WHITE
                 }
             },
+            None,
             egui::Stroke::new(1.0_f32, c.border_strong),
             palette.text,
         ),
@@ -1158,6 +1264,7 @@ fn action_button(
             } else {
                 egui::Color32::TRANSPARENT
             },
+            None,
             if hovered {
                 egui::Stroke::new(1.0_f32, palette.border)
             } else {
@@ -1173,8 +1280,12 @@ fn action_button(
             with_alpha(palette.accent, 60),
         );
     }
-    ui.painter()
-        .rect_filled(draw_rect, egui::CornerRadius::same(5), fill);
+    if let Some(top) = gradient_top {
+        paint_vertical_gradient(ui.painter(), draw_rect, top, fill, 5);
+    } else {
+        ui.painter()
+            .rect_filled(draw_rect, egui::CornerRadius::same(5), fill);
+    }
     if stroke != egui::Stroke::NONE {
         ui.painter().rect_stroke(
             draw_rect,
@@ -1241,27 +1352,43 @@ mod tests {
 
     #[test]
     fn print_all_button_label_handles_one_mark() {
-        assert_eq!(print_all_button_label(1), "Печать 1 марки");
-        assert_eq!(print_all_button_label(45), "Печать 45 марок");
+        assert_eq!(print_all_button_label(1, 1), "Печать 1 марки");
+        assert_eq!(print_all_button_label(45, 1), "Печать 45 марок");
+        assert_eq!(print_all_button_label(1, 2), "Печать 2 отпечатка");
+        assert_eq!(print_all_button_label(2, 5), "Печать 10 отпечатков");
+    }
+
+    #[test]
+    fn summary_and_footer_recalculate_with_copies() {
+        assert_eq!(summary_to_print_label(1, 1), "1 марка · 1 отпечаток");
+        assert_eq!(summary_to_print_label(1, 2), "1 марка · 2 отпечатка");
+        assert_eq!(summary_to_print_label(3, 5), "3 марки · 15 отпечатков");
+        assert_eq!(footer_prints_label(1, 1), "1 отпечаток");
+        assert_eq!(footer_prints_label(1, 2), "2 отпечатка (1 × 2 копии)");
+        assert_eq!(footer_prints_label(2, 5), "10 отпечатков (2 × 5 копий)");
+    }
+
+    #[test]
+    fn trial_button_is_hidden_only_for_single_mark_and_single_copy() {
+        assert!(!trial_button_visible(1, 1));
+        assert!(trial_button_visible(2, 1));
+        assert!(trial_button_visible(1, 2));
     }
 
     #[test]
     fn missing_batch_warning_pluralizes() {
         let one = missing_batch_warning(1);
-        assert!(one.text.contains("В 1 этикетке"));
-        assert!(one.text.contains("этикетка будет напечатана"));
+        assert_eq!(
+            one.text,
+            "В 1 марке отсутствует «Партия» — будет напечатано без строки LOT."
+        );
+        let two = missing_batch_warning(2);
+        assert!(two.text.starts_with("В 2 марках отсутствует"));
         let many = missing_batch_warning(12);
-        assert!(many.text.contains("В 12 этикетках"));
-        assert!(many.text.contains("этикетки будут напечатаны"));
+        assert!(many.text.starts_with("В 12 марках отсутствует"));
+        let twenty_one = missing_batch_warning(21);
+        assert!(twenty_one.text.starts_with("В 21 марке отсутствует"));
         assert!(many.fill_link);
-    }
-
-    #[test]
-    fn elide_middle_shortens_long_names() {
-        assert_eq!(elide_middle("short", 10), "short");
-        let result = elide_middle("order_5dbfcb2e_decoded_codes", 18);
-        assert_eq!(result.chars().count(), 18);
-        assert!(result.contains('…'));
     }
 
     #[test]
@@ -1278,7 +1405,7 @@ mod tests {
     fn sample_state(label_count: usize, copies: u32) -> PrintConfirmState {
         PrintConfirmState {
             data: PrintConfirmData {
-                pdf_path: PathBuf::new(),
+                pdf_path: PathBuf::from("C:/Users/user/Downloads/labels.pdf"),
                 label_count,
                 printer_name: "ZDesigner GK420d".to_string(),
                 printer_status: "Онлайн".to_string(),
@@ -1303,7 +1430,8 @@ mod tests {
     #[test]
     fn total_prints_multiplies_copies() {
         let state = sample_state(45, 2);
-        assert_eq!(state.total_prints(), 90);
+        assert_eq!(total_prints_for(state.data.label_count, state.copies), 90);
+        assert_eq!(state.data.label_count * state.copies as usize, 90);
     }
 
     #[test]
@@ -1323,7 +1451,7 @@ mod tests {
             },
         );
         assert_eq!(action, PrintConfirmAction::None);
-        assert_eq!(state.total_prints(), 90);
+        assert_eq!(total_prints_for(state.data.label_count, state.copies), 90);
         // Повторный кадр без событий также не должен паниковать.
         let _ = ctx.run(
             egui::RawInput {
@@ -1335,5 +1463,87 @@ mod tests {
             },
         );
         assert_eq!(action, PrintConfirmAction::None);
+    }
+
+    fn collect_texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<(String, egui::Rect)> {
+        fn walk(shape: &egui::Shape, out: &mut Vec<(String, egui::Rect)>) {
+            match shape {
+                egui::Shape::Text(text) => {
+                    out.push((
+                        text.galley.job.text.clone(),
+                        text.galley.rect.translate(text.pos.to_vec2()),
+                    ));
+                }
+                egui::Shape::Vec(items) => {
+                    for item in items {
+                        walk(item, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        for clipped in shapes {
+            walk(&clipped.shape, &mut out);
+        }
+        out
+    }
+
+    fn render_texts(state: &mut PrintConfirmState) -> Vec<(String, egui::Rect)> {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx, crate::theme::Skin::SapphireLight);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1100.0, 760.0));
+        let input = egui::RawInput {
+            screen_rect: Some(screen),
+            ..Default::default()
+        };
+        let _ = ctx.run(input.clone(), |ctx| {
+            let _ = show(ctx, state);
+        });
+        let output = ctx.run(input, |ctx| {
+            let _ = show(ctx, state);
+        });
+        collect_texts(&output.shapes)
+    }
+
+    #[test]
+    fn checkboxes_render_on_separate_rows_with_hint() {
+        let mut state = sample_state(45, 2);
+        let texts = render_texts(&mut state);
+        let find = |needle: &str| {
+            texts
+                .iter()
+                .find(|(text, _)| text == needle)
+                .map(|(_, rect)| *rect)
+                .unwrap_or_else(|| {
+                    panic!(
+                        "не найден текст {needle:?}; available: {:?}",
+                        texts.iter().map(|(text, _)| text).collect::<Vec<_>>()
+                    )
+                })
+        };
+        let save = find("Сохранить PDF-файл рядом с этикетками");
+        let open = find("Открыть папку после печати");
+        assert!(
+            save.max.y + 6.0 <= open.min.y,
+            "чекбоксы должны стоять на разных строках с зазором ≥ 6: {save:?}, {open:?}"
+        );
+        find("→ C:/Users/user/Downloads");
+        find("45 марок · 90 отпечатков");
+        find("90 отпечатков (45 × 2 копии)");
+        find("Печать 90 отпечатков");
+        find("Пробная 1 марки");
+    }
+
+    #[test]
+    fn single_mark_and_copy_hide_trial_and_recalculate_texts() {
+        let mut state = sample_state(1, 1);
+        let texts = render_texts(&mut state);
+        let has = |needle: &str| texts.iter().any(|(text, _)| text == needle);
+        assert!(has("1 марка · 1 отпечаток"));
+        assert!(has("1 отпечаток"));
+        assert!(has("Печать 1 марки"));
+        assert!(!has("Пробная 1 марки"));
+        assert!(!has("1 марка · 2 отпечатка"));
     }
 }

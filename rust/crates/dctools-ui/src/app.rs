@@ -2869,6 +2869,13 @@ impl DctoolsApp {
             }
             PrintConfirmAction::FillBeforePrint => {
                 self.print_confirm = None;
+                self.show_settings = false;
+                if !matches!(self.tab, Tab::Labels | Tab::Single | Tab::Quick) {
+                    self.tab = Tab::Labels;
+                }
+                ctx.data_mut(|data| {
+                    data.insert_temp(egui::Id::new("print_confirm_focus_batch"), true);
+                });
                 self.set_status("Заполните поле «Партия» и повторите печать", false);
             }
             PrintConfirmAction::Trial => self.confirm_print_confirm(true),
@@ -7669,6 +7676,7 @@ impl DctoolsApp {
     }
 
     fn single_left_column(&mut self, ui: &mut egui::Ui, palette: &theme::Palette, width: f32) {
+        let focus_batch = take_batch_focus(ui.ctx());
         ui.scope_builder(
             egui::UiBuilder::new().layout(egui::Layout::top_down(egui::Align::Min)),
             |ui| {
@@ -7806,12 +7814,14 @@ impl DctoolsApp {
                             });
                             labeled_field(ui, palette, "Партия", col3_w, |ui| {
                                 let max = field_max_chars(ui, col3_w);
-                                text_field_max_hint(
+                                text_field_max_hint_focus(
                                     ui,
                                     &mut self.single.batch,
                                     col3_w,
                                     Some(max),
                                     Some("LOT-2026-01"),
+                                    "single_batch_input",
+                                    focus_batch,
                                 );
                             });
                         });
@@ -9466,6 +9476,7 @@ impl DctoolsApp {
         pick_source: &mut u8,
         clear_source: &mut bool,
     ) {
+        let focus_batch = take_batch_focus(ui.ctx());
         let warning = self.labels_warning(ui.ctx());
         let effective_count = self.labels_effective_count();
         let square = is_square_size(&self.labels.size);
@@ -9748,12 +9759,14 @@ impl DctoolsApp {
                                 ui.set_width(col_w);
                                 ui.label(field_label_text("Партия", palette));
                                 let max = field_max_chars(ui, col_w);
-                                text_field_max_hint(
+                                text_field_max_hint_focus(
                                     ui,
                                     &mut self.labels.batch,
                                     col_w,
                                     Some(max),
                                     Some("LOT-2026-01"),
+                                    "labels_batch_input",
+                                    focus_batch,
                                 );
                             });
                             ui.vertical(|ui| {
@@ -10367,6 +10380,7 @@ impl DctoolsApp {
     }
 
     fn quick_left_column(&mut self, ui: &mut egui::Ui, palette: &theme::Palette, width: f32) {
+        let focus_batch = take_batch_focus(ui.ctx());
         ui.scope_builder(
             egui::UiBuilder::new().layout(egui::Layout::top_down(egui::Align::Min)),
             |ui| {
@@ -10455,12 +10469,14 @@ impl DctoolsApp {
                             });
                             labeled_field(ui, palette, "Партия", col3_w, |ui| {
                                 let max = field_max_chars(ui, col3_w);
-                                text_field_max_hint(
+                                text_field_max_hint_focus(
                                     ui,
                                     &mut self.quick.batch,
                                     col3_w,
                                     Some(max),
                                     Some("LOT-2026-01"),
+                                    "quick_batch_input",
+                                    focus_batch,
                                 );
                             });
                         });
@@ -14285,6 +14301,14 @@ fn text_field_max(ui: &mut egui::Ui, text: &mut String, width: f32, max: Option<
     text_field_max_hint(ui, text, width, max, None);
 }
 
+/// Забирает одноразовый запрос фокуса на поле «Партия».
+fn take_batch_focus(ctx: &egui::Context) -> bool {
+    ctx.data_mut(|data| {
+        data.remove_temp::<bool>(egui::Id::new("print_confirm_focus_batch"))
+            .unwrap_or(false)
+    })
+}
+
 /// То же поле, но с приглушённым плейсхолдером.
 fn text_field_max_hint(
     ui: &mut egui::Ui,
@@ -14293,6 +14317,40 @@ fn text_field_max_hint(
     max: Option<usize>,
     placeholder: Option<&str>,
 ) {
+    let _ = text_field_with_options(ui, text, width, max, placeholder, None, false);
+}
+
+/// Поле «Партия» со стабильным id и возможностью перевести на него фокус
+/// после перехода из модального окна печати.
+fn text_field_max_hint_focus(
+    ui: &mut egui::Ui,
+    text: &mut String,
+    width: f32,
+    max: Option<usize>,
+    placeholder: Option<&str>,
+    id_source: &str,
+    focus: bool,
+) {
+    let _ = text_field_with_options(
+        ui,
+        text,
+        width,
+        max,
+        placeholder,
+        Some(egui::Id::new(id_source)),
+        focus,
+    );
+}
+
+fn text_field_with_options(
+    ui: &mut egui::Ui,
+    text: &mut String,
+    width: f32,
+    max: Option<usize>,
+    placeholder: Option<&str>,
+    id: Option<egui::Id>,
+    focus: bool,
+) -> egui::Response {
     if let Some(max) = max
         && text.chars().count() > max
     {
@@ -14303,6 +14361,9 @@ fn text_field_max_hint(
         .clip_text(true)
         .vertical_align(egui::Align::Center)
         .min_size(egui::vec2(width, metrics::CONTROLS_HEIGHT));
+    if let Some(id) = id {
+        edit = edit.id(id);
+    }
     if let Some(placeholder) = placeholder {
         edit = edit.hint_text(
             egui::RichText::new(placeholder)
@@ -14310,7 +14371,12 @@ fn text_field_max_hint(
                 .color(egui::Color32::from_rgb(0x6f, 0x7b, 0x91)),
         );
     }
-    ui.add(edit);
+    let response = ui.add(edit);
+    if focus {
+        response.request_focus();
+        response.scroll_to_me(Some(egui::Align::Center));
+    }
+    response
 }
 
 fn text_field(ui: &mut egui::Ui, text: &mut String, width: f32) {
