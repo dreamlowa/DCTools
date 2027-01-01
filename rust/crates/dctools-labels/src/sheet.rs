@@ -154,6 +154,34 @@ impl Default for SheetOptions {
     }
 }
 
+/// Безопасный отступ от краёв этикетки, мм: 1 мм на маленьких,
+/// пропорционально до 2,5 мм на крупных. Держит код и подписи подальше
+/// от края, чтобы сдвиг этикетки в принтере не срезал содержимое.
+fn vertical_safe_margin(label_w_mm: f32, label_h_mm: f32) -> f32 {
+    (label_w_mm.min(label_h_mm) * 0.03).clamp(1.0, 2.5)
+}
+
+/// Возвращает (y_top DataMatrix, y_top текстового блока) для вертикальной
+/// раскладки. DataMatrix и текст центрируются как единый блок с безопасными
+/// отступами; при `bottom` текст идёт над кодом.
+fn vertical_block_positions(
+    label_h_mm: f32,
+    image_h_mm: f32,
+    gap_mm: f32,
+    text_h_mm: f32,
+    safe_margin_mm: f32,
+    bottom: bool,
+) -> (f32, f32) {
+    let content_h = image_h_mm + gap_mm + text_h_mm;
+    let free = (label_h_mm - 2.0 * safe_margin_mm - content_h).max(0.0);
+    let block_top = safe_margin_mm + free / 2.0;
+    if bottom {
+        (block_top + text_h_mm + gap_mm, block_top)
+    } else {
+        (block_top, block_top + image_h_mm + gap_mm)
+    }
+}
+
 /// Собирает PDF: по одной этикетке на страницу, страница = размер этикетки.
 ///
 /// Возвращает число страниц.
@@ -269,23 +297,13 @@ pub fn generate_sheet_pdf(
                 (w, h)
             };
 
-            let (image_x, image_y_top) = match code_pos {
-                CodePos::Left => (0.0, (avail_h - image_h) / 2.0),
-                CodePos::Right => (label.width_mm - image_w, (avail_h - image_h) / 2.0),
-                CodePos::Center | CodePos::Top if text => ((avail_w - image_w) / 2.0, 0.0),
-                CodePos::Bottom if text => ((avail_w - image_w) / 2.0, avail_h - image_h),
-                _ => ((avail_w - image_w) / 2.0, (avail_h - image_h) / 2.0),
-            };
-            let dpi = px_w / (image_w / 25.4);
-            svg.add_to_layer(
-                &layer,
-                SvgTransform {
-                    translate_x: Some(Mm(image_x).into()),
-                    translate_y: Some(Mm(label.height_mm - image_y_top - image_h).into()),
-                    dpi: Some(dpi),
-                    ..Default::default()
-                },
-            );
+            // Безопасный отступ от краёв: на маленьких этикетках 1 мм,
+            // на крупных — пропорционально (до 2,5 мм). DataMatrix и подписи
+            // собираются в единый блок и центрируются по вертикали, чтобы
+            // этикетка не «прилипала» к верхнему краю и переживала сдвиг
+            // этикетки в принтере.
+            let safe_margin = vertical_safe_margin(label.width_mm, label.height_mm);
+            let code_gap = TEXT_CODE_GAP_MM;
 
             // Текстовая колонка: по центру/сверху/снизу — на всю ширину,
             // сбоку — рядом с кодом.
@@ -357,20 +375,21 @@ pub fn generate_sheet_pdf(
             };
 
             // Свободная полоса под текст: под кодом (центр/верх), над кодом
-            // (низ) или вся высота (сбоку).
+            // (низ) или вся высота (сбоку). Для вертикальных раскладок из
+            // высоты сразу вычитаем безопасные поля, высоту кода и зазор —
+            // подгонка шрифта и центрирование блока используют одну и ту же
+            // свободную высоту.
             let bottom_pos = matches!(code_pos, CodePos::Bottom) && text;
+            let vertical_text = text && !side;
             let (band_top, band_bottom) = if side {
                 (text_margin, label.height_mm - text_margin)
-            } else if bottom_pos {
+            } else if vertical_text {
                 (
-                    text_margin,
-                    (image_y_top - TEXT_CODE_GAP_MM).max(text_margin),
+                    safe_margin,
+                    (label.height_mm - safe_margin - image_h - code_gap).max(safe_margin),
                 )
             } else {
-                (
-                    image_y_top + image_h + TEXT_CODE_GAP_MM,
-                    label.height_mm - text_margin,
-                )
+                (safe_margin, label.height_mm - safe_margin)
             };
             let avail_h = (band_bottom - band_top).max(0.0);
 
@@ -401,6 +420,51 @@ pub fn generate_sheet_pdf(
                 }
             }
 
+            // Положение блока по вертикали: сбоку код стоит по центру высоты,
+            // а при вертикальной раскладке DataMatrix и подписи центрируются
+            // вместе с безопасными отступами. Если текст не влезает даже на
+            // минимальном кегле — прижимаем блок к верхнему безопасному краю.
+            let (image_y_top, mut cursor, bottom_limit) = if side {
+                (
+                    (avail_h - image_h) / 2.0,
+                    band_top + ((avail_h - total_h) / 2.0).max(0.0),
+                    band_bottom,
+                )
+            } else if vertical_text {
+                let (code_y, text_y) = vertical_block_positions(
+                    label.height_mm,
+                    image_h,
+                    code_gap,
+                    total_h,
+                    safe_margin,
+                    bottom_pos,
+                );
+                let limit = if bottom_pos {
+                    text_y + total_h
+                } else {
+                    label.height_mm - safe_margin
+                };
+                (code_y, text_y, limit)
+            } else {
+                ((avail_h - image_h) / 2.0, 0.0, 0.0)
+            };
+
+            let image_x = match code_pos {
+                CodePos::Left => 0.0,
+                CodePos::Right => label.width_mm - image_w,
+                _ => (avail_w - image_w) / 2.0,
+            };
+            let dpi = px_w / (image_w / 25.4);
+            svg.add_to_layer(
+                &layer,
+                SvgTransform {
+                    translate_x: Some(Mm(image_x).into()),
+                    translate_y: Some(Mm(label.height_mm - image_y_top - image_h).into()),
+                    dpi: Some(dpi),
+                    ..Default::default()
+                },
+            );
+
             let mut lines: Vec<(String, bool, f32, f32, f32)> = Vec::new();
             for (i, (_, bold, _)) in active_fields.iter().enumerate() {
                 for line in &wrapped[i] {
@@ -409,14 +473,6 @@ pub fn generate_sheet_pdf(
                     lines.push((line.clone(), *bold, font_pt[i], line_w, line_h));
                 }
             }
-            // Вертикальное положение блока: по центру свободной полосы
-            // (сбоку и при коде снизу) или сразу под кодом.
-            let mut cursor = if side || bottom_pos {
-                band_top + ((avail_h - total_h) / 2.0).max(0.0)
-            } else {
-                band_top
-            };
-            let bottom_limit = band_bottom;
 
             for (line, bold, font_pt, line_w, line_h) in lines {
                 // Базовая линия текста идёт ниже верхней кромки строки.
@@ -609,6 +665,37 @@ mod tests {
     #[test]
     fn datamatrix_scale_is_85_percent() {
         assert!((DATAMATRIX_SCALE - 0.85).abs() < 1e-6);
+    }
+
+    #[test]
+    fn vertical_block_is_centered_with_safe_margins() {
+        let safe = vertical_safe_margin(25.0, 25.0);
+        assert!((safe - 1.0).abs() < 1e-6);
+        let (code_y, text_y) = vertical_block_positions(25.0, 15.5, 1.0, 4.0, safe, false);
+        let bottom = 25.0 - (text_y + 4.0);
+        assert!(
+            (code_y - bottom).abs() < 1e-5,
+            "код {code_y}, снизу {bottom}"
+        );
+        assert!(code_y >= safe - 1e-6);
+        assert!((text_y - (code_y + 15.5 + 1.0)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn vertical_block_swaps_for_bottom_code_position() {
+        let (code_y, text_y) = vertical_block_positions(25.0, 15.5, 1.0, 4.0, 1.0, true);
+        assert!((code_y - (text_y + 4.0 + 1.0)).abs() < 1e-6);
+        assert!(code_y + 15.5 <= 25.0 - 1.0 + 1e-5);
+        assert!(text_y >= 1.0 - 1e-6);
+    }
+
+    #[test]
+    fn vertical_block_clamps_to_safe_margin_when_text_is_tall() {
+        let (code_y, _) = vertical_block_positions(25.0, 15.5, 1.0, 20.0, 1.0, false);
+        assert!((code_y - 1.0).abs() < 1e-6);
+        assert!((vertical_safe_margin(58.0, 60.0) - 1.74).abs() < 0.01);
+        assert!((vertical_safe_margin(90.0, 60.0) - 1.8).abs() < 0.01);
+        assert!((vertical_safe_margin(200.0, 60.0) - 1.8).abs() < 0.01);
     }
 
     #[test]

@@ -15,6 +15,17 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import javax.xml.parsers.DocumentBuilderFactory;
+import javax.xml.transform.OutputKeys;
+import javax.xml.transform.Transformer;
+import javax.xml.transform.TransformerFactory;
+import javax.xml.transform.dom.DOMSource;
+import javax.xml.transform.stream.StreamResult;
+import org.w3c.dom.Document;
+import org.w3c.dom.Element;
+import org.w3c.dom.Node;
+import org.w3c.dom.NodeList;
+
 import javax.imageio.ImageIO;
 
 import net.sf.jasperreports.engine.JasperCompileManager;
@@ -77,15 +88,23 @@ public final class JasperRunner {
 
         registerBundledFonts();
 
-        JasperReport report = loadOrCompile(Path.of(template), cacheDir);
+        Path templatePath = Path.of(template);
+        Path cache = cacheDirectory(cacheDir);
         List<Map<String, Object>> rows = readRows(Path.of(data));
         if (rows.isEmpty()) {
             throw new IllegalArgumentException("в файле данных нет ни одной этикетки");
         }
 
+        Map<String, JasperReport> reports = new HashMap<>();
         List<JasperPrint> prints = new ArrayList<>(rows.size());
         for (int index = 0; index < rows.size(); index++) {
             Map<String, Object> row = rows.get(index);
+            Layout layout = Layout.of(row, showCode);
+            JasperReport report = reports.get(layout.key());
+            if (report == null) {
+                report = loadAdaptiveReport(templatePath, cache, layout);
+                reports.put(layout.key(), report);
+            }
             String datamatrix = asString(row.remove("datamatrix"));
             Map<String, Object> params = new HashMap<>();
             params.put("show_code", Boolean.valueOf(showCode));
@@ -123,12 +142,241 @@ public final class JasperRunner {
      * и переиспользует его между запусками — компиляция ECJ заметно дольше
      * самого заполнения отчёта.
      */
-    private static JasperReport loadOrCompile(Path template, String cacheDirArg) throws Exception {
-        Path templateAbs = template.toAbsolutePath();
+    private static Path cacheDirectory(String cacheDirArg) throws Exception {
         Path cacheDir = cacheDirArg == null || cacheDirArg.isBlank()
             ? Path.of(System.getProperty("java.io.tmpdir"), "dctools-jasper-cache")
             : Path.of(cacheDirArg);
         Files.createDirectories(cacheDir);
+        return cacheDir;
+    }
+
+    /** Набор непустых полей одной этикетки: от него зависит вертикальная раскладка. */
+    private static final class Layout {
+        final boolean heading;
+        final boolean price;
+        final boolean productionDate;
+        final boolean expiry;
+        final boolean batch;
+        final boolean code;
+
+        private Layout(Map<String, Object> row, boolean showCode) {
+            heading = hasValue(row.get("heading"));
+            price = hasValue(row.get("price"));
+            productionDate = hasValue(row.get("production_date"));
+            expiry = hasValue(row.get("expiry"));
+            batch = hasValue(row.get("batch"));
+            code = showCode && hasValue(row.get("code"));
+        }
+
+        static Layout of(Map<String, Object> row, boolean showCode) {
+            return new Layout(row, showCode);
+        }
+
+        String key() {
+            return (heading ? "h" : "") + (price ? "p" : "")
+                + (productionDate ? "d" : "") + (expiry ? "e" : "")
+                + (batch ? "b" : "") + (code ? "c" : "");
+        }
+    }
+
+    private static boolean hasValue(Object value) {
+        return value != null && !value.toString().trim().isEmpty();
+    }
+
+    /**
+     * Готовит адаптивную версию шаблона под конкретный набор полей:
+     * DataMatrix и видимые подписи собираются в единый блок, который
+     * центрируется по вертикали с безопасными отступами от краёв этикетки.
+     * При нехватке места уменьшается DataMatrix, а не отступы.
+     */
+    private static JasperReport loadAdaptiveReport(Path template, Path cache, Layout layout)
+        throws Exception {
+        Path templateAbs = template.toAbsolutePath();
+        long modified = Files.getLastModifiedTime(templateAbs).toMillis();
+        long size = Files.size(templateAbs);
+        String stem = templateAbs.getFileName().toString().replaceAll("[^A-Za-z0-9._-]", "_");
+        String layoutKey = layout.key().isEmpty() ? "empty" : layout.key();
+        Path adapted = cache.resolve(stem + "-" + modified + "-" + size + "-auto-" + layoutKey + ".jrxml");
+        if (!Files.isRegularFile(adapted)) {
+            writeAdaptiveTemplate(templateAbs, adapted, layout);
+        }
+        return loadOrCompile(adapted, cache.toString());
+    }
+
+    private static void writeAdaptiveTemplate(Path template, Path target, Layout layout)
+        throws Exception {
+        DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
+        factory.setNamespaceAware(true);
+        Document doc = factory.newDocumentBuilder().parse(template.toFile());
+        Element root = doc.getDocumentElement();
+        int pageW = attrInt(root, "pageWidth");
+        int pageH = attrInt(root, "pageHeight");
+        if (pageW <= 0 || pageH <= 0) {
+            throw new IllegalStateException("в шаблоне не заданы pageWidth/pageHeight: " + template);
+        }
+
+        Element image = firstByTag(doc, "image");
+        Element imageEl = image == null ? null : firstChild(image, "reportElement");
+        if (imageEl == null) {
+            throw new IllegalStateException("в шаблоне нет DataMatrix-изображения: " + template);
+        }
+        int imageX = attrInt(imageEl, "x");
+        int imageY = attrInt(imageEl, "y");
+        int imageW = attrInt(imageEl, "width");
+        int imageH = attrInt(imageEl, "height");
+        if (imageW <= 0 || imageH <= 0) {
+            throw new IllegalStateException("у изображения DataMatrix нулевой размер: " + template);
+        }
+
+        List<TextFieldInfo> fields = new ArrayList<>();
+        NodeList nodes = doc.getElementsByTagNameNS("*", "textField");
+        for (int i = 0; i < nodes.getLength(); i++) {
+            Element field = (Element) nodes.item(i);
+            Element element = firstChild(field, "reportElement");
+            if (element == null) {
+                continue;
+            }
+            String name = fieldName(field);
+            if (name == null) {
+                // Пользовательское поле без printWhenExpression оставляем как есть,
+                // но учитываем его высоту, чтобы не наехать на него блоком.
+                fields.add(new TextFieldInfo(null, element, attrInt(element, "height"), true));
+            } else {
+                fields.add(new TextFieldInfo(name, element, attrInt(element, "height"), isVisible(name, layout)));
+            }
+        }
+
+        int minSide = Math.min(pageW, pageH);
+        int safe = Math.max(2, (int) Math.ceil(minSide * 0.03));
+        int gap = 0;
+        int textHeight = 0;
+        for (TextFieldInfo field : fields) {
+            if (field.visible) {
+                textHeight += Math.max(1, field.height);
+            }
+        }
+        if (textHeight > 0) {
+            gap = Math.max(2, (int) Math.round(minSide * 0.02));
+        }
+
+        int available = pageH - 2 * safe;
+        int maxImage = available - textHeight - gap;
+        if (maxImage < 1) {
+            // Экстремально плотная этикетка: оставляем хотя бы минимальный код
+            // и уменьшаем поля до одного пикселя, чтобы не уйти в минус.
+            safe = 1;
+            gap = Math.min(gap, 1);
+            available = pageH - 2;
+            maxImage = Math.max(1, available - textHeight - gap);
+        }
+        int dmHeight = Math.min(imageH, Math.max(1, maxImage));
+        double scale = dmHeight / (double) imageH;
+        int dmWidth = Math.max(1, (int) Math.round(imageW * scale));
+        if (dmWidth > pageW - 2 * safe) {
+            dmWidth = Math.max(1, pageW - 2 * safe);
+            dmHeight = Math.max(1, (int) Math.round(imageH * (dmWidth / (double) imageW)));
+        }
+        int contentHeight = dmHeight + gap + textHeight;
+        int top = Math.max(safe, (pageH - contentHeight) / 2);
+
+        imageEl.setAttribute("x", Integer.toString((pageW - dmWidth) / 2));
+        imageEl.setAttribute("y", Integer.toString(top));
+        imageEl.setAttribute("width", Integer.toString(dmWidth));
+        imageEl.setAttribute("height", Integer.toString(dmHeight));
+
+        int cursor = top + dmHeight + gap;
+        for (TextFieldInfo field : fields) {
+            if (!field.visible) {
+                continue;
+            }
+            field.element.setAttribute("y", Integer.toString(cursor));
+            cursor += Math.max(1, field.height);
+        }
+
+        Transformer transformer = TransformerFactory.newInstance().newTransformer();
+        transformer.setOutputProperty(OutputKeys.ENCODING, "UTF-8");
+        transformer.setOutputProperty(OutputKeys.OMIT_XML_DECLARATION, "no");
+        Path parent = target.toAbsolutePath().getParent();
+        if (parent != null) {
+            Files.createDirectories(parent);
+        }
+        Path temp = target.resolveSibling(target.getFileName().toString() + "." + ProcessHandle.current().pid() + ".tmp");
+        try (java.io.OutputStream out = Files.newOutputStream(temp)) {
+            transformer.transform(new DOMSource(doc), new StreamResult(out));
+        }
+        try {
+            Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } catch (Exception error) {
+            Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    private static final class TextFieldInfo {
+        final String name;
+        final Element element;
+        final int height;
+        final boolean visible;
+
+        TextFieldInfo(String name, Element element, int height, boolean visible) {
+            this.name = name;
+            this.element = element;
+            this.height = Math.max(1, height);
+            this.visible = visible;
+        }
+    }
+
+    private static boolean isVisible(String name, Layout layout) {
+        return switch (name) {
+            case "heading" -> layout.heading;
+            case "price" -> layout.price;
+            case "production_date" -> layout.productionDate;
+            case "expiry" -> layout.expiry;
+            case "batch" -> layout.batch;
+            case "code" -> layout.code;
+            default -> true;
+        };
+    }
+
+    private static String fieldName(Element textField) {
+        Element reportElement = firstChild(textField, "reportElement");
+        Element when = reportElement == null ? null : firstChild(reportElement, "printWhenExpression");
+        if (when == null) {
+            return null;
+        }
+        String expression = when.getTextContent();
+        for (String name : new String[]{"heading", "price", "production_date", "expiry", "batch", "code"}) {
+            if (expression.contains("$F{" + name + "}")) {
+                return name;
+            }
+        }
+        return null;
+    }
+
+    private static Element firstByTag(Document doc, String localName) {
+        NodeList nodes = doc.getElementsByTagNameNS("*", localName);
+        return nodes.getLength() == 0 ? null : (Element) nodes.item(0);
+    }
+
+    private static Element firstChild(Element parent, String localName) {
+        for (Node node = parent.getFirstChild(); node != null; node = node.getNextSibling()) {
+            if (node instanceof Element element && localName.equals(element.getLocalName())) {
+                return element;
+            }
+        }
+        return null;
+    }
+
+    private static int attrInt(Element element, String name) {
+        String value = element.getAttribute(name);
+        if (value == null || value.isBlank()) {
+            return 0;
+        }
+        return (int) Math.round(Double.parseDouble(value));
+    }
+
+    private static JasperReport loadOrCompile(Path template, String cacheDirArg) throws Exception {
+        Path templateAbs = template.toAbsolutePath();
+        Path cacheDir = cacheDirectory(cacheDirArg);
         long modified = Files.getLastModifiedTime(templateAbs).toMillis();
         long size = Files.size(templateAbs);
         String stem = templateAbs.getFileName().toString().replaceAll("[^A-Za-z0-9._-]", "_");

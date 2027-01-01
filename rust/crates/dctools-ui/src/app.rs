@@ -15237,7 +15237,101 @@ fn label_preview(
         };
     let side = matches!(code_pos, CodePos::Left | CodePos::Right);
     let gap = 6.0 * 0.3528 * px_per_mm;
-    let (dm_rect, dm_size) = label_preview_dm_rect(inner, code_pos);
+    let (mut dm_rect, mut dm_size) = label_preview_dm_rect(inner, code_pos);
+
+    // Текстовый столбец нужен до отрисовки DM: от высоты текста зависит
+    // вертикальное центрирование всего блока (как в generate_sheet_pdf).
+    let (text_x, text_w) = match code_pos {
+        CodePos::Left => (
+            inner.left() + dm_size + gap,
+            (inner.width() - dm_size - gap).max(8.0),
+        ),
+        CodePos::Right => (inner.left(), (inner.width() - dm_size - gap).max(8.0)),
+        CodePos::Center | CodePos::Top | CodePos::Bottom => (inner.left(), inner.width()),
+    };
+    let text_w_mm = text_w / px_per_mm;
+    let col_center = text_x + text_w / 2.0;
+
+    // Строки собираем заранее: нужна высота блока для вертикального
+    // центрирования DataMatrix и подписей.
+    let mut lines: Vec<(String, f32, bool, bool)> = Vec::new();
+    if !small_label {
+        for (row, pt, bold) in rows {
+            let pt = if pt <= 0.0 {
+                dctools_labels::auto_font_pt(text_w_mm, row.chars().count())
+            } else {
+                pt
+            };
+            let px = to_px(pt);
+            let max_chars = (text_w / (px * 0.55)).floor().max(4.0) as usize;
+            for line in wrap_preview(&row, max_chars) {
+                lines.push((line, px, bold, false));
+            }
+        }
+        if data.show_code
+            && let Some(code) = data.code.as_deref()
+        {
+            // Код идентификации: 01+GTIN+21+серия [GS] 91+ключ — без криптоподписи
+            // 92. Это «КИ» из выгрузок ЧЗ; печатается под DataMatrix читаемым.
+            let identification = code_identification(code);
+            let short: String = identification
+                .replace('\u{1d}', "")
+                .chars()
+                .take(34)
+                .collect();
+            let code_pt = if data.font_code <= 0.0 {
+                dctools_labels::auto_font_pt(text_w_mm, short.chars().count())
+            } else {
+                data.font_code
+            };
+            let px = to_px(code_pt);
+            let max_chars = (text_w / (px * 0.6)).floor().max(4.0) as usize;
+            for line in wrap_preview(&short, max_chars) {
+                lines.push((line, px, data.bold_code, true));
+            }
+        }
+    }
+    let total_h: f32 = lines.iter().map(|(_, px, _, _)| px * 1.25).sum();
+    let bottom_code = matches!(code_pos, CodePos::Bottom);
+    let mut text_start_y: Option<f32> = None;
+    if !small_label {
+        if side {
+            dm_rect = egui::Rect::from_min_size(
+                egui::pos2(dm_rect.left(), inner.center().y - dm_size / 2.0),
+                egui::vec2(dm_size, dm_size),
+            );
+        } else {
+            let safe_px = ((w_mm.min(h_mm) * 0.03).clamp(1.0, 2.5)) * px_per_mm;
+            let code_gap = 4.0_f32;
+            let available = (inner.height() - 2.0 * safe_px).max(0.0);
+            if total_h > 0.0 {
+                let max_dm = (available - total_h - code_gap).max(24.0);
+                dm_size = dm_size.min(max_dm);
+                let content_h = dm_size + code_gap + total_h;
+                let free = (available - content_h).max(0.0);
+                let block_top = inner.top() + safe_px + free / 2.0;
+                let dm_y = if bottom_code {
+                    text_start_y = Some(block_top);
+                    block_top + total_h + code_gap
+                } else {
+                    text_start_y = Some(block_top + dm_size + code_gap);
+                    block_top
+                };
+                dm_rect = egui::Rect::from_min_size(
+                    egui::pos2(inner.center().x - dm_size / 2.0, dm_y),
+                    egui::vec2(dm_size, dm_size),
+                );
+            } else {
+                dm_rect = egui::Rect::from_min_size(
+                    egui::pos2(
+                        inner.center().x - dm_size / 2.0,
+                        inner.center().y - dm_size / 2.0,
+                    ),
+                    egui::vec2(dm_size, dm_size),
+                );
+            }
+        }
+    }
     let cell = dm_size / 8.0;
     if let Some(texture) = dm {
         painter.image(
@@ -15312,64 +15406,15 @@ fn label_preview(
         return;
     }
 
-    // Текстовый столбец: по центру/сверху/снизу — вся ширина, сбоку — рядом с DM.
-    let (text_x, text_w) = match code_pos {
-        CodePos::Left => (
-            inner.left() + dm_size + gap,
-            (inner.width() - dm_size - gap).max(8.0),
-        ),
-        CodePos::Right => (inner.left(), (inner.width() - dm_size - gap).max(8.0)),
-        CodePos::Center | CodePos::Top | CodePos::Bottom => (inner.left(), inner.width()),
-    };
-    let text_w_mm = text_w / px_per_mm;
-    let col_center = text_x + text_w / 2.0;
-
-    // Строки собираем заранее: нужна высота блока для вертикального
-    // центрирования в боковой раскладке.
-    let mut lines: Vec<(String, f32, bool, bool)> = Vec::new();
-    for (row, pt, bold) in rows {
-        let pt = if pt <= 0.0 {
-            dctools_labels::auto_font_pt(text_w_mm, row.chars().count())
-        } else {
-            pt
-        };
-        let px = to_px(pt);
-        let max_chars = (text_w / (px * 0.55)).floor().max(4.0) as usize;
-        for line in wrap_preview(&row, max_chars) {
-            lines.push((line, px, bold, false));
-        }
-    }
-    if data.show_code
-        && let Some(code) = data.code.as_deref()
-    {
-        // Код идентификации: 01+GTIN+21+серия [GS] 91+ключ — без криптоподписи
-        // 92. Это «КИ» из выгрузок ЧЗ; печатается под DataMatrix читаемым.
-        let identification = code_identification(code);
-        let short: String = identification
-            .replace('\u{1d}', "")
-            .chars()
-            .take(34)
-            .collect();
-        let code_pt = if data.font_code <= 0.0 {
-            dctools_labels::auto_font_pt(text_w_mm, short.chars().count())
-        } else {
-            data.font_code
-        };
-        let px = to_px(code_pt);
-        let max_chars = (text_w / (px * 0.6)).floor().max(4.0) as usize;
-        for line in wrap_preview(&short, max_chars) {
-            lines.push((line, px, data.bold_code, true));
-        }
-    }
-
-    let total_h: f32 = lines.iter().map(|(_, px, _, _)| px * 1.25).sum();
     let bottom_code = matches!(code_pos, CodePos::Bottom);
     let limit_y = if bottom_code {
         (dm_rect.top() - 1.0).max(inner.top())
     } else {
         inner.bottom()
     };
-    let mut y = if side {
+    let mut y = if let Some(start_y) = text_start_y {
+        start_y
+    } else if side {
         (inner.center().y - total_h / 2.0).max(inner.top())
     } else if bottom_code {
         (dm_rect.top() - 4.0 - total_h).max(inner.top())
