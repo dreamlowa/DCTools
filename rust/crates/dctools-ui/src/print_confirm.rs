@@ -536,7 +536,8 @@ pub fn show(ctx: &egui::Context, state: &mut PrintConfirmState) -> PrintConfirmA
                     );
                     badge_pill(ui, &palette, &c, &head_badge, head_badge_kind);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if close_button(ui, &palette) {
+                        let generating = matches!(phase, PrintConfirmPhase::Generating);
+                        if close_button(ui, &palette) && !generating {
                             action = if is_done_screen {
                                 PrintConfirmAction::Close
                             } else {
@@ -659,13 +660,17 @@ pub fn show(ctx: &egui::Context, state: &mut PrintConfirmState) -> PrintConfirmA
                                         }
                                         ui.add_space(8.0);
                                     }
-                                    if action_button(
+                                    if action_button_impl(
                                         ui,
                                         &palette,
                                         &c,
                                         "Отмена",
                                         ActionKind::Ghost,
                                         None,
+                                        ButtonBehavior {
+                                            enabled: !generating,
+                                            spinner: false,
+                                        },
                                     ) {
                                         action = PrintConfirmAction::Cancel;
                                     }

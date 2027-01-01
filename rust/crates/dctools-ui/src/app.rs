@@ -880,6 +880,27 @@ struct DecodedCode {
     code: String,
 }
 
+/// Тип фоновой генерации PDF.
+#[derive(Clone, Copy)]
+enum GenerateKind {
+    Labels,
+    Single,
+    Quick,
+}
+
+struct GenerateSuccess {
+    status: String,
+}
+
+/// Фоновая генерация PDF: результат и параметры для экрана «Готово».
+struct GenerateJob {
+    kind: GenerateKind,
+    target: PathBuf,
+    marks: usize,
+    started: std::time::Instant,
+    receiver: Receiver<Result<GenerateSuccess, String>>,
+}
+
 pub struct DctoolsApp {
     tab: Tab,
     labels: LabelsState,
@@ -928,6 +949,8 @@ pub struct DctoolsApp {
     progress: Option<ProgressModal>,
     load_job: Option<Receiver<LoadMessage>>,
     merge_job: Option<Receiver<MergeMessage>>,
+    /// Фоновая генерация PDF (этикетки / одиночная / быстрая).
+    generate_job: Option<GenerateJob>,
     /// Задание печати PDF, выполняемое в фоне: принтер и число страниц.
     print_job: Option<Receiver<Result<(String, usize), printing::PrintError>>>,
     /// Последний PDF, отправленный на печать (для действия «Открыть папку с PDF»).
@@ -1016,6 +1039,7 @@ impl DctoolsApp {
             progress: None,
             load_job: None,
             merge_job: None,
+            generate_job: None,
             print_job: None,
             last_print_path: None,
             show_print_reset_confirm: false,
@@ -1505,6 +1529,7 @@ impl DctoolsApp {
             || matches!(self.updates.phase, UpdatePhase::Downloading { .. })
             || self.load_job.is_some()
             || self.merge_job.is_some()
+            || self.generate_job.is_some()
             || self.pdf.job.is_some()
     }
 
@@ -1628,7 +1653,6 @@ impl DctoolsApp {
             );
             return;
         };
-        let zint = Zint::new(zint_path);
 
         let label = match dctools_labels::LabelSize::parse(&self.labels.size) {
             Ok(size) => size,
@@ -1677,73 +1701,66 @@ impl DctoolsApp {
         } else {
             format!("label-{}", size_key(&self.labels.size))
         };
+        if self.labels.use_jasper
+            && let Some(engine) = self.jasper_engine.as_ref()
+            && engine.template_for(&self.labels.size).is_none()
+        {
+            self.fail_generation(format!(
+                "Нет Jasper-шаблона для размера {} ({}) — выберите другой размер или встроенную вёрстку",
+                self.labels.size,
+                template_file(&self.labels.size)
+            ));
+            return;
+        }
+        let marks = items.len();
         let target = unique_pdf_path(
             &self.labels.output_dir,
             &filename_template,
-            items.len(),
+            marks,
             chrono::Local::now().naive_local(),
         );
-        if self.labels.use_jasper
-            && let Some(engine) = self.jasper_engine.as_ref()
-        {
-            if engine.template_for(&self.labels.size).is_none() {
-                self.fail_generation(format!(
-                    "Нет Jasper-шаблона для размера {} ({}) — выберите другой размер или встроенную вёрстку",
-                    self.labels.size,
-                    template_file(&self.labels.size)
-                ));
-                return;
-            }
-            match generate_jasper_pdf(
-                &zint,
-                engine,
-                &items,
-                &target,
-                &self.labels.size,
-                &JasperOptions {
-                    show_code: self.labels.show_code,
-                },
-            ) {
-                Ok(pages) => {
-                    self.labels.last_pdf = Some(target.clone());
-                    self.set_status(
-                        format!(
-                            "Готово (JasperReports): {} этикеток на {} стр. — {}",
-                            items.len(),
-                            pages,
-                            target.display()
+        let (sender, receiver) = channel();
+        let thread_target = target.clone();
+        let thread_size = self.labels.size.clone();
+        let jasper_engine = if self.labels.use_jasper {
+            self.jasper_engine.clone()
+        } else {
+            None
+        };
+        let show_code = self.labels.show_code;
+        std::thread::spawn(move || {
+            let zint = Zint::new(zint_path);
+            let result = if let Some(engine) = jasper_engine {
+                match generate_jasper_pdf(
+                    &zint,
+                    &engine,
+                    &items,
+                    &thread_target,
+                    &thread_size,
+                    &JasperOptions { show_code },
+                ) {
+                    Ok(pages) => Ok(GenerateSuccess {
+                        status: format!(
+                            "Готово (JasperReports): {marks} этикеток на {pages} стр. — {}",
+                            thread_target.display()
                         ),
-                        false,
-                    );
-                    self.show_generation_done(target, items.len(), started.elapsed());
+                    }),
+                    Err(err) => Err(format!("Ошибка генерации JasperReports: {err}")),
                 }
-                Err(err) => {
-                    self.fail_generation_at(
-                        format!("Ошибка генерации JasperReports: {err}"),
-                        target,
-                    );
+            } else {
+                match generate_sheet_pdf(&zint, &items, &thread_target, &options) {
+                    Ok(pages) => Ok(GenerateSuccess {
+                        status: format!(
+                            "Готово: {marks} этикеток на {pages} стр. — {}",
+                            thread_target.display()
+                        ),
+                    }),
+                    Err(err) => Err(format!("Ошибка генерации: {err}")),
                 }
-            }
-            return;
-        }
-        match generate_sheet_pdf(&zint, &items, &target, &options) {
-            Ok(pages) => {
-                self.labels.last_pdf = Some(target.clone());
-                self.set_status(
-                    format!(
-                        "Готово: {} этикеток на {} стр. — {}",
-                        items.len(),
-                        pages,
-                        target.display()
-                    ),
-                    false,
-                );
-                self.show_generation_done(target, items.len(), started.elapsed());
-            }
-            Err(err) => {
-                self.fail_generation_at(format!("Ошибка генерации: {err}"), target);
-            }
-        }
+            };
+            let _ = sender.send(result);
+        });
+        self.start_generate_job(GenerateKind::Labels, target, marks, receiver, started);
     }
 
     /// Открывает диалог выбора любых файлов и извлекает DataMatrix-коды.
@@ -3106,6 +3123,74 @@ impl DctoolsApp {
         self.show_generation_error(reason, path);
     }
 
+    /// Сразу открывает модалку со спиннером, не дожидаясь фоновой генерации.
+    fn begin_generation_modal(&mut self, target: &Path, marks: usize) {
+        let filename_time = chrono::Local::now().naive_local();
+        let mut data = self.build_print_confirm_data(target.to_path_buf());
+        data.label_count = marks.max(1);
+        let state = PrintConfirmState {
+            data,
+            copies: self.prefs.print_copies.clamp(1, 999),
+            quality_dpi: 300,
+            offset_x_mm: self.prefs.print_offset_x_mm,
+            offset_y_mm: self.prefs.print_offset_y_mm,
+            method: PrintMethod::from_pref(&self.prefs.print_mode),
+            open_folder_after: false,
+            thumbnail: None,
+            thumbnail_loaded: true,
+            phase: PrintConfirmPhase::Generating,
+            filename_time,
+        };
+        self.print_confirm = Some(state);
+        self.print_confirm_started = None;
+    }
+
+    fn start_generate_job(
+        &mut self,
+        kind: GenerateKind,
+        target: PathBuf,
+        marks: usize,
+        receiver: Receiver<Result<GenerateSuccess, String>>,
+        started: std::time::Instant,
+    ) {
+        self.begin_generation_modal(&target, marks);
+        self.generate_job = Some(GenerateJob {
+            kind,
+            target,
+            marks,
+            started,
+            receiver,
+        });
+    }
+
+    fn poll_generate(&mut self, ctx: &egui::Context) {
+        let Some(job) = self.generate_job.take() else {
+            return;
+        };
+        match job.receiver.try_recv() {
+            Ok(Ok(success)) => {
+                match job.kind {
+                    GenerateKind::Labels => self.labels.last_pdf = Some(job.target.clone()),
+                    GenerateKind::Single => self.single.last_pdf = Some(job.target.clone()),
+                    GenerateKind::Quick => self.quick.last_pdf = Some(job.target.clone()),
+                }
+                self.set_status(success.status, false);
+                self.show_generation_done(job.target, job.marks, job.started.elapsed());
+                ctx.request_repaint();
+            }
+            Ok(Err(reason)) => {
+                self.fail_generation_at(reason, job.target);
+            }
+            Err(TryRecvError::Empty) => {
+                ctx.request_repaint_after(Duration::from_millis(50));
+                self.generate_job = Some(job);
+            }
+            Err(TryRecvError::Disconnected) => {
+                self.fail_generation_at("Генерация PDF прервана".to_string(), job.target);
+            }
+        }
+    }
+
     fn confirm_print_confirm(&mut self, trial: bool) {
         let Some(state) = self.print_confirm.as_ref() else {
             return;
@@ -3588,7 +3673,6 @@ impl DctoolsApp {
             );
             return;
         };
-        let zint = Zint::new(zint_path);
         let label = match dctools_labels::LabelSize::parse(&self.single.size) {
             Ok(size) => size,
             Err(err) => {
@@ -3618,16 +3702,19 @@ impl DctoolsApp {
             1,
             chrono::Local::now().naive_local(),
         );
-        match generate_sheet_pdf(&zint, &[item], &target, &options) {
-            Ok(_) => {
-                self.single.last_pdf = Some(target.clone());
-                self.set_status(format!("Готово: этикетка — {}", target.display()), false);
-                self.show_generation_done(target, 1, started.elapsed());
-            }
-            Err(err) => {
-                self.fail_generation_at(format!("Ошибка генерации: {err}"), target);
-            }
-        }
+        let (sender, receiver) = channel();
+        let thread_target = target.clone();
+        std::thread::spawn(move || {
+            let zint = Zint::new(zint_path);
+            let result = match generate_sheet_pdf(&zint, &[item], &thread_target, &options) {
+                Ok(_) => Ok(GenerateSuccess {
+                    status: format!("Готово: этикетка — {}", thread_target.display()),
+                }),
+                Err(err) => Err(format!("Ошибка генерации: {err}")),
+            };
+            let _ = sender.send(result);
+        });
+        self.start_generate_job(GenerateKind::Single, target, 1, receiver, started);
     }
 
     fn quick_generate(&mut self) {
@@ -3643,7 +3730,6 @@ impl DctoolsApp {
             );
             return;
         };
-        let zint = Zint::new(zint_path);
         let mut base: Vec<String> = Vec::new();
         if let Some(heading) = non_empty(&self.quick.heading) {
             base.push(heading);
@@ -3670,29 +3756,29 @@ impl DctoolsApp {
                 }
             })
             .collect();
+        let marks = codes.len();
         let target = unique_pdf_path(
             &self.quick.output_dir,
             "a4",
-            codes.len(),
+            marks,
             chrono::Local::now().naive_local(),
         );
-        match generate_codes_pdf(&zint, &pages, &target) {
-            Ok(pages) => {
-                self.quick.last_pdf = Some(target.clone());
-                self.set_status(
-                    format!(
-                        "Готово: {} стр., по одному коду на лист — {}",
-                        pages,
-                        target.display()
+        let (sender, receiver) = channel();
+        let thread_target = target.clone();
+        std::thread::spawn(move || {
+            let zint = Zint::new(zint_path);
+            let result = match generate_codes_pdf(&zint, &pages, &thread_target) {
+                Ok(page_count) => Ok(GenerateSuccess {
+                    status: format!(
+                        "Готово: {page_count} стр., по одному коду на лист — {}",
+                        thread_target.display()
                     ),
-                    false,
-                );
-                self.show_generation_done(target, codes.len(), started.elapsed());
-            }
-            Err(err) => {
-                self.fail_generation_at(format!("Ошибка генерации: {err}"), target);
-            }
-        }
+                }),
+                Err(err) => Err(format!("Ошибка генерации: {err}")),
+            };
+            let _ = sender.send(result);
+        });
+        self.start_generate_job(GenerateKind::Quick, target, marks, receiver, started);
     }
 
     fn ensure_pdf_in_queue(&mut self, path: PathBuf) {
@@ -4708,6 +4794,7 @@ impl eframe::App for DctoolsApp {
         self.poll_updates(ctx);
         self.poll_load(ctx);
         self.poll_merge(ctx);
+        self.poll_generate(ctx);
         self.poll_pdf(ctx);
         self.poll_print(ctx);
         self.sync_rounded_region(ctx);
