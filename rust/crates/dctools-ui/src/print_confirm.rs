@@ -237,7 +237,6 @@ struct Colors {
     secondary: egui::Color32,
     muted: egui::Color32,
     border_strong: egui::Color32,
-    accent_light: egui::Color32,
     accent_soft: egui::Color32,
     accent_border: egui::Color32,
     warn: egui::Color32,
@@ -264,7 +263,6 @@ fn colors(palette: &Palette) -> Colors {
         secondary: mix(palette.text, palette.muted, 0.55),
         muted: palette.muted,
         border_strong: mix(palette.border, palette.text, 0.12),
-        accent_light: mix(palette.accent, egui::Color32::WHITE, 0.16),
         accent_soft: palette.accent_soft,
         accent_border: with_alpha(palette.accent, 90),
         warn,
@@ -283,7 +281,7 @@ pub fn show(ctx: &egui::Context, state: &mut PrintConfirmState) -> PrintConfirmA
     let c = colors(&palette);
     let screen = ctx.screen_rect();
     let width = MODAL_WIDTH.min(screen.width() * 0.92).max(320.0);
-    let height = (screen.height() * 0.90).clamp(340.0, 620.0);
+    let height = (screen.height() * 0.94).clamp(340.0, 640.0);
     let body_height = (height - HEADER_HEIGHT - FOOTER_HEIGHT).max(120.0);
 
     let overlay = ctx.layer_painter(egui::LayerId::background());
@@ -430,7 +428,9 @@ pub fn show(ctx: &egui::Context, state: &mut PrintConfirmState) -> PrintConfirmA
                             .color(palette.text),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = 8.0;
+                        // Зазор задаём явно: вложенный icon-child внутри кнопки
+                        // больше не сдвигает курсор RTL-раскладки.
+                        ui.spacing_mut().item_spacing.x = 0.0;
                         let print_label =
                             print_all_button_label(state.data.label_count, state.copies);
                         if action_button(
@@ -443,17 +443,19 @@ pub fn show(ctx: &egui::Context, state: &mut PrintConfirmState) -> PrintConfirmA
                         ) {
                             action = PrintConfirmAction::PrintAll;
                         }
-                        if trial_button_visible(state.data.label_count, state.copies)
-                            && action_button(
+                        ui.add_space(8.0);
+                        if trial_button_visible(state.data.label_count, state.copies) {
+                            if action_button(
                                 ui,
                                 &palette,
                                 &c,
                                 "Пробная 1 марки",
-                                ActionKind::Secondary,
+                                ActionKind::Ghost,
                                 Some("printer"),
-                            )
-                        {
-                            action = PrintConfirmAction::Trial;
+                            ) {
+                                action = PrintConfirmAction::Trial;
+                            }
+                            ui.add_space(8.0);
                         }
                         if action_button(ui, &palette, &c, "Отмена", ActionKind::Ghost, None)
                         {
@@ -1081,18 +1083,36 @@ fn icon_square(
     let _ = palette;
 }
 
-fn badge_pill(ui: &mut egui::Ui, palette: &Palette, c: &Colors, text: &str) {
+fn badge_pill(ui: &mut egui::Ui, _palette: &Palette, _c: &Colors, text: &str) {
+    let text_color = egui::Color32::from_rgb(0xa7, 0x8b, 0xfa);
+    let fill = egui::Color32::from_rgba_unmultiplied(139, 92, 246, 41);
+    let border = egui::Color32::from_rgba_unmultiplied(139, 92, 246, 115);
+    let galley = ui.painter().layout_no_wrap(
+        text.to_string(),
+        egui::FontId::proportional(10.0),
+        text_color,
+    );
+    let width = galley.size().x + 14.0;
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 18.0), egui::Sense::hover());
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(rect)
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+    );
     egui::Frame::new()
-        .fill(c.accent_soft)
-        .stroke(egui::Stroke::new(1.0_f32, c.accent_border))
+        .fill(fill)
+        .stroke(egui::Stroke::new(1.0_f32, border))
         .corner_radius(egui::CornerRadius::same(9))
         .inner_margin(egui::Margin::symmetric(7, 2))
-        .show(ui, |ui| {
-            ui.label(
-                egui::RichText::new(text)
-                    .size(9.5)
-                    .strong()
-                    .color(palette.accent),
+        .show(&mut child, |ui| {
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(text)
+                        .size(10.0)
+                        .strong()
+                        .color(text_color),
+                )
+                .selectable(false),
             );
         });
 }
@@ -1147,61 +1167,20 @@ fn close_button(ui: &mut egui::Ui, palette: &Palette) -> bool {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ActionKind {
     Primary,
-    Secondary,
     Ghost,
-}
-
-/// Вертикальный градиент внутри прямоугольника со скруглёнными углами.
-fn paint_vertical_gradient(
-    painter: &egui::Painter,
-    rect: egui::Rect,
-    top: egui::Color32,
-    bottom: egui::Color32,
-    radius: u8,
-) {
-    let height = rect.height().max(1.0);
-    let r = f32::from(radius);
-    let rows = height.ceil().max(1.0) as i32;
-    for row in 0..rows {
-        let y0 = rect.top() + row as f32;
-        let y1 = (y0 + 1.0).min(rect.bottom());
-        if y1 <= y0 {
-            continue;
-        }
-        let mid = (y0 + y1) * 0.5;
-        let inset = if mid < rect.top() + r {
-            let dy = rect.top() + r - mid;
-            r - (r * r - dy * dy).max(0.0).sqrt()
-        } else if mid > rect.bottom() - r {
-            let dy = mid - (rect.bottom() - r);
-            r - (r * r - dy * dy).max(0.0).sqrt()
-        } else {
-            0.0
-        };
-        let t = ((mid - rect.top()) / height).clamp(0.0, 1.0);
-        painter.rect_filled(
-            egui::Rect::from_min_max(
-                egui::pos2(rect.left() + inset, y0),
-                egui::pos2(rect.right() - inset, y1),
-            ),
-            0.0,
-            mix(top, bottom, t),
-        );
-    }
 }
 
 fn action_button(
     ui: &mut egui::Ui,
-    palette: &Palette,
-    c: &Colors,
+    _palette: &Palette,
+    _c: &Colors,
     label: &str,
     kind: ActionKind,
     icon: Option<&str>,
 ) -> bool {
     let text_color = match kind {
-        ActionKind::Primary => contrast_ink(palette.accent),
-        ActionKind::Secondary => palette.text,
-        ActionKind::Ghost => c.secondary,
+        ActionKind::Primary => egui::Color32::WHITE,
+        ActionKind::Ghost => egui::Color32::from_rgb(0xa8, 0xb3, 0xc7),
     };
     let font = egui::FontId::new(11.0, egui::FontFamily::Name("ui-bold".into()));
     let galley = ui
@@ -1218,74 +1197,43 @@ fn action_button(
     } else {
         rect
     };
-    let (fill, gradient_top, stroke, text) = match kind {
+    let (fill, stroke, text) = match kind {
         ActionKind::Primary => {
-            let brighten = |color: egui::Color32| {
-                if hovered {
-                    mix(color, egui::Color32::WHITE, 0.08)
-                } else {
-                    color
-                }
-            };
-            let top = brighten(c.accent_light);
-            let bottom = brighten(palette.accent);
-            let (top, bottom) = if pressed {
-                (
-                    mix(top, egui::Color32::BLACK, 0.08),
-                    mix(bottom, egui::Color32::BLACK, 0.12),
-                )
+            let base = if hovered {
+                egui::Color32::from_rgb(0x9b, 0x6d, 0xff)
             } else {
-                (top, bottom)
+                egui::Color32::from_rgb(0x7c, 0x3a, 0xed)
+            };
+            let fill = if pressed {
+                mix(base, egui::Color32::BLACK, 0.12)
+            } else {
+                base
             };
             (
-                bottom,
-                Some(top),
-                egui::Stroke::new(1.0_f32, c.accent_light),
-                contrast_ink(bottom),
+                fill,
+                egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(0xa7, 0x8b, 0xfa)),
+                egui::Color32::WHITE,
             )
         }
-        ActionKind::Secondary => (
-            if hovered {
-                palette.card_alt
-            } else {
-                if palette.dark {
-                    palette.card
-                } else {
-                    egui::Color32::WHITE
-                }
-            },
-            None,
-            egui::Stroke::new(1.0_f32, c.border_strong),
-            palette.text,
-        ),
         ActionKind::Ghost => (
             if hovered {
-                palette.card_alt
+                egui::Color32::from_rgba_unmultiplied(255, 255, 255, 10)
             } else {
                 egui::Color32::TRANSPARENT
             },
-            None,
-            if hovered {
-                egui::Stroke::new(1.0_f32, palette.border)
-            } else {
-                egui::Stroke::NONE
-            },
-            if hovered { palette.text } else { c.secondary },
+            egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(0x26, 0x2d, 0x3b)),
+            egui::Color32::from_rgb(0xa8, 0xb3, 0xc7),
         ),
     };
     if matches!(kind, ActionKind::Primary) {
         ui.painter().rect_filled(
             rect.translate(egui::vec2(0.0, 2.0)),
             egui::CornerRadius::same(5),
-            with_alpha(palette.accent, 60),
+            with_alpha(egui::Color32::from_rgb(0x7c, 0x3a, 0xed), 60),
         );
     }
-    if let Some(top) = gradient_top {
-        paint_vertical_gradient(ui.painter(), draw_rect, top, fill, 5);
-    } else {
-        ui.painter()
-            .rect_filled(draw_rect, egui::CornerRadius::same(5), fill);
-    }
+    ui.painter()
+        .rect_filled(draw_rect, egui::CornerRadius::same(5), fill);
     if stroke != egui::Stroke::NONE {
         ui.painter().rect_stroke(
             draw_rect,
@@ -1303,14 +1251,12 @@ fn action_button(
             egui::pos2(start_x + icon_size / 2.0, draw_rect.center().y),
             egui::vec2(icon_size, icon_size),
         );
-        ui.allocate_new_ui(
-            egui::UiBuilder::new().max_rect(icon_rect).layout(
-                egui::Layout::centered_and_justified(egui::Direction::TopDown),
-            ),
-            |ui| {
-                ui.add(image);
-            },
-        );
+        // new_child, а не allocate_new_ui: иконка рисуется внутри уже
+        // выделенной кнопки и не должна резервировать место в футере.
+        let mut icon_ui = ui.new_child(egui::UiBuilder::new().max_rect(icon_rect).layout(
+            egui::Layout::centered_and_justified(egui::Direction::TopDown),
+        ));
+        icon_ui.add(image);
     }
     ui.painter().galley(
         egui::pos2(
