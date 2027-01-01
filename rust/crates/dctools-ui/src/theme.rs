@@ -184,6 +184,11 @@ pub struct Palette {
 
 /// Применяет скин к контексту egui.
 pub fn apply(ctx: &egui::Context, skin: Skin) {
+    // Иконки приложения — встроенные SVG через bytes://. Без загрузчика
+    // egui рисует вместо них красные треугольники-заглушки, поэтому
+    // регистрируем загрузчики централизованно при применении темы.
+    // Повторный вызов безопасен: egui_extras не ставит дубликаты.
+    egui_extras::install_image_loaders(ctx);
     install_fonts(ctx);
     let p = skin.palette();
     let mut style = (*ctx.style()).clone();
@@ -419,6 +424,18 @@ pub fn logo(size: f32) -> egui::Image<'static> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn apply_installs_svg_image_loader() {
+        let ctx = egui::Context::default();
+        const SVG_LOADER_ID: &str = "egui_extras::loaders::svg_loader::SvgLoader";
+        assert!(!ctx.is_loader_installed(SVG_LOADER_ID));
+        apply(&ctx, Skin::Sapphire);
+        assert!(ctx.is_loader_installed(SVG_LOADER_ID));
+        // Повторное применение темы не должно ломать загрузчики.
+        apply(&ctx, Skin::SapphireLight);
+        assert!(ctx.is_loader_installed(SVG_LOADER_ID));
+    }
 
     #[test]
     fn close_icon_is_registered() {
