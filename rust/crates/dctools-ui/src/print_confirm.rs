@@ -4,16 +4,19 @@
 //! Вся бизнес-логика печати и генерации PDF остаётся в `app.rs` и `printing.rs`:
 //! окно только показывает параметры и возвращает выбранное действие.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
+use chrono::NaiveDateTime;
 use eframe::egui;
 
 use crate::theme::{self, Palette};
 
-const MODAL_WIDTH: f32 = 640.0;
+const MODAL_WIDTH: f32 = 660.0;
 const HEADER_HEIGHT: f32 = 44.0;
 const FOOTER_HEIGHT: f32 = 52.0;
 const BODY_PADDING: f32 = 12.0;
+const DONE_BODY_HEIGHT: f32 = 300.0;
 
 /// Вид статусной пилюли принтера.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,9 +82,39 @@ pub struct PrintConfirmData {
     pub printer_status_kind: StatusPill,
     pub job_name: String,
     pub template: String,
+    /// Идентификатор шаблона для имени PDF: `label-25x25`, `a4` и т. п.
+    pub filename_template: String,
     pub size_label: String,
     pub size_badge: String,
     pub warnings: Vec<PrintWarning>,
+}
+
+/// Данные успешного завершения печати для экрана «Готово».
+#[derive(Debug, Clone)]
+pub struct PrintDoneInfo {
+    pub file_path: PathBuf,
+    pub filename: String,
+    pub marks: usize,
+    pub bytes: u64,
+    pub elapsed: Duration,
+    pub quality_dpi: u32,
+}
+
+/// Данные ошибки печати для экрана «Не удалось сохранить PDF».
+#[derive(Debug, Clone)]
+pub struct PrintErrorInfo {
+    pub file_path: PathBuf,
+    pub filename: String,
+    pub reason: String,
+}
+
+/// Страница одной модалки: форма, ожидание задания или результат.
+#[derive(Debug, Clone)]
+pub enum PrintConfirmPhase {
+    Form,
+    Generating,
+    Done(PrintDoneInfo),
+    DoneError(PrintErrorInfo),
 }
 
 /// Состояние открытого окна подтверждения печати.
@@ -95,6 +128,20 @@ pub struct PrintConfirmState {
     pub open_folder_after: bool,
     pub thumbnail: Option<egui::TextureHandle>,
     pub thumbnail_loaded: bool,
+    pub phase: PrintConfirmPhase,
+    /// Время, из которого строится предпросмотр имени файла варианта B.
+    pub filename_time: NaiveDateTime,
+}
+
+impl PrintConfirmState {
+    #[must_use]
+    pub fn preview_filename(&self) -> String {
+        filename_for(
+            &self.data.filename_template,
+            self.data.label_count,
+            self.filename_time,
+        )
+    }
 }
 
 /// Действие, выбранное пользователем в окне подтверждения.
@@ -102,9 +149,47 @@ pub struct PrintConfirmState {
 pub enum PrintConfirmAction {
     None,
     Cancel,
+    Close,
     Trial,
     PrintAll,
     FillBeforePrint,
+    OpenPdf,
+    ShowInFolder,
+    Repeat,
+}
+
+/// Имя PDF по варианту B: `DCTools_<шаблон>_<N>мар_<дата>_<время>.pdf`.
+#[must_use]
+pub fn filename_for(template: &str, marks: usize, now: NaiveDateTime) -> String {
+    let mut safe = String::new();
+    for ch in template.trim().chars() {
+        if ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.') {
+            safe.push(ch);
+        } else if ch.is_whitespace() {
+            safe.push('_');
+        }
+    }
+    let safe = safe.trim_matches(['_', '.']);
+    let template = if safe.is_empty() { "label" } else { safe };
+    format!(
+        "DCTools_{template}_{}мар_{}.pdf",
+        marks.max(1),
+        now.format("%Y-%m-%d_%H%M")
+    )
+}
+
+/// Подбирает свободное имя по варианту B: при совпадении добавляет `_1`, `_2`.
+#[must_use]
+pub fn unique_pdf_path(dir: &Path, template: &str, marks: usize, now: NaiveDateTime) -> PathBuf {
+    let base = filename_for(template, marks, now);
+    let stem = base.strip_suffix(".pdf").unwrap_or(&base);
+    let mut candidate = dir.join(&base);
+    let mut index = 1usize;
+    while candidate.exists() {
+        candidate = dir.join(format!("{stem}_{index}.pdf"));
+        index += 1;
+    }
+    candidate
 }
 
 /// Русское склонение после числа: «1 марка», «2 марки», «5 марок».
@@ -246,6 +331,14 @@ struct Colors {
     success: egui::Color32,
     success_soft: egui::Color32,
     success_border: egui::Color32,
+    success_text: egui::Color32,
+    success_file: egui::Color32,
+    success_badge: egui::Color32,
+    danger: egui::Color32,
+    danger_soft: egui::Color32,
+    danger_border: egui::Color32,
+    danger_text: egui::Color32,
+    danger_file: egui::Color32,
 }
 
 fn colors(palette: &Palette) -> Colors {
@@ -258,6 +351,24 @@ fn colors(palette: &Palette) -> Colors {
         egui::Color32::from_rgb(0xfc, 0xd3, 0x4d)
     } else {
         egui::Color32::from_rgb(0x92, 0x40, 0x0e)
+    };
+    let danger = palette.danger;
+    let (success_text, success_file, success_badge) = if palette.dark {
+        (
+            egui::Color32::from_rgb(0xbb, 0xf7, 0xd0),
+            egui::Color32::from_rgb(0xa7, 0xf3, 0xd0),
+            egui::Color32::from_rgb(0x86, 0xef, 0xac),
+        )
+    } else {
+        (palette.success, palette.success, palette.success)
+    };
+    let (danger_text, danger_file) = if palette.dark {
+        (
+            egui::Color32::from_rgb(0xfe, 0xcd, 0xd3),
+            egui::Color32::from_rgb(0xfe, 0xcd, 0xd3),
+        )
+    } else {
+        (danger, danger)
     };
     Colors {
         secondary: mix(palette.text, palette.muted, 0.55),
@@ -272,6 +383,14 @@ fn colors(palette: &Palette) -> Colors {
         success: palette.success,
         success_soft: with_alpha(palette.success, 28),
         success_border: with_alpha(palette.success, 90),
+        success_text,
+        success_file,
+        success_badge,
+        danger,
+        danger_soft: with_alpha(danger, 31),
+        danger_border: with_alpha(danger, 102),
+        danger_text,
+        danger_file,
     }
 }
 
@@ -281,7 +400,16 @@ pub fn show(ctx: &egui::Context, state: &mut PrintConfirmState) -> PrintConfirmA
     let c = colors(&palette);
     let screen = ctx.screen_rect();
     let width = MODAL_WIDTH.min(screen.width() * 0.92).max(320.0);
-    let height = (screen.height() * 0.94).clamp(340.0, 640.0);
+    let phase = state.phase.clone();
+    let is_done_screen = matches!(
+        phase,
+        PrintConfirmPhase::Done(_) | PrintConfirmPhase::DoneError(_)
+    );
+    let height = if is_done_screen {
+        (HEADER_HEIGHT + DONE_BODY_HEIGHT + FOOTER_HEIGHT).min((screen.height() * 0.94).max(300.0))
+    } else {
+        (screen.height() * 0.94).clamp(340.0, 640.0)
+    };
     let body_height = (height - HEADER_HEIGHT - FOOTER_HEIGHT).max(120.0);
 
     let overlay = ctx.layer_painter(egui::LayerId::background());
@@ -321,8 +449,15 @@ pub fn show(ctx: &egui::Context, state: &mut PrintConfirmState) -> PrintConfirmA
         ui.set_max_size(egui::vec2(width, height));
         ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
 
+        let dismiss_action = if is_done_screen {
+            PrintConfirmAction::Close
+        } else if matches!(phase, PrintConfirmPhase::Generating) {
+            PrintConfirmAction::None
+        } else {
+            PrintConfirmAction::Cancel
+        };
         if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
-            action = PrintConfirmAction::Cancel;
+            action = dismiss_action;
         }
         if !new_session {
             let click_pos = ui.input(|input| {
@@ -334,11 +469,34 @@ pub fn show(ctx: &egui::Context, state: &mut PrintConfirmState) -> PrintConfirmA
             if let Some(pos) = click_pos
                 && !window_rect.contains(pos)
             {
-                action = PrintConfirmAction::Cancel;
+                action = dismiss_action;
             }
         }
 
         // HEADER
+        let (head_icon, head_icon_bg, head_title, head_badge, head_badge_kind) = match &phase {
+            PrintConfirmPhase::Done(_) => (
+                c.success,
+                c.success_soft,
+                "Печать завершена",
+                "✓ Готово".to_string(),
+                BadgeKind::Success,
+            ),
+            PrintConfirmPhase::DoneError(_) => (
+                c.danger,
+                c.danger_soft,
+                "Печать этикеток",
+                "Ошибка".to_string(),
+                BadgeKind::Danger,
+            ),
+            PrintConfirmPhase::Form | PrintConfirmPhase::Generating => (
+                palette.accent,
+                c.accent_soft,
+                "Печать этикеток",
+                marks_phrase(state.data.label_count),
+                BadgeKind::Accent,
+            ),
+        };
         let header = egui::Frame::new()
             .fill(palette.card)
             .inner_margin(egui::Margin::symmetric(12, 0))
@@ -348,25 +506,21 @@ pub fn show(ctx: &egui::Context, state: &mut PrintConfirmState) -> PrintConfirmA
                 ui.set_max_height(HEADER_HEIGHT);
                 ui.horizontal_centered(|ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
-                    icon_square(
-                        ui,
-                        &palette,
-                        "printer",
-                        palette.accent,
-                        c.accent_soft,
-                        22.0,
-                        13.0,
-                    );
+                    icon_square(ui, &palette, "printer", head_icon, head_icon_bg, 22.0, 13.0);
                     ui.label(
-                        egui::RichText::new("Печать этикеток")
+                        egui::RichText::new(head_title)
                             .size(13.0)
                             .strong()
                             .color(palette.text),
                     );
-                    badge_pill(ui, &palette, &c, &marks_phrase(state.data.label_count));
+                    badge_pill(ui, &palette, &c, &head_badge, head_badge_kind);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if close_button(ui, &palette) {
-                            action = PrintConfirmAction::Cancel;
+                            action = if is_done_screen {
+                                PrintConfirmAction::Close
+                            } else {
+                                PrintConfirmAction::Cancel
+                            };
                         }
                     });
                 });
@@ -378,37 +532,44 @@ pub fn show(ctx: &egui::Context, state: &mut PrintConfirmState) -> PrintConfirmA
         );
 
         // BODY
-        ui.allocate_ui_with_layout(
-            egui::vec2(width, body_height),
-            egui::Layout::top_down(egui::Align::Min),
-            |ui| {
-                ui.set_min_size(egui::vec2(width, body_height));
-                ui.set_max_size(egui::vec2(width, body_height));
-                egui::ScrollArea::vertical()
-                    .id_salt("print_confirm_body")
-                    .auto_shrink([false, false])
-                    .max_height(body_height)
-                    .show(ui, |ui| {
-                        egui::Frame::new()
-                            .inner_margin(egui::Margin::same(BODY_PADDING as i8))
+        match &phase {
+            PrintConfirmPhase::Form | PrintConfirmPhase::Generating => {
+                ui.allocate_ui_with_layout(
+                    egui::vec2(width, body_height),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        ui.set_min_size(egui::vec2(width, body_height));
+                        ui.set_max_size(egui::vec2(width, body_height));
+                        egui::ScrollArea::vertical()
+                            .id_salt("print_confirm_body")
+                            .auto_shrink([false, false])
+                            .max_height(body_height)
                             .show(ui, |ui| {
-                                ui.set_width(ui.available_width());
-                                ui.spacing_mut().item_spacing.y = 12.0;
-                                summary_section(ui, &palette, &c, state);
-                                settings_section(ui, &palette, &c, state);
-                                if !state.data.warnings.is_empty() {
-                                    warnings_box(
-                                        ui,
-                                        &palette,
-                                        &c,
-                                        &state.data.warnings,
-                                        &mut action,
-                                    );
-                                }
+                                egui::Frame::new()
+                                    .inner_margin(egui::Margin::same(BODY_PADDING as i8))
+                                    .show(ui, |ui| {
+                                        ui.set_width(ui.available_width());
+                                        ui.spacing_mut().item_spacing.y = 12.0;
+                                        summary_section(ui, &palette, &c, state);
+                                        settings_section(ui, &palette, &c, state);
+                                        if !state.data.warnings.is_empty() {
+                                            warnings_box(
+                                                ui,
+                                                &palette,
+                                                &c,
+                                                &state.data.warnings,
+                                                &mut action,
+                                            );
+                                        }
+                                    });
                             });
-                    });
-            },
-        );
+                    },
+                );
+            }
+            PrintConfirmPhase::Done(_) | PrintConfirmPhase::DoneError(_) => {
+                done_body(ui, body_height, &palette, &c, &phase, &mut action);
+            }
+        }
 
         // FOOTER
         let footer = egui::Frame::new()
@@ -418,51 +579,117 @@ pub fn show(ctx: &egui::Context, state: &mut PrintConfirmState) -> PrintConfirmA
                 ui.set_width(width - 24.0);
                 ui.set_min_height(FOOTER_HEIGHT);
                 ui.set_max_height(FOOTER_HEIGHT);
-                ui.horizontal_centered(|ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    let footer_label = footer_prints_label(state.data.label_count, state.copies);
-                    ui.label(
-                        egui::RichText::new(footer_label)
-                            .size(10.0)
-                            .strong()
-                            .color(palette.text),
-                    );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        // Зазор задаём явно: вложенный icon-child внутри кнопки
-                        // больше не сдвигает курсор RTL-раскладки.
-                        ui.spacing_mut().item_spacing.x = 0.0;
-                        let print_label =
-                            print_all_button_label(state.data.label_count, state.copies);
-                        if action_button(
-                            ui,
-                            &palette,
-                            &c,
-                            &print_label,
-                            ActionKind::Primary,
-                            Some("printer"),
-                        ) {
-                            action = PrintConfirmAction::PrintAll;
-                        }
-                        ui.add_space(8.0);
-                        if trial_button_visible(state.data.label_count, state.copies) {
-                            if action_button(
-                                ui,
-                                &palette,
-                                &c,
-                                "Пробная 1 марки",
-                                ActionKind::Ghost,
-                                Some("printer"),
-                            ) {
-                                action = PrintConfirmAction::Trial;
-                            }
-                            ui.add_space(8.0);
-                        }
-                        if action_button(ui, &palette, &c, "Отмена", ActionKind::Ghost, None)
-                        {
-                            action = PrintConfirmAction::Cancel;
-                        }
-                    });
-                });
+                let generating = matches!(phase, PrintConfirmPhase::Generating);
+                match &phase {
+                    PrintConfirmPhase::Form | PrintConfirmPhase::Generating => {
+                        ui.horizontal_centered(|ui| {
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            let footer_label =
+                                footer_prints_label(state.data.label_count, state.copies);
+                            ui.label(
+                                egui::RichText::new(footer_label)
+                                    .size(10.0)
+                                    .strong()
+                                    .color(palette.text),
+                            );
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    // Зазор задаём явно: вложенный icon-child внутри кнопки
+                                    // больше не сдвигает курсор RTL-раскладки.
+                                    ui.spacing_mut().item_spacing.x = 0.0;
+                                    let print_label = if generating {
+                                        "Генерация…".to_string()
+                                    } else {
+                                        print_all_button_label(state.data.label_count, state.copies)
+                                    };
+                                    if action_button_impl(
+                                        ui,
+                                        &palette,
+                                        &c,
+                                        &print_label,
+                                        ActionKind::Primary,
+                                        if generating { None } else { Some("printer") },
+                                        ButtonBehavior {
+                                            enabled: !generating,
+                                            spinner: generating,
+                                        },
+                                    ) {
+                                        action = PrintConfirmAction::PrintAll;
+                                    }
+                                    ui.add_space(8.0);
+                                    if trial_button_visible(state.data.label_count, state.copies) {
+                                        if action_button_impl(
+                                            ui,
+                                            &palette,
+                                            &c,
+                                            "Пробная 1 марки",
+                                            ActionKind::Ghost,
+                                            Some("printer"),
+                                            ButtonBehavior {
+                                                enabled: !generating,
+                                                spinner: false,
+                                            },
+                                        ) {
+                                            action = PrintConfirmAction::Trial;
+                                        }
+                                        ui.add_space(8.0);
+                                    }
+                                    if action_button(
+                                        ui,
+                                        &palette,
+                                        &c,
+                                        "Отмена",
+                                        ActionKind::Ghost,
+                                        None,
+                                    ) {
+                                        action = PrintConfirmAction::Cancel;
+                                    }
+                                },
+                            );
+                        });
+                    }
+                    PrintConfirmPhase::Done(_) | PrintConfirmPhase::DoneError(_) => {
+                        let close_w = action_button_width(ui, "Закрыть", None, false);
+                        let repeat_w =
+                            action_button_width(ui, "Напечатать ещё", Some("refresh-cw"), false);
+                        let total_w = close_w + 8.0 + repeat_w;
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(ui.available_width(), FOOTER_HEIGHT),
+                            egui::Layout::top_down(egui::Align::Center),
+                            |ui| {
+                                ui.add_space((FOOTER_HEIGHT - 32.0) / 2.0);
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(total_w, 32.0),
+                                    egui::Layout::left_to_right(egui::Align::Center),
+                                    |ui| {
+                                        ui.spacing_mut().item_spacing.x = 8.0;
+                                        if action_button(
+                                            ui,
+                                            &palette,
+                                            &c,
+                                            "Закрыть",
+                                            ActionKind::Ghost,
+                                            None,
+                                        ) {
+                                            action = PrintConfirmAction::Close;
+                                        }
+                                        if action_button(
+                                            ui,
+                                            &palette,
+                                            &c,
+                                            "Напечатать ещё",
+                                            ActionKind::Secondary,
+                                            Some("refresh-cw"),
+                                        ) {
+                                            action = PrintConfirmAction::Repeat;
+                                        }
+                                    },
+                                );
+                            },
+                        );
+                    }
+                }
             });
         ui.painter().hline(
             footer.response.rect.x_range(),
@@ -472,6 +699,240 @@ pub fn show(ctx: &egui::Context, state: &mut PrintConfirmState) -> PrintConfirmA
     });
 
     action
+}
+
+fn format_size_ru(bytes: u64) -> String {
+    const KIB: f64 = 1024.0;
+    let value = bytes as f64;
+    if value >= KIB * KIB * KIB {
+        format!("{:.2} ГБ", value / (KIB * KIB * KIB)).replace('.', ",")
+    } else if value >= KIB * KIB {
+        format!("{:.1} МБ", value / (KIB * KIB)).replace('.', ",")
+    } else if value >= KIB {
+        format!("{:.0} КБ", value / KIB)
+    } else {
+        format!("{bytes} Б")
+    }
+}
+
+fn done_body(
+    ui: &mut egui::Ui,
+    body_height: f32,
+    palette: &Palette,
+    c: &Colors,
+    phase: &PrintConfirmPhase,
+    action: &mut PrintConfirmAction,
+) {
+    let (is_error, file_path, filename, subtitle_job) = match phase {
+        PrintConfirmPhase::Done(info) => {
+            let mut job = egui::text::LayoutJob::default();
+            let normal = egui::TextFormat {
+                font_id: egui::FontId::proportional(11.5),
+                color: c.secondary,
+                ..Default::default()
+            };
+            let bold = egui::TextFormat {
+                font_id: egui::FontId::new(11.5, egui::FontFamily::Name("ui-bold".into())),
+                color: palette.text,
+                ..Default::default()
+            };
+            job.append(&marks_phrase(info.marks), 0.0, bold.clone());
+            job.append(" отправлено на печать · ", 0.0, normal.clone());
+            job.append(&format_size_ru(info.bytes), 0.0, bold);
+            let seconds = info.elapsed.as_secs().max(1);
+            job.append(
+                &format!(" · ~{seconds} сек при {} DPI", info.quality_dpi),
+                0.0,
+                normal,
+            );
+            (false, info.file_path.clone(), info.filename.clone(), job)
+        }
+        PrintConfirmPhase::DoneError(info) => {
+            let mut job = egui::text::LayoutJob::default();
+            let normal = egui::TextFormat {
+                font_id: egui::FontId::proportional(11.5),
+                color: c.secondary,
+                ..Default::default()
+            };
+            let bold = egui::TextFormat {
+                font_id: egui::FontId::new(11.5, egui::FontFamily::Name("ui-bold".into())),
+                color: palette.text,
+                ..Default::default()
+            };
+            job.append("Причина: ", 0.0, bold);
+            job.append(
+                &format!(
+                    "{}.\nОсвободите место или выберите другую папку.",
+                    info.reason.trim_end_matches('.')
+                ),
+                0.0,
+                normal,
+            );
+            (true, info.file_path.clone(), info.filename.clone(), job)
+        }
+        _ => return,
+    };
+    let fill = if is_error {
+        c.danger_soft
+    } else {
+        c.success_soft
+    };
+    let border = if is_error {
+        c.danger_border
+    } else {
+        c.success_border
+    };
+    let accent = if is_error { c.danger } else { c.success };
+    let title = if is_error {
+        "Не удалось сохранить PDF"
+    } else {
+        "PDF сохранён"
+    };
+    let title_color = if is_error {
+        c.danger_text
+    } else {
+        c.success_text
+    };
+    let file_color = if is_error {
+        c.danger_file
+    } else {
+        c.success_file
+    };
+    let file_icon_color = if is_error {
+        c.danger_file
+    } else {
+        c.success_badge
+    };
+
+    egui::Frame::new()
+        .inner_margin(egui::Margin::symmetric(16, 0))
+        .show(ui, |ui| {
+            ui.set_min_size(egui::vec2(ui.available_width(), body_height));
+            ui.set_max_size(egui::vec2(ui.available_width(), body_height));
+            ui.vertical_centered(|ui| {
+                ui.spacing_mut().item_spacing.y = 14.0;
+                ui.add_space(20.0);
+
+                let (hero_rect, _) =
+                    ui.allocate_exact_size(egui::vec2(64.0, 64.0), egui::Sense::hover());
+                ui.painter().circle_filled(hero_rect.center(), 32.0, fill);
+                ui.painter().circle_stroke(
+                    hero_rect.center(),
+                    31.0,
+                    egui::Stroke::new(2.0_f32, border),
+                );
+                let icon_name = if is_error { "x" } else { "check" };
+                if let Some(image) = theme::icon(icon_name, accent, 32.0) {
+                    let mut icon_ui =
+                        ui.new_child(egui::UiBuilder::new().max_rect(hero_rect).layout(
+                            egui::Layout::centered_and_justified(egui::Direction::TopDown),
+                        ));
+                    icon_ui.add(image);
+                }
+
+                ui.label(
+                    egui::RichText::new(title)
+                        .size(16.0)
+                        .strong()
+                        .color(title_color),
+                );
+                ui.add(
+                    egui::Label::new(subtitle_job)
+                        .wrap()
+                        .halign(egui::Align::Center),
+                );
+
+                let card_w = 480.0_f32.min(ui.available_width());
+                ui.allocate_ui_with_layout(
+                    egui::vec2(card_w, 52.0),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        egui::Frame::new()
+                            .fill(palette.card)
+                            .stroke(egui::Stroke::new(1.0_f32, palette.border))
+                            .corner_radius(egui::CornerRadius::same(5))
+                            .inner_margin(egui::Margin::symmetric(12, 10))
+                            .show(ui, |ui| {
+                                ui.set_width(card_w - 24.0);
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 10.0;
+                                    if let Some(icon) =
+                                        theme::icon("file-text", file_icon_color, 20.0)
+                                    {
+                                        ui.add(icon);
+                                    }
+                                    ui.vertical(|ui| {
+                                        ui.spacing_mut().item_spacing.y = 2.0;
+                                        ui.add(
+                                            egui::Label::new(
+                                                egui::RichText::new(&filename)
+                                                    .family(egui::FontFamily::Monospace)
+                                                    .size(11.0)
+                                                    .strong()
+                                                    .color(file_color),
+                                            )
+                                            .truncate(),
+                                        )
+                                        .on_hover_text(&filename);
+                                        let parent = file_path
+                                            .parent()
+                                            .map(|p| p.display().to_string())
+                                            .unwrap_or_default();
+                                        let meta = if is_error {
+                                            format!("{parent} · ошибка записи")
+                                        } else if let PrintConfirmPhase::Done(info) = phase {
+                                            format!("{parent} · {}", format_size_ru(info.bytes))
+                                        } else {
+                                            parent
+                                        };
+                                        ui.add(
+                                            egui::Label::new(
+                                                egui::RichText::new(meta).size(10.0).color(c.muted),
+                                            )
+                                            .truncate(),
+                                        );
+                                    });
+                                });
+                            });
+                    },
+                );
+
+                if !is_error {
+                    let open_w = action_button_width(ui, "Открыть PDF", Some("file-text"), false);
+                    let folder_w =
+                        action_button_width(ui, "Показать в папке", Some("folder-open"), false);
+                    let total_w = open_w + 8.0 + folder_w;
+                    ui.add_space(4.0);
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(total_w, 32.0),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            if action_button(
+                                ui,
+                                palette,
+                                c,
+                                "Открыть PDF",
+                                ActionKind::Primary,
+                                Some("file-text"),
+                            ) {
+                                *action = PrintConfirmAction::OpenPdf;
+                            }
+                            if action_button(
+                                ui,
+                                palette,
+                                c,
+                                "Показать в папке",
+                                ActionKind::Secondary,
+                                Some("folder-open"),
+                            ) {
+                                *action = PrintConfirmAction::ShowInFolder;
+                            }
+                        },
+                    );
+                }
+            });
+        });
 }
 
 fn summary_section(ui: &mut egui::Ui, palette: &Palette, c: &Colors, state: &PrintConfirmState) {
@@ -774,26 +1235,7 @@ fn settings_section(
                     false,
                 )
                 .on_hover_text("PDF сохраняется рядом с этикетками при генерации");
-                if let Some(dir) = state
-                    .data
-                    .pdf_path
-                    .parent()
-                    .filter(|path| !path.as_os_str().is_empty())
-                {
-                    let dir_text = dir.display().to_string();
-                    ui.horizontal(|ui| {
-                        ui.add_space(23.0);
-                        ui.add(
-                            egui::Label::new(
-                                egui::RichText::new(format!("→ {dir_text}"))
-                                    .size(9.5)
-                                    .color(c.muted),
-                            )
-                            .truncate(),
-                        )
-                        .on_hover_text(dir_text);
-                    });
-                }
+                filename_preview(ui, palette, c, &state.preview_filename());
             });
             if checkbox(
                 ui,
@@ -808,6 +1250,90 @@ fn settings_section(
                 state.open_folder_after = !state.open_folder_after;
             }
         });
+    });
+}
+
+fn dashed_rect(painter: &egui::Painter, rect: egui::Rect, radius: f32, color: egui::Color32) {
+    let _ = radius;
+    let stroke = egui::Stroke::new(1.0_f32, color);
+    let dash = 4.0_f32;
+    let gap = 3.0_f32;
+    let mut x = rect.left();
+    while x < rect.right() {
+        let end = (x + dash).min(rect.right());
+        painter.line_segment(
+            [egui::pos2(x, rect.top()), egui::pos2(end, rect.top())],
+            stroke,
+        );
+        painter.line_segment(
+            [egui::pos2(x, rect.bottom()), egui::pos2(end, rect.bottom())],
+            stroke,
+        );
+        x += dash + gap;
+    }
+    let mut y = rect.top();
+    while y < rect.bottom() {
+        let end = (y + dash).min(rect.bottom());
+        painter.line_segment(
+            [egui::pos2(rect.left(), y), egui::pos2(rect.left(), end)],
+            stroke,
+        );
+        painter.line_segment(
+            [egui::pos2(rect.right(), y), egui::pos2(rect.right(), end)],
+            stroke,
+        );
+        y += dash + gap;
+    }
+}
+
+fn filename_preview(ui: &mut egui::Ui, palette: &Palette, c: &Colors, filename: &str) {
+    ui.horizontal(|ui| {
+        ui.add_space(23.0);
+        let galley = ui.painter().layout_no_wrap(
+            filename.to_string(),
+            egui::FontId::new(10.0, egui::FontFamily::Monospace),
+            c.success_file,
+        );
+        let max_w = (ui.available_width() - 8.0).max(80.0);
+        let width = (galley.size().x + 11.0 + 6.0 + 16.0).min(max_w).max(80.0);
+        let (rect, response) =
+            ui.allocate_exact_size(egui::vec2(width, 24.0), egui::Sense::hover());
+        let fill = with_alpha(palette.success, 15);
+        let border = with_alpha(palette.success, 90);
+        ui.painter()
+            .rect_filled(rect, egui::CornerRadius::same(4), fill);
+        dashed_rect(ui.painter(), rect, 4.0, border);
+        if let Some(icon) = theme::icon("file-text", c.success_badge, 11.0) {
+            let icon_rect = egui::Rect::from_center_size(
+                egui::pos2(rect.left() + 8.0 + 5.5, rect.center().y),
+                egui::vec2(11.0, 11.0),
+            );
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(icon_rect).layout(
+                egui::Layout::centered_and_justified(egui::Direction::TopDown),
+            ));
+            child.add(icon);
+        }
+        let text_rect = egui::Rect::from_min_max(
+            egui::pos2(rect.left() + 8.0 + 11.0 + 6.0, rect.top()),
+            egui::pos2(rect.right() - 8.0, rect.bottom()),
+        );
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(text_rect)
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        child.spacing_mut().item_spacing.x = 0.0;
+        child.add(
+            egui::Label::new(
+                egui::RichText::new(filename)
+                    .family(egui::FontFamily::Monospace)
+                    .size(10.0)
+                    .color(c.success_file),
+            )
+            .truncate()
+            .selectable(false),
+        );
+        response.on_hover_text(filename);
     });
 }
 
@@ -1083,10 +1609,24 @@ fn icon_square(
     let _ = palette;
 }
 
-fn badge_pill(ui: &mut egui::Ui, _palette: &Palette, _c: &Colors, text: &str) {
-    let text_color = egui::Color32::from_rgb(0xa7, 0x8b, 0xfa);
-    let fill = egui::Color32::from_rgba_unmultiplied(139, 92, 246, 41);
-    let border = egui::Color32::from_rgba_unmultiplied(139, 92, 246, 115);
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BadgeKind {
+    Accent,
+    Success,
+    Danger,
+}
+
+fn badge_pill(ui: &mut egui::Ui, palette: &Palette, c: &Colors, text: &str, kind: BadgeKind) {
+    let (text_color, fill, border) = match kind {
+        BadgeKind::Accent => (
+            egui::Color32::from_rgb(0xa7, 0x8b, 0xfa),
+            egui::Color32::from_rgba_unmultiplied(139, 92, 246, 41),
+            egui::Color32::from_rgba_unmultiplied(139, 92, 246, 115),
+        ),
+        BadgeKind::Success => (c.success_badge, c.success_soft, c.success_border),
+        BadgeKind::Danger => (c.danger_text, c.danger_soft, c.danger_border),
+    };
+    let _ = palette;
     let galley = ui.painter().layout_no_wrap(
         text.to_string(),
         egui::FontId::proportional(10.0),
@@ -1167,31 +1707,93 @@ fn close_button(ui: &mut egui::Ui, palette: &Palette) -> bool {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ActionKind {
     Primary,
+    Secondary,
     Ghost,
+}
+
+fn action_button_width(ui: &egui::Ui, label: &str, icon: Option<&str>, spinner: bool) -> f32 {
+    let font = egui::FontId::new(11.0, egui::FontFamily::Name("ui-bold".into()));
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), font, egui::Color32::WHITE);
+    let leading = if spinner {
+        12.0
+    } else if icon.is_some() {
+        13.0
+    } else {
+        0.0
+    };
+    let gap = if leading > 0.0 { 6.0 } else { 0.0 };
+    (galley.size().x + leading + gap + 24.0).max(32.0)
+}
+
+#[derive(Clone, Copy)]
+struct ButtonBehavior {
+    enabled: bool,
+    spinner: bool,
 }
 
 fn action_button(
     ui: &mut egui::Ui,
-    _palette: &Palette,
-    _c: &Colors,
+    palette: &Palette,
+    c: &Colors,
     label: &str,
     kind: ActionKind,
     icon: Option<&str>,
 ) -> bool {
+    action_button_impl(
+        ui,
+        palette,
+        c,
+        label,
+        kind,
+        icon,
+        ButtonBehavior {
+            enabled: true,
+            spinner: false,
+        },
+    )
+}
+
+fn action_button_impl(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    c: &Colors,
+    label: &str,
+    kind: ActionKind,
+    icon: Option<&str>,
+    behavior: ButtonBehavior,
+) -> bool {
+    let enabled = behavior.enabled;
+    let spinner = behavior.spinner;
     let text_color = match kind {
         ActionKind::Primary => egui::Color32::WHITE,
+        ActionKind::Secondary => palette.text,
         ActionKind::Ghost => egui::Color32::from_rgb(0xa8, 0xb3, 0xc7),
     };
     let font = egui::FontId::new(11.0, egui::FontFamily::Name("ui-bold".into()));
     let galley = ui
         .painter()
         .layout_no_wrap(label.to_string(), font.clone(), text_color);
-    let icon_size = if icon.is_some() { 13.0 } else { 0.0 };
-    let gap = if icon.is_some() { 6.0 } else { 0.0 };
+    let icon_size = if spinner {
+        12.0
+    } else if icon.is_some() {
+        13.0
+    } else {
+        0.0
+    };
+    let gap = if icon_size > 0.0 { 6.0 } else { 0.0 };
     let width = (galley.size().x + icon_size + gap + 24.0).max(32.0);
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 32.0), egui::Sense::click());
-    let hovered = response.hovered();
-    let pressed = response.is_pointer_button_down_on();
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(width, 32.0),
+        if enabled {
+            egui::Sense::click()
+        } else {
+            egui::Sense::hover()
+        },
+    );
+    let hovered = enabled && response.hovered();
+    let pressed = enabled && response.is_pointer_button_down_on();
     let draw_rect = if pressed {
         rect.translate(egui::vec2(0.0, 1.0))
     } else {
@@ -1215,6 +1817,17 @@ fn action_button(
                 egui::Color32::WHITE,
             )
         }
+        ActionKind::Secondary => (
+            if hovered {
+                palette.card_alt
+            } else if palette.dark {
+                mix(palette.card_alt, palette.card, 0.35)
+            } else {
+                palette.card
+            },
+            egui::Stroke::new(1.0_f32, c.border_strong),
+            palette.text,
+        ),
         ActionKind::Ghost => (
             if hovered {
                 egui::Color32::from_rgba_unmultiplied(255, 255, 255, 10)
@@ -1225,7 +1838,13 @@ fn action_button(
             egui::Color32::from_rgb(0xa8, 0xb3, 0xc7),
         ),
     };
-    if matches!(kind, ActionKind::Primary) {
+    let fill = if !enabled && matches!(kind, ActionKind::Primary) {
+        mix(fill, palette.card, 0.30)
+    } else {
+        fill
+    };
+    let text = if enabled { text } else { with_alpha(text, 170) };
+    if matches!(kind, ActionKind::Primary) && enabled {
         ui.painter().rect_filled(
             rect.translate(egui::vec2(0.0, 2.0)),
             egui::CornerRadius::same(5),
@@ -1244,7 +1863,30 @@ fn action_button(
     }
     let total_width = icon_size + gap + galley.size().x;
     let start_x = draw_rect.center().x - total_width / 2.0;
-    if let Some(icon_name) = icon
+    if spinner {
+        let center = egui::pos2(start_x + icon_size / 2.0, draw_rect.center().y);
+        let radius = 5.5_f32;
+        ui.painter().circle_stroke(
+            center,
+            radius,
+            egui::Stroke::new(
+                1.5_f32,
+                egui::Color32::from_rgba_unmultiplied(255, 255, 255, 90),
+            ),
+        );
+        let angle = ui.input(|i| i.time) as f32 * 6.0;
+        let points: Vec<egui::Pos2> = (0..=12)
+            .map(|step| {
+                let a = angle + std::f32::consts::TAU * step as f32 / 12.0;
+                center + egui::vec2(a.cos(), a.sin()) * radius
+            })
+            .collect();
+        ui.painter().add(egui::Shape::line(
+            points,
+            egui::Stroke::new(1.5_f32, egui::Color32::WHITE),
+        ));
+        ui.ctx().request_repaint();
+    } else if let Some(icon_name) = icon
         && let Some(image) = theme::icon(icon_name, text, icon_size)
     {
         let icon_rect = egui::Rect::from_center_size(
@@ -1266,9 +1908,13 @@ fn action_button(
         galley,
         text,
     );
-    response
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .clicked()
+    if enabled {
+        response
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .clicked()
+    } else {
+        false
+    }
 }
 
 #[cfg(test)]
@@ -1348,16 +1994,26 @@ mod tests {
         assert_eq!(PrintMethod::SystemDialog.pref_value(), "Системный диалог");
     }
 
+    fn sample_time() -> NaiveDateTime {
+        chrono::NaiveDate::from_ymd_opt(2027, 1, 1)
+            .expect("дата")
+            .and_hms_opt(14, 35, 0)
+            .expect("время")
+    }
+
     fn sample_state(label_count: usize, copies: u32) -> PrintConfirmState {
         PrintConfirmState {
             data: PrintConfirmData {
-                pdf_path: PathBuf::from("C:/Users/user/Downloads/labels.pdf"),
+                pdf_path: PathBuf::from(
+                    "C:/Users/user/Downloads/DCTools_label-25x25_45мар_2027-01-01_1435.pdf",
+                ),
                 label_count,
                 printer_name: "ZDesigner GK420d".to_string(),
                 printer_status: "Онлайн".to_string(),
                 printer_status_kind: StatusPill::Ok,
                 job_name: "order_5dbfcb2e_decoded_codes.csv".to_string(),
                 template: "Jasper · label-25x25.jrxml".to_string(),
+                filename_template: "label-25x25".to_string(),
                 size_label: "25 × 25 мм · книжная".to_string(),
                 size_badge: "25 × 25 мм".to_string(),
                 warnings: vec![missing_batch_warning(label_count)],
@@ -1370,7 +2026,93 @@ mod tests {
             open_folder_after: false,
             thumbnail: None,
             thumbnail_loaded: true,
+            phase: PrintConfirmPhase::Form,
+            filename_time: sample_time(),
         }
+    }
+
+    #[test]
+    fn filename_variant_b_uses_template_marks_and_minute() {
+        assert_eq!(
+            filename_for("label-25x25", 69, sample_time()),
+            "DCTools_label-25x25_69мар_2027-01-01_1435.pdf"
+        );
+        let dir = std::env::temp_dir().join(format!(
+            "dctools-filename-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("время")
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).expect("папка");
+        let first = unique_pdf_path(&dir, "label-25x25", 69, sample_time());
+        assert_eq!(
+            first.file_name().and_then(|n| n.to_str()),
+            Some("DCTools_label-25x25_69мар_2027-01-01_1435.pdf")
+        );
+        std::fs::write(&first, b"x").expect("файл");
+        let second = unique_pdf_path(&dir, "label-25x25", 69, sample_time());
+        assert_eq!(
+            second.file_name().and_then(|n| n.to_str()),
+            Some("DCTools_label-25x25_69мар_2027-01-01_1435_1.pdf")
+        );
+        std::fs::write(&second, b"x").expect("файл");
+        let third = unique_pdf_path(&dir, "label-25x25", 69, sample_time());
+        assert_eq!(
+            third.file_name().and_then(|n| n.to_str()),
+            Some("DCTools_label-25x25_69мар_2027-01-01_1435_2.pdf")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn done_and_error_screens_render_expected_texts() {
+        let mut state = sample_state(69, 1);
+        state.phase = PrintConfirmPhase::Done(PrintDoneInfo {
+            file_path: PathBuf::from(
+                "C:/Users/user/Downloads/DCTools_label-25x25_69мар_2027-01-01_1435.pdf",
+            ),
+            filename: "DCTools_label-25x25_69мар_2027-01-01_1435.pdf".to_string(),
+            marks: 69,
+            bytes: 2_200_000,
+            elapsed: Duration::from_secs(1),
+            quality_dpi: 300,
+        });
+        let texts = render_texts(&mut state);
+        let has = |needle: &str| texts.iter().any(|(text, _)| text.contains(needle));
+        assert!(has("Печать завершена"));
+        assert!(has("✓ Готово"));
+        assert!(has("PDF сохранён"));
+        assert!(has("69 марок"));
+        assert!(has("Открыть PDF"));
+        assert!(has("Показать в папке"));
+        assert!(has("Закрыть"));
+        assert!(has("Напечатать ещё"));
+
+        state.phase = PrintConfirmPhase::DoneError(PrintErrorInfo {
+            file_path: PathBuf::from(
+                "C:/Users/user/Downloads/DCTools_label-25x25_69мар_2027-01-01_1435.pdf",
+            ),
+            filename: "DCTools_label-25x25_69мар_2027-01-01_1435.pdf".to_string(),
+            reason: "нет места на диске".to_string(),
+        });
+        let texts = render_texts(&mut state);
+        let has = |needle: &str| texts.iter().any(|(text, _)| text.contains(needle));
+        assert!(has("Ошибка"));
+        assert!(has("Не удалось сохранить PDF"));
+        assert!(has("Причина:"));
+        assert!(!texts.iter().any(|(text, _)| text == "Открыть PDF"));
+        assert!(!texts.iter().any(|(text, _)| text == "Показать в папке"));
+    }
+
+    #[test]
+    fn generating_state_shows_disabled_generation_label() {
+        let mut state = sample_state(69, 1);
+        state.phase = PrintConfirmPhase::Generating;
+        let texts = render_texts(&mut state);
+        assert!(texts.iter().any(|(text, _)| text == "Генерация…"));
+        assert!(!texts.iter().any(|(text, _)| text == "Печать 69 марок"));
     }
 
     #[test]
@@ -1474,7 +2216,7 @@ mod tests {
             save.max.y + 6.0 <= open.min.y,
             "чекбоксы должны стоять на разных строках с зазором ≥ 6: {save:?}, {open:?}"
         );
-        find("→ C:/Users/user/Downloads");
+        find("DCTools_label-25x25_45мар_2027-01-01_1435.pdf");
         find("45 марок · 90 отпечатков");
         find("90 отпечатков (45 × 2 копии)");
         find("Печать 90 отпечатков");

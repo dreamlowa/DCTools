@@ -12,7 +12,7 @@ use dctools_core::{
     zint_data_for_label, zint_data_problem,
 };
 use dctools_jasper::{
-    JASPER_SIZES, JasperEngine, JasperOptions, generate_jasper_pdf, template_file,
+    JASPER_SIZES, JasperEngine, JasperOptions, generate_jasper_pdf, size_key, template_file,
 };
 use dctools_labels::{
     CodePos, LabelItem, LabelSize, PageCode, SheetError, SheetOptions, Zint, generate_codes_pdf,
@@ -35,8 +35,8 @@ use crate::modal_ui::{
 };
 use crate::paths::{downloads_dir, pdfium_library, unique_path, zint_exe};
 use crate::print_confirm::{
-    PrintConfirmAction, PrintConfirmData, PrintConfirmState, PrintMethod, PrintWarning, StatusPill,
-    missing_batch_warning,
+    PrintConfirmAction, PrintConfirmData, PrintConfirmPhase, PrintConfirmState, PrintDoneInfo,
+    PrintErrorInfo, PrintMethod, PrintWarning, StatusPill, missing_batch_warning, unique_pdf_path,
 };
 use crate::printing;
 use crate::progress::{
@@ -935,6 +935,8 @@ pub struct DctoolsApp {
     show_print_reset_confirm: bool,
     /// Окно «Подтверждение печати» перед отправкой задания на принтер.
     print_confirm: Option<PrintConfirmState>,
+    /// Момент запуска задания для экрана «Готово» (только UI-состояние).
+    print_confirm_started: Option<std::time::Instant>,
     /// Открыть папку после завершения текущего задания печати.
     print_open_folder_once: bool,
     /// Кэш списка принтеров для настроек (обновляется при открытии настроек).
@@ -1017,6 +1019,7 @@ impl DctoolsApp {
             last_print_path: None,
             show_print_reset_confirm: false,
             print_confirm: None,
+            print_confirm_started: None,
             print_open_folder_once: false,
             printers: Vec::new(),
             printers_loaded: false,
@@ -1663,7 +1666,19 @@ impl DctoolsApp {
             })
             .collect();
 
-        let target = unique_path(&self.labels.output_dir.join("этикетки.pdf"));
+        let filename_template = if self.labels.use_jasper && self.jasper_engine.is_some() {
+            template_file(&self.labels.size)
+                .trim_end_matches(".jrxml")
+                .to_string()
+        } else {
+            format!("label-{}", size_key(&self.labels.size))
+        };
+        let target = unique_pdf_path(
+            &self.labels.output_dir,
+            &filename_template,
+            items.len(),
+            chrono::Local::now().naive_local(),
+        );
         if self.labels.use_jasper
             && let Some(engine) = self.jasper_engine.as_ref()
         {
@@ -2693,6 +2708,11 @@ impl DctoolsApp {
         }
         self.printers = printing::available_printers();
         self.printers_loaded = true;
+        let filename_time = path
+            .metadata()
+            .and_then(|meta| meta.modified())
+            .map(|time| chrono::DateTime::<chrono::Local>::from(time).naive_local())
+            .unwrap_or_else(|_| chrono::Local::now().naive_local());
         let data = self.build_print_confirm_data(path);
         let state = PrintConfirmState {
             data,
@@ -2704,8 +2724,11 @@ impl DctoolsApp {
             open_folder_after: false,
             thumbnail: None,
             thumbnail_loaded: false,
+            phase: PrintConfirmPhase::Form,
+            filename_time,
         };
         self.print_confirm = Some(state);
+        self.print_confirm_started = None;
     }
 
     /// Сводка для окна подтверждения печати по текущей вкладке.
@@ -2834,6 +2857,19 @@ impl DctoolsApp {
                 )
             }
         };
+        let filename_template = match self.tab {
+            Tab::Single => format!("label-{}", size_key(&self.single.size)),
+            Tab::Quick => "a4".to_string(),
+            _ => {
+                if self.labels.use_jasper && self.jasper_engine.is_some() {
+                    template_file(&self.labels.size)
+                        .trim_end_matches(".jrxml")
+                        .to_string()
+                } else {
+                    format!("label-{}", size_key(&self.labels.size))
+                }
+            }
+        };
         PrintConfirmData {
             pdf_path,
             label_count,
@@ -2842,6 +2878,7 @@ impl DctoolsApp {
             printer_status_kind,
             job_name,
             template,
+            filename_template,
             size_label,
             size_badge,
             warnings,
@@ -2865,10 +2902,16 @@ impl DctoolsApp {
             PrintConfirmAction::None => {}
             PrintConfirmAction::Cancel => {
                 self.print_confirm = None;
+                self.print_confirm_started = None;
                 self.set_status("Печать отменена", false);
+            }
+            PrintConfirmAction::Close => {
+                self.print_confirm = None;
+                self.print_confirm_started = None;
             }
             PrintConfirmAction::FillBeforePrint => {
                 self.print_confirm = None;
+                self.print_confirm_started = None;
                 self.show_settings = false;
                 if !matches!(self.tab, Tab::Labels | Tab::Single | Tab::Quick) {
                     self.tab = Tab::Labels;
@@ -2880,7 +2923,70 @@ impl DctoolsApp {
             }
             PrintConfirmAction::Trial => self.confirm_print_confirm(true),
             PrintConfirmAction::PrintAll => self.confirm_print_confirm(false),
+            PrintConfirmAction::OpenPdf => {
+                let path = self
+                    .print_confirm
+                    .as_ref()
+                    .map(|state| match &state.phase {
+                        PrintConfirmPhase::Done(info) => info.file_path.clone(),
+                        PrintConfirmPhase::DoneError(info) => info.file_path.clone(),
+                        _ => state.data.pdf_path.clone(),
+                    })
+                    .unwrap_or_default();
+                if path.is_file() {
+                    match open_file_with_default_app(&path) {
+                        Ok(()) => {}
+                        Err(err) => self.set_status(format!("Не удалось открыть PDF: {err}"), true),
+                    }
+                } else {
+                    self.set_status("PDF-файл не найден", true);
+                }
+            }
+            PrintConfirmAction::ShowInFolder => {
+                let path = self
+                    .print_confirm
+                    .as_ref()
+                    .map(|state| match &state.phase {
+                        PrintConfirmPhase::Done(info) => info.file_path.clone(),
+                        PrintConfirmPhase::DoneError(info) => info.file_path.clone(),
+                        _ => state.data.pdf_path.clone(),
+                    })
+                    .unwrap_or_default();
+                if path.is_file() {
+                    let result = std::process::Command::new("explorer")
+                        .arg(format!("/select,{}", path.display()))
+                        .spawn();
+                    if let Err(err) = result {
+                        self.set_status(format!("Не удалось открыть папку: {err}"), true);
+                    }
+                } else {
+                    self.set_status("PDF-файл не найден", true);
+                }
+            }
+            PrintConfirmAction::Repeat => {
+                if let Some(state) = self.print_confirm.as_mut() {
+                    state.phase = PrintConfirmPhase::Form;
+                    state.filename_time = chrono::Local::now().naive_local();
+                }
+                self.print_confirm_started = None;
+            }
         }
+    }
+
+    fn fail_print_confirm(&mut self, reason: String) {
+        if let Some(state) = self.print_confirm.as_mut() {
+            let file_path = state.data.pdf_path.clone();
+            let filename = file_path
+                .file_name()
+                .map(|name| name.to_string_lossy().to_string())
+                .unwrap_or_default();
+            state.phase = PrintConfirmPhase::DoneError(PrintErrorInfo {
+                file_path,
+                filename,
+                reason,
+            });
+        }
+        self.print_confirm_started = None;
     }
 
     fn confirm_print_confirm(&mut self, trial: bool) {
@@ -2895,10 +3001,21 @@ impl DctoolsApp {
         let method = state.method;
         let open_folder = state.open_folder_after;
         if self.print_job.is_some() {
-            self.set_status("Печать уже идёт — дождитесь завершения", true);
+            let reason = "Печать уже идёт — дождитесь завершения".to_string();
+            self.set_status(&reason, true);
+            self.fail_print_confirm(reason);
             return;
         }
+        if let Some(state) = self.print_confirm.as_mut() {
+            state.phase = PrintConfirmPhase::Generating;
+        }
         let Some(printer) = self.resolve_printer_for_method(method) else {
+            if self.is_error {
+                let reason = self.status.clone();
+                self.fail_print_confirm(reason);
+            } else if let Some(state) = self.print_confirm.as_mut() {
+                state.phase = PrintConfirmPhase::Form;
+            }
             return;
         };
         self.prefs.print_copies = copies;
@@ -2913,8 +3030,8 @@ impl DctoolsApp {
             quality_dpi: Some(quality_dpi),
             first_page_only: trial,
         };
+        self.print_confirm_started = Some(std::time::Instant::now());
         self.start_print_job_with(printer, path, options, open_folder);
-        self.print_confirm = None;
     }
 
     /// Принтер с учётом выбранного в модалке способа печати.
@@ -3060,6 +3177,31 @@ impl DctoolsApp {
         };
         match receiver.try_recv() {
             Ok(Ok((printer, pages))) => {
+                if let Some(state) = self.print_confirm.as_mut()
+                    && matches!(state.phase, PrintConfirmPhase::Generating)
+                {
+                    let file_path = state.data.pdf_path.clone();
+                    let filename = file_path
+                        .file_name()
+                        .map(|name| name.to_string_lossy().to_string())
+                        .unwrap_or_default();
+                    let bytes = std::fs::metadata(&file_path)
+                        .map(|meta| meta.len())
+                        .unwrap_or(0);
+                    let elapsed = self
+                        .print_confirm_started
+                        .take()
+                        .map(|started| started.elapsed())
+                        .unwrap_or_else(|| Duration::from_secs(1));
+                    state.phase = PrintConfirmPhase::Done(PrintDoneInfo {
+                        file_path,
+                        filename,
+                        marks: state.data.label_count,
+                        bytes,
+                        elapsed,
+                        quality_dpi: state.quality_dpi,
+                    });
+                }
                 self.set_status(
                     format!("Напечатано страниц: {pages} · принтер «{printer}»"),
                     false,
@@ -3072,7 +3214,11 @@ impl DctoolsApp {
             }
             Ok(Err(err)) => {
                 self.print_open_folder_once = false;
-                self.set_status(format!("Не удалось напечатать: {err}"), true);
+                let reason = err.to_string();
+                if self.print_confirm.is_some() {
+                    self.fail_print_confirm(reason.clone());
+                }
+                self.set_status(format!("Не удалось напечатать: {reason}"), true);
             }
             Err(TryRecvError::Empty) => {
                 self.print_job = Some(receiver);
@@ -3080,6 +3226,9 @@ impl DctoolsApp {
             }
             Err(TryRecvError::Disconnected) => {
                 self.print_open_folder_once = false;
+                if self.print_confirm.is_some() {
+                    self.fail_print_confirm("задание печати прервано".to_string());
+                }
                 self.set_status("Не удалось напечатать: задание печати прервано", true);
             }
         }
@@ -3343,7 +3492,12 @@ impl DctoolsApp {
             expiry: non_empty(&self.single.expiry),
             batch: non_empty(&self.single.batch),
         };
-        let target = unique_path(&self.single.output_dir.join("этикетка.pdf"));
+        let target = unique_pdf_path(
+            &self.single.output_dir,
+            &format!("label-{}", size_key(&self.single.size)),
+            1,
+            chrono::Local::now().naive_local(),
+        );
         match generate_sheet_pdf(&zint, &[item], &target, &options) {
             Ok(_) => {
                 self.single.last_pdf = Some(target.clone());
@@ -3390,7 +3544,12 @@ impl DctoolsApp {
                 }
             })
             .collect();
-        let target = unique_path(&self.quick.output_dir.join("этикетки.pdf"));
+        let target = unique_pdf_path(
+            &self.quick.output_dir,
+            "a4",
+            codes.len(),
+            chrono::Local::now().naive_local(),
+        );
         match generate_codes_pdf(&zint, &pages, &target) {
             Ok(pages) => {
                 self.quick.last_pdf = Some(target.clone());
