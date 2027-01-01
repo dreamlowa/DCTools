@@ -221,7 +221,8 @@ pub fn prints_phrase(n: usize) -> String {
     plural_ru(n.max(1), "отпечаток", "отпечатка", "отпечатков")
 }
 
-/// Подпись количества копий.
+/// Подпись количества копий (используется в тестах старой подписи футера).
+#[cfg(test)]
 #[must_use]
 pub fn copies_phrase(n: u32) -> String {
     plural_ru((n as usize).max(1), "копия", "копии", "копий")
@@ -244,7 +245,8 @@ pub fn summary_to_print_label(marks: usize, copies: u32) -> String {
     )
 }
 
-/// Подсказка в футере слева: «M отпечатков» и расшифровка копий.
+/// Старая подсказка в футере слева (оставлена для проверки расчёта копий).
+#[cfg(test)]
 #[must_use]
 pub fn footer_prints_label(marks: usize, copies: u32) -> String {
     let marks = marks.max(1);
@@ -255,6 +257,25 @@ pub fn footer_prints_label(marks: usize, copies: u32) -> String {
     } else {
         prints
     }
+}
+
+/// Подсказка слева в футере: время, DPI и формат носителя.
+#[must_use]
+pub fn footer_status_hint(total_prints: usize, quality_dpi: u32, size_badge: &str) -> String {
+    let total = total_prints.max(1);
+    let minutes = total.div_ceil(100).max(1);
+    let compact = size_badge
+        .trim()
+        .trim_end_matches("мм")
+        .trim()
+        .replace(' ', "")
+        .replace('*', "×");
+    let media = if compact.eq_ignore_ascii_case("A4") {
+        "лист A4".to_string()
+    } else {
+        format!("рулон {compact}")
+    };
+    format!("~{minutes} мин · {quality_dpi} DPI · {media}")
 }
 
 /// Подпись основной кнопки «Печать …».
@@ -551,7 +572,6 @@ pub fn show(ctx: &egui::Context, state: &mut PrintConfirmState) -> PrintConfirmA
                                         ui.set_width(ui.available_width());
                                         ui.spacing_mut().item_spacing.y = 12.0;
                                         summary_section(ui, &palette, &c, state);
-                                        settings_section(ui, &palette, &c, state);
                                         if !state.data.warnings.is_empty() {
                                             warnings_box(
                                                 ui,
@@ -561,6 +581,7 @@ pub fn show(ctx: &egui::Context, state: &mut PrintConfirmState) -> PrintConfirmA
                                                 &mut action,
                                             );
                                         }
+                                        settings_section(ui, &palette, &c, state);
                                     });
                             });
                     },
@@ -584,8 +605,11 @@ pub fn show(ctx: &egui::Context, state: &mut PrintConfirmState) -> PrintConfirmA
                     PrintConfirmPhase::Form | PrintConfirmPhase::Generating => {
                         ui.horizontal_centered(|ui| {
                             ui.spacing_mut().item_spacing.x = 8.0;
-                            let footer_label =
-                                footer_prints_label(state.data.label_count, state.copies);
+                            let footer_label = footer_status_hint(
+                                total_prints_for(state.data.label_count, state.copies),
+                                state.quality_dpi,
+                                &state.data.size_badge,
+                            );
                             ui.label(
                                 egui::RichText::new(footer_label)
                                     .size(10.0)
@@ -958,13 +982,6 @@ fn summary_section(ui: &mut egui::Ui, palette: &Palette, c: &Colors, state: &Pri
             ui.spacing_mut().item_spacing.y = 4.0;
 
             summary_row(ui, palette, c, "Принтер", |ui| {
-                status_pill(
-                    ui,
-                    palette,
-                    c,
-                    state.data.printer_status_kind,
-                    &state.data.printer_status,
-                );
                 ui.add(
                     egui::Label::new(
                         egui::RichText::new(&state.data.printer_name)
@@ -975,6 +992,13 @@ fn summary_section(ui: &mut egui::Ui, palette: &Palette, c: &Colors, state: &Pri
                     .truncate(),
                 )
                 .on_hover_text(&state.data.printer_name);
+                status_pill(
+                    ui,
+                    palette,
+                    c,
+                    state.data.printer_status_kind,
+                    &state.data.printer_status,
+                );
             });
             summary_row(ui, palette, c, "Задание", |ui| {
                 ui.add(
@@ -1286,24 +1310,26 @@ fn dashed_rect(painter: &egui::Painter, rect: egui::Rect, radius: f32, color: eg
     }
 }
 
-fn filename_preview(ui: &mut egui::Ui, palette: &Palette, c: &Colors, filename: &str) {
+fn filename_preview(ui: &mut egui::Ui, _palette: &Palette, _c: &Colors, filename: &str) {
+    let filename_color = egui::Color32::from_rgb(0xa8, 0xb3, 0xc7);
+    let icon_color = egui::Color32::from_rgb(0x6f, 0x7b, 0x91);
+    let fill = egui::Color32::from_rgba_unmultiplied(255, 255, 255, 8);
+    let border = egui::Color32::from_rgba_unmultiplied(168, 179, 199, 89);
     ui.horizontal(|ui| {
         ui.add_space(23.0);
         let galley = ui.painter().layout_no_wrap(
             filename.to_string(),
             egui::FontId::new(10.0, egui::FontFamily::Monospace),
-            c.success_file,
+            filename_color,
         );
         let max_w = (ui.available_width() - 8.0).max(80.0);
         let width = (galley.size().x + 11.0 + 6.0 + 16.0).min(max_w).max(80.0);
         let (rect, response) =
             ui.allocate_exact_size(egui::vec2(width, 24.0), egui::Sense::hover());
-        let fill = with_alpha(palette.success, 15);
-        let border = with_alpha(palette.success, 90);
         ui.painter()
             .rect_filled(rect, egui::CornerRadius::same(4), fill);
         dashed_rect(ui.painter(), rect, 4.0, border);
-        if let Some(icon) = theme::icon("file-text", c.success_badge, 11.0) {
+        if let Some(icon) = theme::icon("file-text", icon_color, 11.0) {
             let icon_rect = egui::Rect::from_center_size(
                 egui::pos2(rect.left() + 8.0 + 5.5, rect.center().y),
                 egui::vec2(11.0, 11.0),
@@ -1328,7 +1354,7 @@ fn filename_preview(ui: &mut egui::Ui, palette: &Palette, c: &Colors, filename: 
                 egui::RichText::new(filename)
                     .family(egui::FontFamily::Monospace)
                     .size(10.0)
-                    .color(c.success_file),
+                    .color(filename_color),
             )
             .truncate()
             .selectable(false),
@@ -1943,6 +1969,18 @@ mod tests {
     }
 
     #[test]
+    fn footer_hint_shows_time_dpi_and_media() {
+        assert_eq!(
+            footer_status_hint(49, 300, "25 × 25 мм"),
+            "~1 мин · 300 DPI · рулон 25×25"
+        );
+        assert_eq!(
+            footer_status_hint(250, 600, "A4"),
+            "~3 мин · 600 DPI · лист A4"
+        );
+    }
+
+    #[test]
     fn print_all_button_label_handles_one_mark() {
         assert_eq!(print_all_button_label(1, 1), "Печать 1 марки");
         assert_eq!(print_all_button_label(45, 1), "Печать 45 марок");
@@ -2218,7 +2256,7 @@ mod tests {
         );
         find("DCTools_label-25x25_45мар_2027-01-01_1435.pdf");
         find("45 марок · 90 отпечатков");
-        find("90 отпечатков (45 × 2 копии)");
+        find("~1 мин · 300 DPI · рулон 25×25");
         find("Печать 90 отпечатков");
         find("Пробная 1 марки");
     }
@@ -2229,7 +2267,7 @@ mod tests {
         let texts = render_texts(&mut state);
         let has = |needle: &str| texts.iter().any(|(text, _)| text == needle);
         assert!(has("1 марка · 1 отпечаток"));
-        assert!(has("1 отпечаток"));
+        assert!(has("~1 мин · 300 DPI · рулон 25×25"));
         assert!(has("Печать 1 марки"));
         assert!(!has("Пробная 1 марки"));
         assert!(!has("1 марка · 2 отпечатка"));

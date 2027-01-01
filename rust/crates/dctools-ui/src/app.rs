@@ -36,7 +36,8 @@ use crate::modal_ui::{
 use crate::paths::{downloads_dir, pdfium_library, unique_path, zint_exe};
 use crate::print_confirm::{
     PrintConfirmAction, PrintConfirmData, PrintConfirmPhase, PrintConfirmState, PrintDoneInfo,
-    PrintErrorInfo, PrintMethod, PrintWarning, StatusPill, missing_batch_warning, unique_pdf_path,
+    PrintErrorInfo, PrintMethod, PrintWarning, StatusPill, filename_for, missing_batch_warning,
+    unique_pdf_path,
 };
 use crate::printing;
 use crate::progress::{
@@ -1548,22 +1549,23 @@ impl DctoolsApp {
     }
 
     fn generate_labels(&mut self) {
+        let started = std::time::Instant::now();
         let codes = if self.prefs.code_input_mode == "Вручную" {
             let code = self.labels.manual_code.trim().to_string();
             if code.is_empty() {
-                self.set_status("Введите код маркировки вручную", true);
+                self.fail_generation("Введите код маркировки вручную".to_string());
                 return;
             }
             vec![code]
         } else if self.labels.codes.is_empty() {
             let Some(csv) = self.labels.csv.clone() else {
-                self.set_status("Загрузите CSV или PDF с кодами", true);
+                self.fail_generation("Загрузите CSV или PDF с кодами".to_string());
                 return;
             };
             let text = match std::fs::read_to_string(&csv) {
                 Ok(text) => text,
                 Err(err) => {
-                    self.set_status(format!("Не удалось прочитать файл: {err}"), true);
+                    self.fail_generation(format!("Не удалось прочитать файл: {err}"));
                     return;
                 }
             };
@@ -1579,7 +1581,7 @@ impl DctoolsApp {
                 );
             }
             if codes.is_empty() {
-                self.set_status("В файле не найдено ни одного кода", true);
+                self.fail_generation("В файле не найдено ни одного кода".to_string());
                 return;
             }
             self.labels.codes = codes.clone();
@@ -1592,14 +1594,14 @@ impl DctoolsApp {
             && let Err(problem) =
                 validate_date_today(&self.labels.production_date, self.labels.prod_format, false)
         {
-            self.set_status(format!("Дата производства: {problem}"), true);
+            self.fail_generation(format!("Дата производства: {problem}"));
             return;
         }
         if !self.labels.expiry.trim().is_empty()
             && let Err(problem) =
                 validate_date_today(&self.labels.expiry, self.labels.exp_format, true)
         {
-            self.set_status(format!("Годен до: {problem}"), true);
+            self.fail_generation(format!("Годен до: {problem}"));
             return;
         }
         if let Ok(value) = normalize_date(&self.labels.production_date, self.labels.prod_format) {
@@ -1616,12 +1618,14 @@ impl DctoolsApp {
             )
             && exp < prod
         {
-            self.set_status("Годен до раньше, чем дата производства", true);
+            self.fail_generation("Годен до раньше, чем дата производства".to_string());
             return;
         }
 
         let Some(zint_path) = zint_exe() else {
-            self.set_status("Не найден zint.exe — положите его рядом с программой", true);
+            self.fail_generation(
+                "Не найден zint.exe — положите его рядом с программой".to_string(),
+            );
             return;
         };
         let zint = Zint::new(zint_path);
@@ -1629,7 +1633,7 @@ impl DctoolsApp {
         let label = match dctools_labels::LabelSize::parse(&self.labels.size) {
             Ok(size) => size,
             Err(err) => {
-                self.set_status(format!("Неверный размер этикетки: {err}"), true);
+                self.fail_generation(format!("Неверный размер этикетки: {err}"));
                 return;
             }
         };
@@ -1683,14 +1687,11 @@ impl DctoolsApp {
             && let Some(engine) = self.jasper_engine.as_ref()
         {
             if engine.template_for(&self.labels.size).is_none() {
-                self.set_status(
-                    format!(
-                        "Нет Jasper-шаблона для размера {} ({}) — выберите другой размер или встроенную вёрстку",
-                        self.labels.size,
-                        template_file(&self.labels.size)
-                    ),
-                    true,
-                );
+                self.fail_generation(format!(
+                    "Нет Jasper-шаблона для размера {} ({}) — выберите другой размер или встроенную вёрстку",
+                    self.labels.size,
+                    template_file(&self.labels.size)
+                ));
                 return;
             }
             match generate_jasper_pdf(
@@ -1714,8 +1715,14 @@ impl DctoolsApp {
                         ),
                         false,
                     );
+                    self.show_generation_done(target, items.len(), started.elapsed());
                 }
-                Err(err) => self.set_status(format!("Ошибка генерации JasperReports: {err}"), true),
+                Err(err) => {
+                    self.fail_generation_at(
+                        format!("Ошибка генерации JasperReports: {err}"),
+                        target,
+                    );
+                }
             }
             return;
         }
@@ -1731,8 +1738,11 @@ impl DctoolsApp {
                     ),
                     false,
                 );
+                self.show_generation_done(target, items.len(), started.elapsed());
             }
-            Err(err) => self.set_status(format!("Ошибка генерации: {err}"), true),
+            Err(err) => {
+                self.fail_generation_at(format!("Ошибка генерации: {err}"), target);
+            }
         }
     }
 
@@ -2989,6 +2999,113 @@ impl DctoolsApp {
         self.print_confirm_started = None;
     }
 
+    fn generation_filename_meta(&self) -> (String, usize) {
+        match self.tab {
+            Tab::Single => (format!("label-{}", size_key(&self.single.size)), 1),
+            Tab::Quick => (
+                "a4".to_string(),
+                parse_csv_codes(&self.quick.text).len().max(1),
+            ),
+            _ => {
+                let template = if self.labels.use_jasper && self.jasper_engine.is_some() {
+                    template_file(&self.labels.size)
+                        .trim_end_matches(".jrxml")
+                        .to_string()
+                } else {
+                    format!("label-{}", size_key(&self.labels.size))
+                };
+                (template, self.active_label_codes().len().max(1))
+            }
+        }
+    }
+
+    /// Показывает экран DONE после «Сгенерировать PDF».
+    fn show_generation_done(&mut self, path: PathBuf, marks: usize, elapsed: Duration) {
+        let filename_time = path
+            .metadata()
+            .and_then(|meta| meta.modified())
+            .map(|time| chrono::DateTime::<chrono::Local>::from(time).naive_local())
+            .unwrap_or_else(|_| chrono::Local::now().naive_local());
+        let filename = path
+            .file_name()
+            .map(|name| name.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let bytes = std::fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
+        let mut data = self.build_print_confirm_data(path.clone());
+        data.label_count = marks;
+        let quality_dpi = 300;
+        let state = PrintConfirmState {
+            data,
+            copies: self.prefs.print_copies.clamp(1, 999),
+            quality_dpi,
+            offset_x_mm: self.prefs.print_offset_x_mm,
+            offset_y_mm: self.prefs.print_offset_y_mm,
+            method: PrintMethod::from_pref(&self.prefs.print_mode),
+            open_folder_after: false,
+            thumbnail: None,
+            thumbnail_loaded: true,
+            phase: PrintConfirmPhase::Done(PrintDoneInfo {
+                file_path: path,
+                filename,
+                marks,
+                bytes,
+                elapsed,
+                quality_dpi,
+            }),
+            filename_time,
+        };
+        self.print_confirm = Some(state);
+        self.print_confirm_started = None;
+    }
+
+    /// Показывает экран DONE_ERROR после ошибки генерации.
+    fn show_generation_error(&mut self, reason: String, path: PathBuf) {
+        let filename_time = chrono::Local::now().naive_local();
+        let filename = path
+            .file_name()
+            .map(|name| name.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let mut data = self.build_print_confirm_data(path.clone());
+        if data.label_count == 0 {
+            data.label_count = 1;
+        }
+        let state = PrintConfirmState {
+            data,
+            copies: self.prefs.print_copies.clamp(1, 999),
+            quality_dpi: 300,
+            offset_x_mm: self.prefs.print_offset_x_mm,
+            offset_y_mm: self.prefs.print_offset_y_mm,
+            method: PrintMethod::from_pref(&self.prefs.print_mode),
+            open_folder_after: false,
+            thumbnail: None,
+            thumbnail_loaded: true,
+            phase: PrintConfirmPhase::DoneError(PrintErrorInfo {
+                file_path: path,
+                filename,
+                reason,
+            }),
+            filename_time,
+        };
+        self.print_confirm = Some(state);
+        self.print_confirm_started = None;
+    }
+
+    fn fail_generation(&mut self, reason: String) {
+        self.set_status(&reason, true);
+        let (template, marks) = self.generation_filename_meta();
+        let path = self.output_dir().join(filename_for(
+            &template,
+            marks,
+            chrono::Local::now().naive_local(),
+        ));
+        self.show_generation_error(reason, path);
+    }
+
+    fn fail_generation_at(&mut self, reason: String, path: PathBuf) {
+        self.set_status(&reason, true);
+        self.show_generation_error(reason, path);
+    }
+
     fn confirm_print_confirm(&mut self, trial: bool) {
         let Some(state) = self.print_confirm.as_ref() else {
             return;
@@ -3459,20 +3576,23 @@ impl DctoolsApp {
     }
 
     fn single_generate(&mut self) {
-        let code = self.single.code.trim();
+        let started = std::time::Instant::now();
+        let code = self.single.code.trim().to_string();
         if code.is_empty() {
-            self.set_status("Введите код маркировки", true);
+            self.fail_generation("Введите код маркировки".to_string());
             return;
         }
         let Some(zint_path) = zint_exe() else {
-            self.set_status("Не найден zint.exe — положите его рядом с программой", true);
+            self.fail_generation(
+                "Не найден zint.exe — положите его рядом с программой".to_string(),
+            );
             return;
         };
         let zint = Zint::new(zint_path);
         let label = match dctools_labels::LabelSize::parse(&self.single.size) {
             Ok(size) => size,
             Err(err) => {
-                self.set_status(format!("Неверный размер этикетки: {err}"), true);
+                self.fail_generation(format!("Неверный размер этикетки: {err}"));
                 return;
             }
         };
@@ -3485,7 +3605,7 @@ impl DctoolsApp {
             ..Default::default()
         };
         let item = LabelItem {
-            code: code.to_string(),
+            code,
             heading: non_empty(&self.single.heading),
             price: non_empty(&self.single.price),
             production_date: non_empty(&self.single.production_date),
@@ -3502,19 +3622,25 @@ impl DctoolsApp {
             Ok(_) => {
                 self.single.last_pdf = Some(target.clone());
                 self.set_status(format!("Готово: этикетка — {}", target.display()), false);
+                self.show_generation_done(target, 1, started.elapsed());
             }
-            Err(err) => self.set_status(format!("Ошибка генерации: {err}"), true),
+            Err(err) => {
+                self.fail_generation_at(format!("Ошибка генерации: {err}"), target);
+            }
         }
     }
 
     fn quick_generate(&mut self) {
+        let started = std::time::Instant::now();
         let codes = parse_csv_codes(&self.quick.text);
         if codes.is_empty() {
-            self.set_status("Вставьте хотя бы один код", true);
+            self.fail_generation("Вставьте хотя бы один код".to_string());
             return;
         }
         let Some(zint_path) = zint_exe() else {
-            self.set_status("Не найден zint.exe — положите его рядом с программой", true);
+            self.fail_generation(
+                "Не найден zint.exe — положите его рядом с программой".to_string(),
+            );
             return;
         };
         let zint = Zint::new(zint_path);
@@ -3561,8 +3687,11 @@ impl DctoolsApp {
                     ),
                     false,
                 );
+                self.show_generation_done(target, codes.len(), started.elapsed());
             }
-            Err(err) => self.set_status(format!("Ошибка генерации: {err}"), true),
+            Err(err) => {
+                self.fail_generation_at(format!("Ошибка генерации: {err}"), target);
+            }
         }
     }
 
